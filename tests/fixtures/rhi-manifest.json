@@ -1,0 +1,148 @@
+{
+ "wikiNameOverrides": {
+  "AFOP": "Avatar: Frontiers of Pandora™",
+  "Alfred Hitchcock - Vertigo": "Alfred Hitchcock – Vertigo",
+  "Assassin's Creed": "Assassin's Creed™: Director's Cut Edition",
+  "Borderlands 2": "Borderlands 2 & The Pre-Sequel",
+  "Borderlands: The Pre-Sequel": "Borderlands 2 & The Pre-Sequel",
+  "Red Dead Redemption 2": "Red Dead Redemption 2 (Vulkan)"
+ },
+ "wikiUnlinks": [
+  "ARC Raiders",
+  "Call of Duty®: Modern Warfare®",
+  "Dead by Daylight",
+  "Dead Island",
+  "Death's Door",
+  "Denshattack!"
+ ],
+ "blacklist": [
+  "1Password",
+  "2008 Movie Batman",
+  "2016 Batman v Superman Batmobile Pack",
+  "3D Mark",
+  "3DMark",
+  "Apple Devices"
+ ],
+ "blacklistPrefixes": [
+  "Battle.net."
+ ],
+ "installPathOverrides": {
+  "Warhammer 40,000: Space Marine 2": "client_pc\\root\\bin\\pc",
+  "Anno 117 - Pax Romana": "Bin\\Win64",
+  "Anno 117: Pax Romana": "Bin\\Win64",
+  "007 First Light": "Retail",
+  "Baldur's Gate 3": "bin",
+  "Baldurs Gate 3": "bin"
+ },
+ "graphicsApiOverrides": {
+  "Outlast": "DX9",
+  "Outlast 2": "DX9",
+  "ACE COMBAT™7: SKIES UNKNOWN": "DX11",
+  "Clair Obscur: Expedition 33": "DX12",
+  "PRAGMATA": "DX12",
+  "Crimson Desert": "DX12"
+ },
+ "dllNameOverrides": {
+  "Aliens: Dark Descent": {
+   "reshade": "dxgi.dll",
+   "dc": ""
+  },
+  "Medal of Honor: Airborne": {
+   "reshade": "dxgi.dll",
+   "dc": ""
+  },
+  "The Witcher 2: Assassins of Kings Enhanced Edition": {
+   "reshade": "dxgi.dll",
+   "dc": ""
+  },
+  "Vanquish": {
+   "reshade": "dxgi.dll",
+   "dc": ""
+  },
+  "Neverness To Everness": {
+   "reshade": "d3d12.dll",
+   "dc": ""
+  },
+  "NTE: Neverness To Everness": {
+   "reshade": "d3d12.dll",
+   "dc": ""
+  }
+ },
+ "snapshotOverrides": {
+  "ACE COMBAT™7: SKIES UNKNOWN": "https://marat569.github.io/renodx/renodx-ue-extended.addon64",
+  "Hogwarts Legacy": "https://marat569.github.io/renodx/renodx-ue-extended.addon64",
+  "Assassin's Creed": "https://clshortfuse.github.io/renodx/renodx-asscreed1.addon32",
+  "Cities: Skylines": "https://github.com/NotVoosh/renodx-unity/releases/download/snapshot/renodx-unityengine.addon64",
+  "CODE VEIN II": "https://marat569.github.io/renodx/renodx-codevein2.addon64",
+  "Days Gone": "https://github.com/OopyDoopy/renodx/releases/download/snapshot/renodx-daysgone.addon64"
+ },
+ "thirtyTwoBitGames": [
+  "Assassin's Creed",
+  "Assassin's Creed IV Black Flag",
+  "Batman: Arkham Asylum GOTY Edition",
+  "Far Cry 3",
+  "Max Payne 3",
+  "Ori and the Blind Forest: Definitive Edition"
+ ],
+ "sixtyFourBitGames": [
+  "AI The Somnium Files",
+  "AI: THE SOMNIUM FILES",
+  "Anno 117 - Pax Romana",
+  "Assassin's Creed Unity",
+  "Ball x Pit",
+  "Baldur's Gate 3"
+ ],
+ "renodxIniOverrides": {
+  "Jump Space": {
+   "Upgrade_R8G8B8A8_TYPELESS": "3"
+  },
+  "ZERO PARADES: For Dead Spies": {
+   "Upgrade_R8G8B8A8_TYPELESS": "1"
+  },
+  "Stellar Blade™": {
+   "Set_Path": "1"
+  },
+  "VHOLUME": {
+   "Set_Path": "1"
+  },
+  "Eternal Strands": {
+   "Set_Path": "1",
+   "Upgrade_R10G10B10A2_UNORM": "1"
+  }
+ },
+ "legacyReShadeVersions": {
+  "Max Payne 3": "6.4.1"
+ },
+ "forceExternalOnly": {
+  "Assassin's Creed Black Flag Resynced": {
+   "url": "https://www.nexusmods.com/assassinscreedblackflagresynced/mods/42",
+   "label": "Get on Nexus"
+  },
+  "Max Payne 3": {
+   "url": "https://www.nexusmods.com/maxpayne3/mods/218",
+   "label": "Get on Nexus"
+  }
+ },
+ "gameNotes": {
+  "Assassin's Creed Black Flag Resynced": {
+   "notes": "Partial rewrite of the game's DX12 post processing shaders to fix issues in tonemapping and the appearance of UI in HDR. Optional enhancements are also available.",
+   "notesUrl": "https://www.nexusmods.com/assassinscreedblackflagresynced/mods/42",
+   "notesUrlLabel": "Nexus Mods Page"
+  },
+  "CODE VEIN II": {
+   "notes": "ℹ️ Uses UE-Extended for HDR. RHI handles all file placement automatically. If the game has an in-game HDR option, enable that too."
+  },
+  "Crisol: Theater of Idols": {
+   "notes": "ℹ️ Uses UE-Extended for HDR. RHI handles all file placement automatically. If the game has an in-game HDR option, enable that too."
+  },
+  "Days Gone": {
+   "notes": "Must be using native res output and 100% res scale! HDR On in-game."
+  },
+  "Directive 8020": {
+   "notes": "ℹ️ Uses UE-Extended for HDR. RHI handles all file placement automatically. If the game has an in-game HDR option, enable that too."
+  },
+  "Dishonored": {
+   "notes": "ℹ️ This game has both 32-bit and 64-bit RenoDX builds.\n\n• 64-bit (default) — for the Microsoft Store and Epic Games Store versions.\n• 32-bit — for the Steam version. Enable 32-bit mode in 🎯 Overrides to use this."
+  }
+ }
+}

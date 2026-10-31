@@ -1,0 +1,15 @@
+{
+  "name": "ReShade RenoDX",
+  "author": "prtyslth",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "reshade",
+      "renodx",
+      "hdr",
+      "graphics"
+    ],
+    "description": "Install ReShade (with full add-on support) and the matching RenoDX HDR mod per game, with automatic game detection."
+  }
+}
