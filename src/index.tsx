@@ -27,7 +27,7 @@ import {
 } from "./backend";
 import { GameDetail } from "./GameDetail";
 
-const TITLE = "ReShade + RenoDX";
+const TITLE = "HDRDeck";
 const small: React.CSSProperties = { fontSize: "12px", lineHeight: "16px", whiteSpace: "pre-wrap" };
 
 // The QAM panel is re-mounted every time it opens; keep a little state around.
@@ -91,11 +91,11 @@ function Content() {
   };
 
   useEffect(() => {
-    const listener = addEventListener<[ProgressEvent]>("rdx_progress", (event) => setProgress(event));
+    const listener = addEventListener<[ProgressEvent]>("hdrdeck_progress", (event) => setProgress(event));
     getOverview().then(setOverview);
     reloadGames(false);
     checkReshade().then((r) => setLatestReshade(r.latest));
-    return () => removeEventListener("rdx_progress", listener);
+    return () => removeEventListener("hdrdeck_progress", listener);
   }, []);
 
   useEffect(() => {
@@ -311,7 +311,7 @@ function Content() {
 }
 
 export default definePlugin(() => ({
-  name: "ReShade RenoDX",
+  name: "HDRDeck",
   titleView: <div className={staticClasses.Title}>{TITLE}</div>,
   content: <Content />,
   icon: <FaMagic />,

@@ -8,9 +8,9 @@ import unittest
 
 from helpers import ROOT, FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer, write
 
-from rdxdeck import launchopts, pe
-from rdxdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, WIKI_URL
-from rdxdeck.reshade import DOWNLOAD_URL, RESHADE_HOME
+from hdrdeck import launchopts, pe
+from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, WIKI_URL
+from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME
 
 MB = 1024 * 1024
 ELDEN_URL = None  # filled from the fixture
@@ -39,7 +39,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         add_game(libs["root"], 1145360, "Hades", "Hades", {"Hades.x86_64": b"\x7fELF"})  # native Linux
         add_game(libs["root"], 231330, "3DMark", "3DMark", {"3DMark.exe": build_pe(True)})  # RHI blacklist
 
-        from rdxdeck.renodx import parse_wiki
+        from hdrdeck.renodx import parse_wiki
 
         catalog = parse_wiki(fixture("wiki-Mods.md"))
         self.elden_url = catalog.find_mod("ELDEN RING").url64

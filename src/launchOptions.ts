@@ -23,7 +23,7 @@ export function readLaunchOptions(appid: number, timeoutMs = 4000): Promise<stri
         finish(typeof details?.strLaunchOptions === "string" ? details.strLaunchOptions : "");
       });
     } catch (e) {
-      console.error("[ReShade+RenoDX] RegisterForAppDetails failed", e);
+      console.error("[HDRDeck] RegisterForAppDetails failed", e);
       finish(null);
     }
   });

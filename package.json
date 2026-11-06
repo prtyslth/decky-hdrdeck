@@ -1,7 +1,7 @@
 {
-  "name": "decky-reshade-renodx",
+  "name": "decky-hdrdeck",
   "version": "0.1.0",
-  "description": "Decky plugin that installs ReShade with full add-on support and the matching RenoDX mod per game",
+  "description": "Decky plugin for per-game HDR and graphics mods on Steam Deck (ReShade with add-on support + RenoDX)",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
@@ -9,7 +9,14 @@
     "typecheck": "tsc --noEmit",
     "test": "python3 -m unittest discover -s tests -v"
   },
-  "keywords": ["decky", "plugin", "steam-deck", "reshade", "renodx", "hdr"],
+  "keywords": [
+    "decky",
+    "plugin",
+    "steam-deck",
+    "hdr",
+    "reshade",
+    "renodx"
+  ],
   "license": "GPL-3.0-or-later",
   "devDependencies": {
     "@decky/rollup": "^1.0.2",
@@ -27,7 +34,14 @@
   },
   "pnpm": {
     "peerDependencyRules": {
-      "ignoreMissing": ["react", "react-dom"]
+      "ignoreMissing": [
+        "react",
+        "react-dom"
+      ]
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/prtyslth/decky-hdrdeck.git"
   }
 }

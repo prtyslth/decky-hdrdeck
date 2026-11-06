@@ -4,8 +4,8 @@ import unittest
 
 from helpers import build_pe, write  # noqa: F401  (sets sys.path)
 
-from rdxdeck import ini, launchopts, pe, vdf
-from rdxdeck.util import find_case_insensitive, name_tokens, normalize_name
+from hdrdeck import ini, launchopts, pe, vdf
+from hdrdeck.util import find_case_insensitive, name_tokens, normalize_name
 
 
 class VdfTests(unittest.TestCase):

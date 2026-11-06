@@ -15,8 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, os.path.join(ROOT, "py_modules"))
 
-from rdxdeck.net import Download, HttpError  # noqa: E402
-from rdxdeck.util import sha256_file  # noqa: E402
+from hdrdeck.net import Download, HttpError  # noqa: E402
+from hdrdeck.util import sha256_file  # noqa: E402
 
 
 def fixture(name: str) -> str:

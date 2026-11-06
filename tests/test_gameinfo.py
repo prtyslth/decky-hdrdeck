@@ -4,7 +4,7 @@ import unittest
 
 from helpers import build_pe, write
 
-from rdxdeck import gameinfo, steam
+from hdrdeck import gameinfo, steam
 
 MB = 1024 * 1024
 

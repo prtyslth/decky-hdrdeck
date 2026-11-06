@@ -1,15 +1,16 @@
 {
-  "name": "ReShade RenoDX",
+  "name": "HDRDeck",
   "author": "prtyslth",
   "flags": [],
   "api_version": 1,
   "publish": {
     "tags": [
+      "hdr",
       "reshade",
       "renodx",
-      "hdr",
-      "graphics"
+      "graphics",
+      "mods"
     ],
-    "description": "Install ReShade (with full add-on support) and the matching RenoDX HDR mod per game, with automatic game detection."
+    "description": "Per-game HDR and graphics mods for Proton games. Installs ReShade (full add-on support) with the matching RenoDX mod, with automatic game detection."
   }
 }

@@ -1,8 +1,10 @@
-# ReShade + RenoDX for Steam Deck (Decky plugin)
+# HDRDeck
 
-A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin that installs **ReShade with full add-on support** and the matching **[RenoDX](https://github.com/clshortfuse/renodx)** HDR mod per game, straight from the Quick Access Menu. Games are detected automatically, and each game is matched to its RenoDX mod automatically.
+A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for per-game HDR and graphics mods on the Steam Deck and other SteamOS handhelds, run from the Quick Access Menu.
 
-It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) for Windows, but only covers the ReShade + RenoDX part, adapted for Proton.
+It currently does one thing: it installs **ReShade with full add-on support** and the matching **[RenoDX](https://github.com/clshortfuse/renodx)** HDR mod per game. Games are detected automatically, and each game is matched to its RenoDX mod automatically. More mod types can be added later.
+
+It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) for Windows, adapted for Proton.
 
 > **Single-player only.** ReShade with add-on support can be blocked by anti-cheat or get you banned in online games. The plugin warns you when it detects Easy Anti-Cheat or BattlEye.
 
@@ -23,14 +25,14 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 ## Install
 
 1. Install [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) and turn on **Developer mode** in Decky's settings.
-2. Build the zip (see below) or take a prebuilt `decky-reshade-renodx.zip`.
+2. Build the zip (see below) or take a prebuilt `decky-hdrdeck.zip`.
 3. Decky → Settings → Developer → **Install Plugin from ZIP**, then pick the zip.
 
-Alternatively, copy the unpacked `decky-reshade-renodx` folder to `~/homebrew/plugins/` and restart Decky.
+Alternatively, copy the unpacked `decky-hdrdeck` folder to `~/homebrew/plugins/` and restart Decky.
 
 ## Use
 
-1. Open the Quick Access Menu (`…` button) → **ReShade + RenoDX**.
+1. Open the Quick Access Menu (`…` button) → **HDRDeck**.
 2. Pick a game. A game that's running is selected automatically. ★ means a dedicated RenoDX mod, ☆ a generic engine mod, ● already installed.
 3. Press **Install ReShade + RenoDX**, then start the game.
 4. Open the overlay with the **Home** key. Bind Home to a back button in the game's Steam Input layout (Keyboard → Home). RenoDX's settings are in the *Add-ons* tab.
@@ -62,21 +64,21 @@ If reshade.me can't be reached, put `ReShade_Setup_X.Y.Z_Addon.exe` into `~/Down
 pnpm install
 pnpm build                               # frontend → dist/index.js
 python3 -m unittest discover -s tests    # backend tests (no network needed)
-scripts/package.sh                       # build + test + out/decky-reshade-renodx.zip
+scripts/package.sh                       # build + test + out/decky-hdrdeck.zip
 ```
 
 Layout:
 
 - `main.py`: Decky backend entry point (the `Plugin` class called from the frontend)
-- `py_modules/rdxdeck/`: `steam` (libraries), `gameinfo` + `pe` (exe, engine, API, bitness), `reshade` (download/extract), `renodx` (wiki parser, matching, RHI overrides), `installer`, `launchopts`, `ini`, `net`
+- `py_modules/hdrdeck/`: `steam` (libraries), `gameinfo` + `pe` (exe, engine, API, bitness), `reshade` (download/extract), `renodx` (wiki parser, matching, RHI overrides), `installer`, `launchopts`, `ini`, `net`
 - `src/`: React UI (`index.tsx` for the QAM panel, `GameDetail.tsx` for per-game actions, `launchOptions.ts` for Steam launch options via `SteamClient`)
 - `tests/`: unit and end-to-end tests with synthetic PE files, a fake Steam library and a fake HTTP layer. `tests/fixtures/wiki-Mods.md` is a trimmed copy of the real wiki page. To check the parser against the live page, set `RDX_FULL_WIKI=/path/to/Mods.md`.
 
 Files on the Deck:
 
-- `~/homebrew/settings/decky-reshade-renodx/settings.json`: settings and per-game choices
-- `~/homebrew/settings/decky-reshade-renodx/installs.json`: what was installed where
-- `~/homebrew/data/decky-reshade-renodx/`: ReShade cache, mod list cache, backups
+- `~/homebrew/settings/decky-hdrdeck/settings.json`: settings and per-game choices
+- `~/homebrew/settings/decky-hdrdeck/installs.json`: what was installed where
+- `~/homebrew/data/decky-hdrdeck/`: ReShade cache, mod list cache, backups
 
 ## Credits
 

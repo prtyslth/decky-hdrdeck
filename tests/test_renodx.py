@@ -4,7 +4,7 @@ import unittest
 
 from helpers import fixture
 
-from rdxdeck.renodx import Catalog, Overrides, match_game, parse_rhi_db, parse_wiki
+from hdrdeck.renodx import Catalog, Overrides, match_game, parse_rhi_db, parse_wiki
 
 
 class WikiParseTests(unittest.TestCase):

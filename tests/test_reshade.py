@@ -5,8 +5,8 @@ import unittest
 
 from helpers import FakeHttp, reshade_installer, write
 
-from rdxdeck import pe
-from rdxdeck.reshade import DOWNLOAD_URL, GITHUB_TAGS, RESHADE_HOME, ReShadeError, ReShadeManager, extract_installer
+from hdrdeck import pe
+from hdrdeck.reshade import DOWNLOAD_URL, GITHUB_TAGS, RESHADE_HOME, ReShadeError, ReShadeManager, extract_installer
 
 PAGE = '<a href="/downloads/ReShade_Setup_6.5.1_Addon.exe">x</a> <a href="/downloads/ReShade_Setup_6.6.2_Addon.exe">y</a>'
 

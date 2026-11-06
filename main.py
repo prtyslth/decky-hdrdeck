@@ -1,7 +1,7 @@
-"""Decky backend for "ReShade + RenoDX".
+"""Decky backend for HDRDeck.
 
 The frontend calls the async methods of `Plugin` via @decky/api `callable`.
-All heavy lifting lives in py_modules/rdxdeck.
+All heavy lifting lives in py_modules/hdrdeck.
 """
 
 import asyncio
@@ -12,12 +12,12 @@ from typing import Any, Dict, List, Optional
 
 import decky
 
-from rdxdeck import gameinfo, launchopts, pe, steam
-from rdxdeck.installer import GameContext, InstallError, InstallOptions, Installer
-from rdxdeck.net import Http
-from rdxdeck.renodx import CatalogStore, match_game
-from rdxdeck.reshade import ReShadeError, ReShadeManager
-from rdxdeck.util import load_json, save_json
+from hdrdeck import gameinfo, launchopts, pe, steam
+from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
+from hdrdeck.net import Http
+from hdrdeck.renodx import CatalogStore, match_game
+from hdrdeck.reshade import ReShadeError, ReShadeManager
+from hdrdeck.util import load_json, save_json
 
 SCAN_VERSION = 3
 DEFAULT_SETTINGS: Dict[str, Any] = {
@@ -66,7 +66,7 @@ class Plugin:
     async def _progress(self, appid: int, message: str, fraction: Optional[float] = None) -> None:
         self.busy = message
         try:
-            await decky.emit("rdx_progress", {"appid": appid, "message": message, "fraction": fraction})
+            await decky.emit("hdrdeck_progress", {"appid": appid, "message": message, "fraction": fraction})
         except Exception:
             pass
 
@@ -162,7 +162,7 @@ class Plugin:
 
     # ------------------------------------------------------------ lifecycle
     async def _main(self) -> None:
-        decky.logger.info("ReShade + RenoDX backend started")
+        decky.logger.info("HDRDeck backend started")
         try:
             if self.catalog.stale():
                 await self.catalog.refresh(use_rhi_manifest=self.settings["use_rhi_manifest"])

@@ -27,7 +27,7 @@ import {
 } from "./backend";
 import { applyLaunchOptions, clearLaunchOptions, hasLaunchOverride, manualLaunchOptions } from "./launchOptions";
 
-const TITLE = "ReShade + RenoDX";
+const TITLE = "HDRDeck";
 let cachedModChoices: { data: string; label: string }[] | null = null;
 
 const small: React.CSSProperties = { fontSize: "12px", lineHeight: "16px", whiteSpace: "pre-wrap", wordBreak: "break-word" };

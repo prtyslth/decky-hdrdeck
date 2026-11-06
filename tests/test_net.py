@@ -1,4 +1,4 @@
-"""Exercises rdxdeck.net.Http against a local HTTP server (aiohttp or urllib path)."""
+"""Exercises hdrdeck.net.Http against a local HTTP server (aiohttp or urllib path)."""
 
 import http.server
 import os
@@ -8,7 +8,7 @@ import unittest
 
 import helpers  # noqa: F401  (sets sys.path)
 
-from rdxdeck import net
+from hdrdeck import net
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):
