@@ -1,4 +1,4 @@
-import { launchOptionsAdd, launchOptionsCheck, launchOptionsRemove } from "./backend";
+import { launchOptionsApply, launchOptionsClear, launchOptionsOk } from "./backend";
 
 /**
  * Reads a game's current Steam launch options. Resolves to null if Steam does
@@ -14,7 +14,7 @@ export function readLaunchOptions(appid: number, timeoutMs = 4000): Promise<stri
       clearTimeout(timer);
       // Unregister asynchronously: the callback can fire before the
       // registration object has been returned to us.
-      setTimeout(() => registration?.unregister(), 0);
+      setTimeout(() => registration?.unregister?.(), 0);
       resolve(value);
     };
     const timer = setTimeout(() => finish(null), timeoutMs);
@@ -29,37 +29,46 @@ export function readLaunchOptions(appid: number, timeoutMs = 4000): Promise<stri
   });
 }
 
+function writeLaunchOptions(appid: number, options: string): boolean {
+  try {
+    SteamClient.Apps.SetAppLaunchOptions(appid, options);
+    return true;
+  } catch (e) {
+    console.error("[HDRDeck] SetAppLaunchOptions failed", e);
+    return false;
+  }
+}
+
 export interface LaunchOptionChange {
   ok: boolean;
-  before: string | null;
   after: string | null;
 }
 
-/** Adds `<dll>=n,b` to WINEDLLOVERRIDES (and removes a previous DLL's entry). */
-export async function applyLaunchOptions(appid: number, dll: string, previousDll?: string | null): Promise<LaunchOptionChange> {
+/**
+ * Makes the launch options of an installed game load ReShade: adds
+ * `<dll>=n,b` to WINEDLLOVERRIDES (dropping a previous DLL name) and keeps
+ * everything else the user configured. The backend decides the exact string.
+ */
+export async function applyLaunchOptions(appid: number, previousDll?: string | null): Promise<LaunchOptionChange> {
   const before = await readLaunchOptions(appid);
-  if (before === null) return { ok: false, before, after: null };
-  let next = before;
-  if (previousDll && previousDll !== dll) next = await launchOptionsRemove(next, previousDll);
-  next = await launchOptionsAdd(next, dll);
-  if (next !== before) SteamClient.Apps.SetAppLaunchOptions(appid, next);
-  return { ok: true, before, after: next };
+  if (before === null) return { ok: false, after: null };
+  const result = await launchOptionsApply(appid, before, previousDll ?? null);
+  if (result.changed && !writeLaunchOptions(appid, result.options)) return { ok: false, after: null };
+  return { ok: true, after: result.options };
 }
 
-export async function clearLaunchOptions(appid: number, dll: string): Promise<LaunchOptionChange> {
+/** Removes the plugin's entries again after an uninstall. */
+export async function clearLaunchOptions(appid: number, dll: string, env: string[]): Promise<LaunchOptionChange> {
   const before = await readLaunchOptions(appid);
-  if (before === null) return { ok: false, before, after: null };
-  const next = await launchOptionsRemove(before, dll);
-  if (next !== before) SteamClient.Apps.SetAppLaunchOptions(appid, next);
-  return { ok: true, before, after: next };
+  if (before === null) return { ok: false, after: null };
+  const next = await launchOptionsClear(before, dll, env);
+  if (next !== before && !writeLaunchOptions(appid, next)) return { ok: false, after: null };
+  return { ok: true, after: next };
 }
 
-export async function hasLaunchOverride(appid: number, dll: string): Promise<boolean | null> {
+/** true = launch options are as they should be, false = need fixing, null = could not read them. */
+export async function launchOptionsUpToDate(appid: number): Promise<boolean | null> {
   const current = await readLaunchOptions(appid);
   if (current === null) return null;
-  return launchOptionsCheck(current, dll);
-}
-
-export function manualLaunchOptions(dll: string): string {
-  return `WINEDLLOVERRIDES="${dll}=n,b" %command%`;
+  return launchOptionsOk(appid, current);
 }

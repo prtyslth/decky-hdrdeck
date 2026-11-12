@@ -43,11 +43,11 @@ ANTICHEAT_FILES = {
 }
 
 _SKIP_EXE = re.compile(
-    r"^(unins\d*|uninstall.*|.*crash.*|.*redist.*|vc_?redist.*|dxsetup|dxwebsetup|dotnet.*|ndp\d.*|"
-    r"ue\d?prereqsetup.*|.*prereq.*|unitycrashhandler.*|easyanticheat.*|start_protected_game|"
-    r"beservice.*|battleye.*|.*bugreport.*|.*errorreport.*|qtwebengineprocess|cefsharp.*|"
-    r".*webhelper.*|7z.*|python\w*|java\w*|dxdiag|physx.*|oalinst|directx.*|.*_be|"
-    r"eaanticheat.*|cefprocess|zfgamebrowser|.*cleanup.*|vrwebhelper)\.exe$",
+    r"^(unins\d*|uninstall.*|.*crash[ _-]?(report|handler|pad|sender|dump|uploader).*|bugsplat.*|"
+    r".*redist.*|vc_?redist.*|dxsetup|dxwebsetup|dotnet.*|ndp\d.*|ue\d?prereqsetup.*|.*prereq.*|"
+    r"easyanticheat.*|start_protected_game|beservice.*|battleye.*|.*bugreport.*|.*errorreport.*|"
+    r"qtwebengineprocess|cefsharp.*|.*webhelper.*|7z\w*|python\w*|javaw?|dxdiag|physx.*|oalinst|"
+    r"directx.*|.*_be|eaanticheat.*|cefprocess|zfgamebrowser|.*cleanup.*|vrwebhelper)\.exe$",
     re.IGNORECASE,
 )
 _PENALIZE_EXE = re.compile(
@@ -61,15 +61,19 @@ KNOWN_PROXY_DLLS = (
     "dinput8.dll", "winmm.dll", "version.dll", "ddraw.dll",
 )
 
+# Checked in order; tools that embed other tools' names come first.
 _DLL_SIGNATURES = (
-    (b"crosire", "ReShade"),
-    (b"OptiScaler", "OptiScaler"),
-    (b"SpecialK", "Special K"),
-    (b"ENBSeries", "ENBSeries"),
-    (b"Ultimate-ASI-Loader", "Ultimate ASI Loader"),
-    (b"ThirteenAG", "Ultimate ASI Loader"),
-    (b"display_commander", "Display Commander"),
-    (b"dxvk", "DXVK"),
+    ("OptiScaler", "OptiScaler"),
+    ("SpecialK", "Special K"),
+    ("Special K", "Special K"),
+    ("ENBSeries", "ENBSeries"),
+    ("Ultimate-ASI-Loader", "Ultimate ASI Loader"),
+    ("ThirteenAG", "Ultimate ASI Loader"),
+    ("display_commander", "Display Commander"),
+    ("crosire", "ReShade"),
+    ("dxvk.conf", "DXVK"),
+    ("vkd3d-proton", "VKD3D-Proton"),
+    ("dgVoodoo", "dgVoodoo"),
 )
 
 ENGINE_LABELS = {
@@ -240,17 +244,19 @@ def _apis_label(apis: List[str]) -> str:
 
 
 def choose_dll(apis: List[str], engine: str) -> Optional[str]:
-    """The proxy DLL name ReShade should be installed as. None = unsupported."""
+    """The proxy DLL name ReShade should be installed as. None = unsupported.
+
+    ReShade can act as dxgi/d3d9/d3d10/d3d11/d3d12/opengl32/dinput8, but has
+    no d3d8 entry points, and its Vulkan layer is not loaded under Proton.
+    """
     s = set(apis)
     if s & {"dx10", "dx11", "dx12", "dxgi"}:
         return "dxgi.dll"
     if "dx9" in s:
         return "d3d9.dll"
-    if "dx8" in s:
-        return "d3d8.dll"
     if "opengl" in s:
         return "opengl32.dll"
-    if s == {"vulkan"} and engine not in ("unreal", "unity"):
+    if s and s <= {"vulkan", "dx8", "ddraw"} and engine not in ("unreal", "unity"):
         return None
     return "dxgi.dll"
 
@@ -266,7 +272,7 @@ def parse_api_override(value: str) -> List[str]:
     return apis
 
 
-def identify_dll(path: str, limit: int = 64 * 1024 * 1024) -> str:
+def identify_dll(path: str, limit: int = 96 * 1024 * 1024) -> str:
     """Best-effort guess which tool a proxy DLL belongs to."""
     try:
         if os.path.getsize(path) > limit:
@@ -276,7 +282,7 @@ def identify_dll(path: str, limit: int = 64 * 1024 * 1024) -> str:
     except OSError:
         return "unknown"
     for needle, label in _DLL_SIGNATURES:
-        if needle in data:
+        if needle.encode("ascii") in data or needle.encode("utf-16-le") in data:
             return label
     return "unknown"
 
@@ -359,6 +365,13 @@ def scan_game(
         scan.is64 = bits_override == 64
 
     apis = pe.graphics_apis(info)
+    if apis and set(apis) <= {"vulkan"}:
+        for _, path in candidates:
+            if path == exe or os.path.dirname(path) != scan.target_dir or _PENALIZE_EXE.search(os.path.basename(path)):
+                continue
+            for api in pe.graphics_apis(infos.get(path)):
+                if api != "vulkan" and api not in apis:
+                    apis.append(api)
     if any(os.path.isdir(os.path.join(scan.target_dir, d)) for d in ("D3D12", "d3d12")) or find_case_insensitive(scan.target_dir, "D3D12Core.dll"):
         if "dx12" not in apis:
             apis.append("dx12")
@@ -395,7 +408,12 @@ def scan_game(
     if not scan.has_windows_exe:
         scan.warnings.append("No Windows executable found. Native Linux builds cannot use ReShade; force Proton in the game's compatibility settings.")
     if scan.dll_name is None:
-        scan.warnings.append("This game appears to use Vulkan only. ReShade's Vulkan layer is not loaded under Proton, so ReShade/RenoDX will most likely not work.")
+        if "vulkan" in apis:
+            scan.warnings.append("This game appears to use Vulkan only. ReShade's Vulkan layer is not loaded under Proton, so ReShade/RenoDX will most likely not work.")
+        else:
+            scan.warnings.append("This game uses DirectX 8 or older, which ReShade cannot hook directly.")
+    elif "vulkan" in apis:
+        scan.warnings.append("This game also has a Vulkan renderer. ReShade only works with the DirectX one, so start the game in DirectX mode.")
     if scan.anticheat:
         scan.warnings.append(
             "Anti-cheat detected (" + ", ".join(scan.anticheat) + "). ReShade with add-on support can get you banned online and is often blocked. Use in offline/single-player only."

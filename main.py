@@ -6,27 +6,28 @@ All heavy lifting lives in py_modules/hdrdeck.
 
 import asyncio
 import os
-import time
-from dataclasses import asdict
 from typing import Any, Dict, List, Optional
 
 import decky
 
-from hdrdeck import gameinfo, launchopts, pe, steam
+from hdrdeck import gameinfo, launchopts, steam
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
 from hdrdeck.renodx import CatalogStore, match_game
-from hdrdeck.reshade import ReShadeError, ReShadeManager
+from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
 from hdrdeck.util import load_json, save_json
 
-SCAN_VERSION = 3
+SCAN_VERSION = 4
+RESHADE_CHECK_TTL = 6 * 3600
+HDR_ENV = "DXVK_HDR"
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "manage_launch_options": True,
     "dxvk_hdr": False,
     "use_rhi_manifest": True,
     "show_all_games": False,
 }
-DLL_CHOICES = ["dxgi.dll", "d3d11.dll", "d3d12.dll", "d3d10.dll", "d3d9.dll", "d3d8.dll", "opengl32.dll", "dinput8.dll"]
+# Names ReShade exports entry points for (there is no d3d8 proxy).
+DLL_CHOICES = ["dxgi.dll", "d3d11.dll", "d3d12.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll", "dinput8.dll"]
 
 
 def _scan_from_dict(data: Dict[str, Any]) -> gameinfo.GameScan:
@@ -46,32 +47,50 @@ class Plugin:
         os.makedirs(self.settings_dir, exist_ok=True)
         os.makedirs(self.runtime_dir, exist_ok=True)
         self.downloads_dir = os.path.join(self.home, "Downloads")
-        self.http = Http()
-        self.reshade = ReShadeManager(os.path.join(self.runtime_dir, "reshade"), self.http, [self.downloads_dir], decky.logger)
-        self.catalog = CatalogStore(os.path.join(self.runtime_dir, "catalog"), self.http, decky.logger)
-        self.installer = Installer(
-            os.path.join(self.settings_dir, "installs.json"), self.runtime_dir, self.reshade, self.http, decky.logger
-        )
+
         self.settings_path = os.path.join(self.settings_dir, "settings.json")
         self.settings: Dict[str, Any] = {**DEFAULT_SETTINGS, **load_json(self.settings_path, {})}
         self.settings.setdefault("games", {})
+
+        self.http = Http()
+        self.reshade = ReShadeManager(os.path.join(self.runtime_dir, "reshade"), self.http, [self.downloads_dir], decky.logger)
+        self.catalog = CatalogStore(
+            os.path.join(self.runtime_dir, "catalog"), self.http, decky.logger, bool(self.settings["use_rhi_manifest"])
+        )
+        self.installer = Installer(
+            os.path.join(self.settings_dir, "installs.json"), self.runtime_dir, self.reshade, self.http, decky.logger
+        )
         self.scan_cache_path = os.path.join(self.runtime_dir, "scan-cache.json")
         self.scan_cache: Dict[str, Any] = load_json(self.scan_cache_path, {})
+        self._scan_dirty = False
         self.apps: Dict[int, steam.SteamApp] = {}
         self.lock = asyncio.Lock()
         self.latest_reshade: Optional[str] = None
         self.busy: Optional[str] = None
+        self._refresh_task: Optional["asyncio.Task[Any]"] = None
 
     # ------------------------------------------------------------------ utils
+    async def _emit(self, event: str, payload: Dict[str, Any]) -> None:
+        try:
+            await decky.emit(event, payload)
+        except Exception:  # the UI may simply not be listening
+            pass
+
     async def _progress(self, appid: int, message: str, fraction: Optional[float] = None) -> None:
         self.busy = message
-        try:
-            await decky.emit("hdrdeck_progress", {"appid": appid, "message": message, "fraction": fraction})
-        except Exception:
-            pass
+        await self._emit("hdrdeck_progress", {"appid": appid, "message": message, "fraction": fraction})
 
     def _save_settings(self) -> None:
         save_json(self.settings_path, self.settings)
+
+    def _save_scan_cache(self) -> None:
+        if not self._scan_dirty:
+            return
+        try:
+            save_json(self.scan_cache_path, self.scan_cache)
+            self._scan_dirty = False
+        except OSError as err:  # only a cache; never fail an action over it
+            decky.logger.warning("Could not save the scan cache: %s", err)
 
     def _prefs(self, appid: int) -> Dict[str, Any]:
         return dict(self.settings["games"].get(str(appid)) or {})
@@ -92,6 +111,39 @@ class Plugin:
             raise InstallError(f"Steam app {appid} is not installed.")
         return self.apps[appid]
 
+    # ------------------------------------------------------------- catalog
+    async def _refresh_catalog(self, force: bool = False, notify: bool = True) -> bool:
+        try:
+            changed = await self.catalog.refresh(force)
+        except Exception as err:
+            decky.logger.warning("Catalog refresh failed: %s", err)
+            return False
+        if changed and notify:
+            await self._emit("hdrdeck_catalog", self.catalog.summary())
+        return changed
+
+    def _refreshing(self) -> bool:
+        return self._refresh_task is not None and not self._refresh_task.done()
+
+    async def _ensure_catalog(self) -> None:
+        """Makes sure a mod list is loaded without making the UI wait for it.
+
+        With a cached list the call returns at once and a stale list is renewed
+        in the background (announced by an "hdrdeck_catalog" event). Only the
+        very first run, with nothing cached, waits for the download.
+        """
+        loop = asyncio.get_running_loop()
+        if self.catalog.catalog.mods:
+            if not self._refreshing() and self.catalog.should_refresh():
+                self._refresh_task = loop.create_task(self._refresh_catalog())
+            return
+        if not self._refreshing():
+            if not self.catalog.should_refresh():
+                return
+            self._refresh_task = loop.create_task(self._refresh_catalog(notify=False))
+        await asyncio.shield(self._refresh_task)
+
+    # ---------------------------------------------------------------- scan
     def _scan_inputs(self, app: steam.SteamApp) -> Dict[str, Any]:
         ov = self.catalog.overrides
         prefs = self._prefs(app.appid)
@@ -108,7 +160,7 @@ class Plugin:
         if not force and cached and cached.get("key") == key:
             try:
                 return _scan_from_dict(cached["scan"])
-            except TypeError:
+            except (TypeError, KeyError):
                 pass
         scan = await self._run(
             lambda: gameinfo.scan_game(
@@ -116,6 +168,7 @@ class Plugin:
             )
         )
         self.scan_cache[str(app.appid)] = {"key": key, "scan": scan.to_dict()}
+        self._scan_dirty = True
         return scan
 
     def _context(self, app: steam.SteamApp, scan: gameinfo.GameScan) -> GameContext:
@@ -144,33 +197,25 @@ class Plugin:
         return scan.dll_name
 
     def _summary(self, app: steam.SteamApp, scan: gameinfo.GameScan, ctx: GameContext) -> Dict[str, Any]:
-        status = self.installer.status(app.appid)
+        rec = self.installer.record(app.appid) or {}
         return {
             "appid": app.appid,
             "name": app.name,
-            "engine": scan.engine_label,
-            "api": scan.api_label,
             "has_exe": scan.has_windows_exe,
             "mod_kind": ctx.match.kind,
-            "mod_title": ctx.match.title,
-            "mod_status": ctx.match.status,
             "mod_downloadable": ctx.match.downloadable,
-            "installed": status.get("installed", False),
-            "addon_installed": bool(status.get("addon_file")),
-            "warnings": len(scan.warnings),
+            "installed": bool(rec),
+            "addon_installed": bool(rec.get("addon")),
         }
 
     # ------------------------------------------------------------ lifecycle
     async def _main(self) -> None:
         decky.logger.info("HDRDeck backend started")
-        try:
-            if self.catalog.stale():
-                await self.catalog.refresh(use_rhi_manifest=self.settings["use_rhi_manifest"])
-        except Exception as err:
-            decky.logger.warning("Initial catalog refresh failed: %s", err)
 
     async def _unload(self) -> None:
-        save_json(self.scan_cache_path, self.scan_cache)
+        if self._refreshing():
+            self._refresh_task.cancel()
+        self._save_scan_cache()
 
     async def _uninstall(self) -> None:
         # Game files are left alone on purpose: uninstalling the plugin must not
@@ -186,29 +231,30 @@ class Plugin:
             "reshade": {"cached": self.reshade.cached_versions(), "latest": self.latest_reshade},
             "downloads_dir": self.downloads_dir,
             "installed_count": len(self.installer.state),
-            "busy": self.busy if self.lock.locked() else None,
+            "busy": (self.busy or "Working…") if self.lock.locked() else None,
         }
 
     async def set_settings(self, values: Dict[str, Any]) -> Dict[str, Any]:
         for key, value in (values or {}).items():
             if key in DEFAULT_SETTINGS:
-                self.settings[key] = type(DEFAULT_SETTINGS[key])(value)
+                self.settings[key] = bool(value)
+        self.catalog.use_manifest = bool(self.settings["use_rhi_manifest"])
         self._save_settings()
         return await self.get_overview()
 
     async def list_games(self, force: bool = False) -> List[Dict[str, Any]]:
-        if self.catalog.stale():
-            try:
-                await self.catalog.refresh(use_rhi_manifest=self.settings["use_rhi_manifest"])
-            except Exception as err:
-                decky.logger.warning("Catalog refresh failed: %s", err)
+        """Installed games with their match/install state (scans are cached)."""
+        await self._ensure_catalog()
         apps = await self._load_apps()
         result = []
         for index, app in enumerate(apps):
             if self.catalog.overrides.blacklisted(app.name):
                 continue
             if force or str(app.appid) not in self.scan_cache:
-                await self._progress(0, f"Scanning {app.name} ({index + 1}/{len(apps)})", (index + 1) / max(1, len(apps)))
+                await self._emit(
+                    "hdrdeck_progress",
+                    {"appid": 0, "message": f"Scanning {app.name}", "fraction": (index + 1) / max(1, len(apps))},
+                )
             try:
                 scan = await self._scan(app, force)
             except Exception as err:
@@ -217,49 +263,48 @@ class Plugin:
             if not scan.has_windows_exe and not self.settings["show_all_games"]:
                 continue
             result.append(self._summary(app, scan, self._context(app, scan)))
-        save_json(self.scan_cache_path, self.scan_cache)
-        self.busy = None
+        self._save_scan_cache()
         return result
 
     async def get_game(self, appid: int, rescan: bool = False) -> Dict[str, Any]:
+        await self._ensure_catalog()
         app = await self._app(appid)
         scan = await self._scan(app, rescan)
-        if rescan:
-            save_json(self.scan_cache_path, self.scan_cache)
+        self._save_scan_cache()
         ctx = self._context(app, scan)
         ov = self.catalog.overrides
-        notes = []
-        for field_name, label in (("reshadeGameInfo", "ReShade"),):
-            text = ov.note(field_name, app.name)
-            if text:
-                notes.append(f"{label}: {text}")
         warnings = list(scan.warnings)
         install_warnings = ov.get("installWarnings", app.name)
         if isinstance(install_warnings, dict):
-            for key in ("reshade", "renodx"):
-                if install_warnings.get(key):
-                    warnings.append(str(install_warnings[key]))
+            warnings.extend(str(install_warnings[key]) for key in ("reshade", "renodx") if install_warnings.get(key))
+        reshade_note = ov.note("reshadeGameInfo", app.name)
         status = self.installer.status(app.appid)
-        foreign = {
-            name: kind
-            for name, kind in scan.existing_proxies.items()
-            if not (status.get("installed") and name.lower() == (status.get("dll_name") or "").lower())
-        }
+        installed_dll = (status.get("dll_name") or "").lower()
+        foreign = {name: kind for name, kind in scan.existing_proxies.items() if name.lower() != installed_dll}
+        dll_name = self._effective_dll(app, scan)
+        latest = self.latest_reshade
         return {
             "appid": app.appid,
             "name": app.name,
             "install_path": app.install_path,
             "scan": scan.to_dict(),
-            "dll_name": self._effective_dll(app, scan),
+            "dll_name": dll_name,
             "dll_choices": DLL_CHOICES,
             "match": ctx.match.to_dict(),
             "status": status,
             "prefs": self._prefs(app.appid),
             "pinned_reshade": ctx.reshade_version,
-            "notes": notes,
+            "reshade_update": bool(
+                status.get("installed")
+                and latest
+                and not ctx.reshade_version
+                and version_key(latest) > version_key(status.get("reshade_version") or "0")
+            ),
+            "notes": [f"ReShade: {reshade_note}"] if reshade_note else [],
             "warnings": warnings,
             "foreign_proxies": foreign,
             "dir_choices": sorted({os.path.dirname(c.rel) or "." for c in scan.candidates}),
+            "launch_hint": self._launch_options(app.appid, "", None, commit=False)["options"] if status.get("installed") else "",
         }
 
     async def set_game_prefs(self, appid: int, prefs: Dict[str, Any]) -> Dict[str, Any]:
@@ -281,11 +326,14 @@ class Plugin:
     async def get_mod_choices(self) -> List[Dict[str, str]]:
         return self.catalog.mod_choices()
 
+    # ------------------------------------------------------------- actions
     async def _do_install(self, appid: int, opts: InstallOptions) -> Dict[str, Any]:
         if self.lock.locked():
             return {"ok": False, "error": f"Busy: {self.busy or 'another operation is running'}"}
         async with self.lock:
+            self.busy = "Working…"
             try:
+                await self._ensure_catalog()
                 app = await self._app(appid)
                 scan = await self._scan(app, force=True)
                 ctx = self._context(app, scan)
@@ -296,7 +344,11 @@ class Plugin:
                     await self._progress(app.appid, message, fraction)
 
                 result = await self.installer.install(ctx, opts, progress)
-                result["message"] = self._install_message(ctx, result)
+                status = result.get("status") or {}
+                parts = [f"ReShade {status.get('reshade_version')} as {status.get('dll_name')}"]
+                if status.get("addon_file"):
+                    parts.append(status["addon_file"])
+                result["message"] = f"{app.name}: " + " + ".join(parts)
                 return result
             except (InstallError, ReShadeError) as err:
                 return {"ok": False, "error": str(err)}
@@ -304,22 +356,15 @@ class Plugin:
                 decky.logger.exception("Install failed")
                 return {"ok": False, "error": f"Unexpected error: {err}"}
             finally:
-                save_json(self.scan_cache_path, self.scan_cache)
+                self._save_scan_cache()
                 self.busy = None
 
-    @staticmethod
-    def _install_message(ctx: GameContext, result: Dict[str, Any]) -> str:
-        status = result.get("status") or {}
-        parts = [f"ReShade {status.get('reshade_version')} as {status.get('dll_name')}"]
-        if status.get("addon_file"):
-            parts.append(status["addon_file"])
-        return "Installed " + " + ".join(parts)
-
     async def install(self, appid: int, renodx: bool = True, local_addon: Optional[str] = None) -> Dict[str, Any]:
-        return await self._do_install(int(appid), InstallOptions(reshade=True, renodx=bool(renodx or local_addon), local_addon=local_addon))
+        opts = InstallOptions(reshade=True, renodx=bool(renodx or local_addon), local_addon=local_addon or None)
+        return await self._do_install(int(appid), opts)
 
     async def install_addon_only(self, appid: int, local_addon: Optional[str] = None) -> Dict[str, Any]:
-        return await self._do_install(int(appid), InstallOptions(reshade=False, renodx=True, local_addon=local_addon))
+        return await self._do_install(int(appid), InstallOptions(reshade=False, renodx=True, local_addon=local_addon or None))
 
     async def update(self, appid: int) -> Dict[str, Any]:
         status = self.installer.status(int(appid))
@@ -328,9 +373,25 @@ class Plugin:
         keep_addon = bool(status.get("addon_file")) and status.get("addon_kind") != "local"
         return await self._do_install(int(appid), InstallOptions(reshade=True, renodx=keep_addon))
 
+    async def update_all(self) -> Dict[str, Any]:
+        """Updates ReShade and the downloaded addon of every game that is still installed."""
+        await self._load_apps()
+        results = []
+        for key in list(self.installer.state.keys()):
+            appid = int(key)
+            if appid not in self.apps:
+                continue  # game currently not installed (or its SD card is out)
+            res = await self.update(appid)
+            results.append({"appid": appid, "name": self.apps[appid].name, "ok": bool(res.get("ok")), "error": res.get("error")})
+        return {"ok": all(r["ok"] for r in results), "results": results}
+
     async def remove_addon(self, appid: int) -> Dict[str, Any]:
+        if self.lock.locked():
+            return {"ok": False, "error": "Busy, try again in a moment"}
         async with self.lock:
-            return await self.installer.remove_addon(int(appid))
+            result = await self.installer.remove_addon(int(appid))
+            result["message"] = "RenoDX mod removed"
+            return result
 
     async def uninstall(self, appid: int) -> Dict[str, Any]:
         if self.lock.locked():
@@ -345,43 +406,70 @@ class Plugin:
                 return {"ok": False, "error": f"Unexpected error: {err}"}
 
     async def refresh_catalog(self) -> Dict[str, Any]:
-        await self.catalog.refresh(force=True, use_rhi_manifest=self.settings["use_rhi_manifest"])
+        if self._refreshing():
+            await asyncio.shield(self._refresh_task)
+        await self._refresh_catalog(force=True, notify=False)
         return self.catalog.summary()
 
-    async def check_reshade(self) -> Dict[str, Any]:
+    async def check_reshade(self, force: bool = False) -> Dict[str, Any]:
+        error = ""
         try:
-            self.latest_reshade, _ = await self.reshade.latest()
-            error = ""
+            self.latest_reshade, _ = await self.reshade.latest(max_age=0 if force else RESHADE_CHECK_TTL)
         except ReShadeError as err:
             error = str(err)
         return {"latest": self.latest_reshade, "cached": self.reshade.cached_versions(), "error": error}
 
     async def update_reshade(self) -> Dict[str, Any]:
+        if self.lock.locked():
+            return {"ok": False, "error": "Busy, try again in a moment"}
         async with self.lock:
+            self.busy = "Checking ReShade…"
             try:
                 version = await self.reshade.ensure(None, lambda m, f: self._progress(0, m, f))
+                self.latest_reshade = self.latest_reshade or version
                 return {"ok": True, "version": version, "cached": self.reshade.cached_versions()}
             except ReShadeError as err:
                 return {"ok": False, "error": str(err)}
             finally:
                 self.busy = None
 
-    async def update_all(self) -> Dict[str, Any]:
-        """Re-installs ReShade (latest) and re-downloads addons for every installed game."""
-        results = []
-        for appid in list(self.installer.state.keys()):
-            res = await self.update(int(appid))
-            results.append({"appid": int(appid), "ok": res.get("ok"), "error": res.get("error")})
-        return {"ok": all(r["ok"] for r in results), "results": results}
-
     # ---------------------------------------------------- launch options
-    async def launch_options_add(self, current: str, dll: str) -> str:
-        env = {"DXVK_HDR": "1"} if self.settings.get("dxvk_hdr") else {}
-        return launchopts.add_overrides(current or "", [dll], env)
+    def _launch_options(self, appid: int, current: str, previous_dll: Optional[str], commit: bool) -> Dict[str, Any]:
+        """What the Steam launch options should be for an installed game.
 
-    async def launch_options_remove(self, current: str, dll: str) -> str:
-        env_keys = ["DXVK_HDR"] if self.settings.get("dxvk_hdr") else []
-        return launchopts.remove_overrides(current or "", [dll], env_keys)
+        Only the plugin's own entries are touched: the DLL override, and
+        DXVK_HDR=1 if (and only if) the plugin added it.
+        """
+        current = current or ""
+        rec = self.installer.record(int(appid)) or {}
+        launch = rec.get("launch") or {}
+        dll = launch.get("dll")
+        if not dll:
+            return {"options": current, "changed": False}
+        opts = current
+        if previous_dll and previous_dll != dll:
+            opts = launchopts.remove_overrides(opts, [previous_dll])
+        env_added = set(launch.get("env") or [])
+        if self.settings.get("dxvk_hdr"):
+            if not launchopts.has_env(opts, HDR_ENV):
+                opts = launchopts.add_overrides(opts, [dll], {HDR_ENV: "1"})
+                env_added.add(HDR_ENV)
+            else:
+                opts = launchopts.add_overrides(opts, [dll])
+        else:
+            if HDR_ENV in env_added:
+                opts = launchopts.remove_overrides(opts, [], [HDR_ENV])
+                env_added.discard(HDR_ENV)
+            opts = launchopts.add_overrides(opts, [dll])
+        if commit:
+            self.installer.set_launch_env(int(appid), sorted(env_added))
+        return {"options": opts, "changed": opts != current.strip()}
 
-    async def launch_options_check(self, current: str, dll: str) -> bool:
-        return launchopts.has_override(current or "", dll)
+    async def launch_options_apply(self, appid: int, current: str, previous_dll: Optional[str] = None) -> Dict[str, Any]:
+        return self._launch_options(appid, current, previous_dll, commit=True)
+
+    async def launch_options_ok(self, appid: int, current: str) -> bool:
+        return not self._launch_options(appid, current, None, commit=False)["changed"]
+
+    async def launch_options_clear(self, current: str, dll: str, env: Optional[List[str]] = None) -> str:
+        return launchopts.remove_overrides(current or "", [dll] if dll else [], env or [])

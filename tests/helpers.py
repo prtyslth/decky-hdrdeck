@@ -131,13 +131,13 @@ class FakeHttp:
             value = value.encode()
         return 200, value
 
-    async def get_bytes(self, url, headers=None, accept_error_body=False):
+    async def get_bytes(self, url, headers=None, accept_error_body=False, timeout=None):
         status, body = self._resolve(url, headers)
         if status >= 400 and not accept_error_body:
             raise HttpError(url, status)
         return status, body, url
 
-    async def get_text(self, url, headers=None, accept_error_body=False):
+    async def get_text(self, url, headers=None, accept_error_body=False, timeout=None):
         status, body, _ = await self.get_bytes(url, headers, accept_error_body)
         return status, body.decode("utf-8", "replace")
 
