@@ -28,6 +28,7 @@ sys.path.insert(0, ROOT)
 from helpers import FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer  # noqa: E402
 
 from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL, parse_wiki  # noqa: E402
+from hdrdeck.selfupdate import LATEST_API  # noqa: E402
 from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME  # noqa: E402
 
 MB = 1024 * 1024
@@ -100,11 +101,13 @@ def build_world(base: str, delay: float):
         catalog.find_mod("Cyberpunk 2077").url64: addon(True, b"cp2077"),
         catalog.find_mod("Alice: Madness Returns").url32: addon(False, b"alice"),
         catalog.generics["ue-extended"].url64: addon(True, b"ue-ext"),
+        LATEST_API: '{"tag_name": "v0.4.0-build.7"}',
     }
     http_client = SlowHttp(routes, delay)
     plugin = importlib.import_module("main").Plugin()
-    for obj in (plugin, plugin.reshade, plugin.catalog, plugin.installer):
+    for obj in (plugin, plugin.reshade, plugin.catalog, plugin.installer, plugin.updates):
         obj.http = http_client
+    plugin.updates.current = "0.4.0-build.5"  # an older build than the fake latest release
     return plugin, decky, home
 
 

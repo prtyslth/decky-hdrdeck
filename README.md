@@ -32,7 +32,7 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
    https://github.com/prtyslth/decky-hdrdeck/releases/latest/download/decky-hdrdeck.zip
    ```
 
-To update, do the same again: the URL always points to the newest build. Decky remembers the last URL, and your settings and per-game installs are kept.
+To update, do the same again: the URL always points to the newest build. HDRDeck checks GitHub for a newer release, shows **HDRDeck update available** when there is one, and has a **Copy install URL** button (also under HDRDeck → Updates) so you can paste the URL into Decky. Decky remembers the last URL, and your settings and per-game installs are kept.
 
 Every push to `main` builds, tests and publishes a new release automatically (`.github/workflows/build.yml`). The URL only works while the repository is public; Decky cannot sign in to GitHub. Without that, download `decky-hdrdeck.zip` from a release (or build it, see below) and use **Install Plugin from ZIP** instead.
 
@@ -92,7 +92,7 @@ When an install finds such files, it asks: **Move to backup** (uninstall puts th
 - OptiScaler and HelixSR Scaler (files HelixSR replaced are put back from its backup), fakenvapi,
 - DXVK, VKD3D-Proton and dgVoodoo DLLs and configs, Special K, ENBSeries, Ultimate ASI Loader and its `.asi` plugins.
 
-A DLL only counts when its contents name the tool, so the game's own DLLs are never touched. Removed files are moved to `~/homebrew/data/decky-hdrdeck/reset/`, not deleted. HDRDeck then removes the launch-option overrides for those DLLs and has Steam verify the game files, which restores anything a mod replaced. **Reset all games** (HDRDeck → Advanced) does this for every game, after a warning.
+A DLL only counts when its contents name the tool, so the game's own DLLs are never touched. Removed files are moved to `~/homebrew/data/decky-hdrdeck/reset/`, not deleted. HDRDeck then removes the launch-option overrides for those DLLs and has Steam verify the game files, which restores anything a mod replaced. **Reset all games** (HDRDeck → Advanced) does this for every game, after a warning. Choose **Mods only**, or **Reset everything** to also clear the launch options and the forced compatibility tool (Proton version) of every installed game, so they all run with Steam's defaults.
 
 ### Works with HelixSR and OptiScaler
 

@@ -19,6 +19,9 @@ w.SteamClient = {
       launchOptions[appid] = options;
       showLaunchOptions();
     },
+    SpecifyCompatTool(appid: number, tool: string) {
+      (w.__compatTools = w.__compatTools ?? {})[appid] = tool;
+    },
     VerifyApp(appid: number) {
       (w.__verified = w.__verified ?? []).push(appid);
       return Promise.resolve({});

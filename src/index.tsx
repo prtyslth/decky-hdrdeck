@@ -6,7 +6,6 @@ import {
   Field,
   PanelSection,
   PanelSectionRow,
-  ProgressBarWithInfo,
   Router,
   ToggleField,
   showModal,
@@ -19,6 +18,7 @@ import {
   GameSummary,
   Overview,
   Settings,
+  checkPluginUpdate,
   checkReshade,
   getOverview,
   listGames,
@@ -31,7 +31,10 @@ import {
 } from "./backend";
 import { GameDetail, formatSize, invalidateDetails, invalidateModChoices } from "./GameDetail";
 import { Collapsible } from "./Collapsible";
+import { Progress } from "./Progress";
 import { resetAndVerify } from "./reset";
+import { copyText } from "./clipboard";
+import { readLaunchOptions } from "./launchOptions";
 
 const TITLE = "HDRDeck";
 
@@ -52,6 +55,52 @@ interface ProgressEvent {
 
 function notify(body: string) {
   toaster.toast({ title: TITLE, body });
+}
+
+/** A dialog with two actions; resolves to "ok", "middle" or null (cancelled). */
+function choose(title: string, description: string, ok: string, middle: string): Promise<"ok" | "middle" | null> {
+  return new Promise((resolve) => {
+    let answered = false;
+    const answer = (value: "ok" | "middle" | null) => {
+      if (answered) return;
+      answered = true;
+      resolve(value);
+    };
+    const modal = showModal(
+      <ConfirmModal
+        strTitle={title}
+        strDescription={description}
+        strOKButtonText={ok}
+        strMiddleButtonText={middle}
+        onOK={() => answer("ok")}
+        onMiddleButton={() => {
+          answer("middle");
+          setTimeout(() => modal?.Close?.(), 0);
+        }}
+        onCancel={() => answer(null)}
+      />,
+    );
+  });
+}
+
+/** Back to Steam's defaults: no launch options, no forced compatibility tool. */
+async function resetSteamSettings(appid: number): Promise<boolean> {
+  let changed = false;
+  const options = await readLaunchOptions(appid);
+  if (options) {
+    SteamClient.Apps.SetAppLaunchOptions(appid, "");
+    changed = true;
+  }
+  try {
+    SteamClient.Apps.SpecifyCompatTool(appid, "");
+  } catch (e) {
+    console.error("[HDRDeck] SpecifyCompatTool failed", e);
+  }
+  return changed;
+}
+
+async function copyInstallUrl(url: string) {
+  notify((await copyText(url)) ? "Install URL copied" : `Could not copy. The URL is ${url}`);
 }
 
 function confirm(title: string, description: string, ok: string): Promise<boolean> {
@@ -186,6 +235,9 @@ function Content() {
     checkReshade(false)
       .then((r) => alive.current && setLatestReshade(r.latest))
       .catch(() => undefined);
+    checkPluginUpdate(false)
+      .then(() => loadOverview())
+      .catch(() => undefined);
     return () => {
       alive.current = false;
       removeEventListener("hdrdeck_progress", onProgress);
@@ -245,33 +297,48 @@ function Content() {
   const resetAll = () =>
     guarded(async () => {
       const games = await resetCandidates();
-      if (!games.length) {
-        notify("No game has mods installed");
-        return;
-      }
-      const names = games.map((g) => g.name);
-      const ok = await confirm(
-        "Reset all games",
-        "This removes ReShade, RenoDX and every other mod (OptiScaler, HelixSR, Luma, DXVK, dgVoodoo, Special K, ENB, ASI loaders) " +
-          `from ${games.length} game${games.length === 1 ? "" : "s"}: ${names.slice(0, 8).join(", ")}${names.length > 8 ? ", …" : ""}. ` +
-          "Settings made in those mods are lost. Removed files are moved to HDRDeck's data folder. " +
-          "Steam then verifies each game, which can take a while.",
-        "Reset all",
-      );
-      if (!ok) return;
-      let failed = 0;
-      for (const [i, game] of games.entries()) {
-        setProgress({ appid: game.appid, message: `Resetting ${game.name}`, fraction: i / games.length });
-        const outcome = await resetAndVerify(game.appid, !!settings?.manage_launch_options).catch(() => null);
-        if (!outcome?.ok) failed += 1;
-      }
+      const modded = games.filter((g) => g.modded);
       const plural = (n: number) => `${n} game${n === 1 ? "" : "s"}`;
-      notify(failed ? `Reset ${games.length - failed} of ${plural(games.length)}, ${failed} failed` : `Reset ${plural(games.length)}`);
+      const names = modded.map((g) => g.name);
+      const choice = await choose(
+        "Reset all games",
+        (modded.length
+          ? `Removes ReShade, RenoDX and every other mod (OptiScaler, HelixSR, Luma, DXVK, dgVoodoo, Special K, ENB, ASI loaders) ` +
+            `from ${plural(modded.length)}: ${names.slice(0, 8).join(", ")}${names.length > 8 ? ", …" : ""}. ` +
+            "Settings made in those mods are lost; removed files are moved to HDRDeck's data folder, and Steam verifies those games. "
+          : "No game has mods installed. ") +
+          `"Reset everything" also clears the launch options and the forced compatibility tool (Proton version) of all ${plural(games.length)} installed, ` +
+          "so they run with Steam's defaults. This cannot be undone.",
+        "Reset everything",
+        "Mods only",
+      );
+      if (!choice) return;
+      const everything = choice === "ok";
+      let failed = 0;
+      let cleared = 0;
+      const todo = everything ? games : modded;
+      for (const [i, game] of todo.entries()) {
+        setProgress({ appid: game.appid, message: `Resetting ${game.name}`, fraction: i / Math.max(1, todo.length) });
+        if (game.modded) {
+          const outcome = await resetAndVerify(game.appid, !!settings?.manage_launch_options).catch(() => null);
+          if (!outcome?.ok) failed += 1;
+        }
+        if (everything && (await resetSteamSettings(game.appid).catch(() => false))) cleared += 1;
+      }
+      notify(
+        [
+          failed ? `Removed mods from ${modded.length - failed} of ${plural(modded.length)}, ${failed} failed` : `Removed mods from ${plural(modded.length)}`,
+          everything && `cleared the launch options of ${plural(cleared)} and reset all compatibility tools`,
+        ]
+          .filter(Boolean)
+          .join(", "),
+      );
       invalidateDetails();
       reloadAll();
     });
 
   const settings = overview?.settings;
+  const pluginUpdate = overview?.plugin_update;
   const cachedReshade = overview?.reshade.cached[0];
   const showProgress = (locked || scanning) && (progress || remoteBusy);
 
@@ -279,9 +346,7 @@ function Content() {
     <>
       <PanelSection title="Game">
         {games === null ? (
-          <PanelSectionRow>
-            <ProgressBarWithInfo layout="below" label="Looking for games…" indeterminate />
-          </PanelSectionRow>
+          <Progress label="Looking for games…" />
         ) : games.length === 0 ? (
           <PanelSectionRow>
             <Field
@@ -316,15 +381,10 @@ function Content() {
           </>
         )}
         {showProgress && (
-          <PanelSectionRow>
-            <ProgressBarWithInfo
-              layout="below"
-              label={scanning && !locked ? "Scanning games" : "Working"}
-              nProgress={progress && progress.fraction !== null ? progress.fraction * 100 : undefined}
-              indeterminate={!progress || progress.fraction === null}
-              sOperationText={progress?.message ?? overview?.busy ?? "Working…"}
-            />
-          </PanelSectionRow>
+          <Progress
+            label={progress?.message ?? overview?.busy ?? (scanning && !locked ? "Scanning games…" : "Working…")}
+            fraction={progress?.fraction}
+          />
         )}
       </PanelSection>
 
@@ -345,6 +405,21 @@ function Content() {
       )}
 
       <PanelSection title="HDRDeck">
+        {pluginUpdate?.update_available && (
+          <>
+            <PanelSectionRow>
+              <Field
+                label="HDRDeck update available"
+                description={`Version ${pluginUpdate.latest} is out (you have ${pluginUpdate.current}). Install it in Decky's settings: Developer, Install Plugin from URL.`}
+              />
+            </PanelSectionRow>
+            <PanelSectionRow>
+              <ButtonItem layout="below" onClick={() => copyInstallUrl(pluginUpdate.install_url)}>
+                Copy install URL
+              </ButtonItem>
+            </PanelSectionRow>
+          </>
+        )}
         <Collapsible
           id="updates"
           label="Updates"
@@ -430,6 +505,52 @@ function Content() {
               Refresh mod list and rescan games
             </ButtonItem>
           </PanelSectionRow>
+          <PanelSectionRow>
+            <Field
+              label="HDRDeck"
+              description={
+                pluginUpdate?.latest
+                  ? pluginUpdate.update_available
+                    ? `Version ${pluginUpdate.latest} is available`
+                    : "Up to date"
+                  : pluginUpdate?.error
+                    ? `Could not check for updates: ${pluginUpdate.error}`
+                    : undefined
+              }
+            >
+              {overview?.version ?? ""}
+            </Field>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              disabled={locked}
+              onClick={() =>
+                guarded(async () => {
+                  const res = await checkPluginUpdate(true);
+                  notify(
+                    res.update_available
+                      ? `HDRDeck ${res.latest} is available`
+                      : res.latest
+                        ? "HDRDeck is up to date"
+                        : `Could not check for updates: ${res.error}`,
+                  );
+                  await loadOverview();
+                })
+              }
+            >
+              Check for HDRDeck updates
+            </ButtonItem>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              description={pluginUpdate?.install_url}
+              onClick={() => pluginUpdate && copyInstallUrl(pluginUpdate.install_url)}
+            >
+              Copy install URL
+            </ButtonItem>
+          </PanelSectionRow>
         </Collapsible>
         <Collapsible id="settings" label="Settings">
           {settings && (
@@ -464,7 +585,7 @@ function Content() {
           <PanelSectionRow>
             <Field
               label="Reset all games"
-              description="Removes ReShade, RenoDX and all other mods from every game and lets Steam verify their files. Use it only to start over completely."
+              description="Removes ReShade, RenoDX and all other mods from every game and lets Steam verify their files. Can also clear every game's launch options and forced Proton version. Use it only to start over completely."
             />
           </PanelSectionRow>
           <PanelSectionRow>

@@ -310,7 +310,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         detail = await self.plugin.get_game(1245620)
         self.assertEqual((detail["other_mods"], detail["reset_files"]), ([], []))
         self.assertTrue(os.path.isfile(os.path.join(result["quarantine"], "Game", "d3d11.dll")))
-        self.assertEqual([c["name"] for c in await self.plugin.reset_candidates()], [])
+        self.assertEqual([c["name"] for c in await self.plugin.reset_candidates() if c["modded"]], [])
 
         deleted = await self.plugin.delete_backups(1245620)
         self.assertTrue(deleted["ok"] and deleted["files"] >= 3, deleted)
