@@ -36,7 +36,7 @@ const check = (condition, message) => {
 };
 
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 820, height: 1500 } });
+const page = await browser.newPage({ viewport: { width: 820, height: 1500 }, permissions: ["clipboard-read", "clipboard-write"] });
 const problems = [];
 page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
 page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
@@ -91,6 +91,14 @@ try {
   await section("HDRDeck").getByText("RenoDX mods").first().waitFor();
   await setOpen("Updates", true);
   check((await section("HDRDeck").innerText()).includes("Latest version: 6.6.2"), "latest ReShade version is shown");
+  await section("HDRDeck").getByText("HDRDeck update available").waitFor();
+  check((await section("HDRDeck").innerText()).includes("Version 0.4.0-build.7 is out (you have 0.4.0-build.5)"), "a newer HDRDeck release is announced");
+  await button("Copy install URL").first().click();
+  await waitToast("Install URL copied");
+  check(
+    (await page.evaluate(() => navigator.clipboard.readText())) === "https://github.com/prtyslth/decky-hdrdeck/releases/latest/download/decky-hdrdeck.zip",
+    "the install URL is copied to the clipboard",
+  );
   await shot("1-open");
 
   step = "details";
@@ -110,7 +118,10 @@ try {
   await confirmModal("Anti-cheat detected", "Install anyway");
   await qam.locator(".progress").waitFor();
   check(await button("Install ReShade only").isDisabled(), "buttons are locked while installing");
-  check(await qam.locator('.progress[data-layout="below"]').count() === await qam.locator(".progress").count(), "progress bars span the full width");
+  const panelBox = await qam.boundingBox();
+  const barBox = await qam.locator(".progress").first().boundingBox();
+  check(barBox.x + barBox.width <= panelBox.x + panelBox.width, "progress bar stays inside the panel");
+  check((await qam.locator(".field .progress").count()) === (await qam.locator(".progress").count()), "progress text is a label above the bar");
   await shot("2-installing");
   await waitToast("ELDEN RING: ReShade 6.6.2 as dxgi.dll + renodx-");
   await button("Uninstall").waitFor();
@@ -241,9 +252,12 @@ try {
 
   step = "reset all";
   await setOpen("Advanced", true);
+  await page.evaluate((id) => (window.__launchOptions[id] = "-skipintro"), ELDEN);
   await button("Reset all games").click();
-  await confirmModal("Reset all games", "Reset all");
-  await waitToast("Reset ");
+  await confirmModal("Reset all games", "Reset everything");
+  await waitToast("reset all compatibility tools");
+  check(((await launchOptions())[ELDEN] ?? "") === "", "reset everything clears launch options");
+  check((await page.evaluate(() => window.__compatTools ?? {}))[ELDEN] === "", "reset everything clears the forced compatibility tool");
   check(readFileSync(path.join(gameDir, "dxgi.dll")).includes("some other mod"), "reset all leaves files of unknown origin alone");
   check(Object.keys((await state()).installs).length === 0, "reset all removed every HDRDeck install");
   await shot("7-reset-all");

@@ -15,6 +15,7 @@ from hdrdeck.installer import GameContext, InstallError, InstallOptions, Install
 from hdrdeck.net import Http
 from hdrdeck.renodx import CatalogStore, match_game
 from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
+from hdrdeck.selfupdate import UpdateChecker
 from hdrdeck.util import find_case_insensitive, load_json, save_json
 
 SCAN_VERSION = 6
@@ -85,6 +86,7 @@ class Plugin:
         self.latest_reshade: Optional[str] = None
         self.busy: Optional[str] = None
         self._refresh_task: Optional["asyncio.Task[Any]"] = None
+        self.updates = UpdateChecker(self.http, getattr(decky, "DECKY_PLUGIN_VERSION", "dev"))
 
     # ------------------------------------------------------------------ utils
     async def _emit(self, event: str, payload: Dict[str, Any]) -> None:
@@ -278,6 +280,7 @@ class Plugin:
             "installed_count": len(self.installer.state),
             "backups": self.installer.backup_info(),
             "busy": (self.busy or "Working…") if self.lock.locked() else None,
+            "plugin_update": self.updates.cached(),
         }
 
     async def set_settings(self, values: Dict[str, Any]) -> Dict[str, Any]:
@@ -544,17 +547,19 @@ class Plugin:
                 self.busy = None
 
     async def reset_candidates(self) -> List[Dict[str, Any]]:
-        """Games "Reset all games" would change: HDRDeck installs and games with other mod files."""
+        """Every installed game, for "Reset all games". `modded`: HDRDeck or another
+        mod tool is installed (the frontend resets launch options and compatibility
+        tools of the others too, when asked to)."""
         apps = await self._load_apps()
         result = []
         for app in apps:
+            files = 0
             try:
-                scan = await self._scan(app)
+                files = len((await self._scan(app)).mods)
             except Exception as err:
                 decky.logger.warning("Scan of %s failed: %s", app.name, err)
-                continue
-            if scan.mods or self.installer.record(app.appid):
-                result.append({"appid": app.appid, "name": app.name, "files": len(scan.mods)})
+            modded = bool(files or self.installer.record(app.appid))
+            result.append({"appid": app.appid, "name": app.name, "files": files, "modded": modded})
         self._save_scan_cache()
         return result
 
@@ -563,6 +568,10 @@ class Plugin:
             await asyncio.shield(self._refresh_task)
         await self._refresh_catalog(force=True, notify=False)
         return self.catalog.summary()
+
+    async def check_plugin_update(self, force: bool = False) -> Dict[str, Any]:
+        """Is a newer HDRDeck release on GitHub? (cached for a few hours)"""
+        return await self.updates.check(bool(force))
 
     async def check_reshade(self, force: bool = False) -> Dict[str, Any]:
         error = ""

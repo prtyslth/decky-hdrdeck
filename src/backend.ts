@@ -12,6 +12,16 @@ export interface BackupInfo {
   bytes: number;
 }
 
+export interface PluginUpdate {
+  current: string;
+  latest: string | null;
+  update_available: boolean;
+  /** Decky's "Install Plugin from URL" address; always points to the newest release. */
+  install_url: string;
+  checked_at: number;
+  error: string;
+}
+
 export interface CatalogInfo {
   mods: number;
   source: string;
@@ -28,6 +38,7 @@ export interface Overview {
   downloads_dir: string;
   installed_count: number;
   backups: BackupInfo;
+  plugin_update: PluginUpdate;
   /** Message of an install/update that is running in the backend right now. */
   busy: string | null;
 }
@@ -193,7 +204,10 @@ export const updateAll = callable<[], UpdateAllResult>("update_all");
 export const removeAddon = callable<[appid: number], ActionResult>("remove_addon");
 export const uninstall = callable<[appid: number], ActionResult>("uninstall");
 export const resetGame = callable<[appid: number], ResetResult>("reset_game");
-export const resetCandidates = callable<[], { appid: number; name: string; files: number }[]>("reset_candidates");
+export const resetCandidates = callable<[], { appid: number; name: string; files: number; modded: boolean }[]>(
+  "reset_candidates",
+);
+export const checkPluginUpdate = callable<[force: boolean], PluginUpdate>("check_plugin_update");
 export const refreshCatalog = callable<[], CatalogInfo>("refresh_catalog");
 export const checkReshade = callable<[force: boolean], { latest: string | null; cached: string[]; error: string }>("check_reshade");
 export const updateReshade = callable<[], { ok: boolean; version?: string; error?: string }>("update_reshade");

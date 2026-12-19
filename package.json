@@ -1,6 +1,6 @@
 {
   "name": "decky-hdrdeck",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Decky plugin for per-game HDR and graphics mods on Steam Deck (ReShade with add-on support + RenoDX)",
   "type": "module",
   "scripts": {

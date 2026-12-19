@@ -16,6 +16,19 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$NAME/dist" "$STAGE/$NAME/py_modules"
 cp dist/index.js "$STAGE/$NAME/dist/"
 cp main.py plugin.json package.json LICENSE README.md "$STAGE/$NAME/"
+# Release builds carry their build number, so the plugin can tell a newer release apart.
+if [ -n "${HDRDECK_BUILD:-}" ]; then
+  python3 - "$STAGE/$NAME/package.json" "$HDRDECK_BUILD" <<'PY'
+import json, sys
+path, build = sys.argv[1], sys.argv[2]
+with open(path) as fh:
+    data = json.load(fh)
+data["version"] = f"{data['version']}-build.{build}"
+with open(path, "w") as fh:
+    json.dump(data, fh, indent=2)
+    fh.write("\n")
+PY
+fi
 cp -r py_modules/hdrdeck "$STAGE/$NAME/py_modules/"
 find "$STAGE" -name "__pycache__" -type d -prune -exec rm -rf {} +
 

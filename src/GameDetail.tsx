@@ -6,7 +6,6 @@ import {
   Navigation,
   PanelSection,
   PanelSectionRow,
-  ProgressBarWithInfo,
   showModal,
 } from "@decky/ui";
 import { openFilePicker, toaster } from "@decky/api";
@@ -27,6 +26,7 @@ import {
 } from "./backend";
 import { applyLaunchOptions, clearLaunchOptions, launchOptionsUpToDate } from "./launchOptions";
 import { Collapsible } from "./Collapsible";
+import { Progress } from "./Progress";
 import { resetAndVerify } from "./reset";
 
 const TITLE = "HDRDeck";
@@ -190,9 +190,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   if (!detail) {
     return (
       <PanelSection title="Game">
-        <PanelSectionRow>
-          <ProgressBarWithInfo layout="below" label="Reading game files…" indeterminate />
-        </PanelSectionRow>
+        <Progress label="Reading game files…" />
       </PanelSection>
     );
   }

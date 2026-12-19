@@ -61,7 +61,7 @@ export const DropdownItem = ({ label, description, rgOptions, selectedOption, st
   );
 };
 
-export const Field = ({ label, description, children, focusable, onActivate }: any) => (
+export const Field = ({ label, description, children, focusable, onActivate, childrenLayout }: any) => (
   <div
     className="item field"
     data-field={typeof label === "string" ? label : undefined}
@@ -71,13 +71,20 @@ export const Field = ({ label, description, children, focusable, onActivate }: a
   >
     <div className="field-head">
       <label>{label}</label>
-      <span className="value">{children}</span>
+      {childrenLayout !== "below" && <span className="value">{children}</span>}
     </div>
+    {childrenLayout === "below" && <div className="below">{children}</div>}
     {description && <div className="description">{description}</div>}
   </div>
 );
 
 export const Spinner = () => <div className="spinner">loading…</div>;
+
+export const ProgressBar = ({ nProgress, indeterminate }: any) => (
+  <div className="progress" data-progress={indeterminate ? "indeterminate" : Math.round(nProgress ?? 0)}>
+    <progress max={100} value={indeterminate ? undefined : nProgress} />
+  </div>
+);
 
 export const ProgressBarWithInfo = ({ label, layout, nProgress, indeterminate, sOperationText }: any) => (
   <div className="progress" data-layout={layout ?? "inline"} data-progress={indeterminate ? "indeterminate" : Math.round(nProgress ?? 0)}>
