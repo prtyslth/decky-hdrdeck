@@ -1,0 +1,77 @@
+# Builds and tests the plugin zip on every pull request, and publishes it as a
+# GitHub release on every push to main. The newest zip is always at
+#   https://github.com/<owner>/<repo>/releases/latest/download/decky-hdrdeck.zip
+# which is what Decky's "Install Plugin from URL" uses (the repo must be public).
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # Decky Loader runs plugin backends on Python 3.11.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build, test and package
+        run: scripts/package.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: decky-hdrdeck
+          path: out/decky-hdrdeck.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: decky-hdrdeck
+          path: out
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
+          tag="v${version}-build.${GITHUB_RUN_NUMBER}"
+          subject=$(git log -1 --format=%s "$GITHUB_SHA")
+          gh release create "$tag" out/decky-hdrdeck.zip \
+            --target "$GITHUB_SHA" \
+            --title "HDRDeck ${version} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Built from ${GITHUB_SHA::7}: ${subject}
+
+          Install on the Steam Deck: Decky → Settings → Developer → Install Plugin from URL:
+          https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/decky-hdrdeck.zip" \
+            --latest
