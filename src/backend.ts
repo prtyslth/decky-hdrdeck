@@ -66,6 +66,17 @@ export interface InstallStatus {
   launch_dll?: string | null;
   launch_env?: string[];
   missing_files?: string[];
+  /** "proxy": ReShade is the game's dxgi.dll/d3d9.dll/...; "optiscaler": OptiScaler / HelixSR Scaler loads it. */
+  mode?: "proxy" | "optiscaler";
+  loader?: string | null;
+  /** Things that changed since the install; "Update" fixes them. */
+  problems?: string[];
+}
+
+export interface Loader {
+  label: string;
+  dll: string;
+  ini: string;
 }
 
 export interface GameDetail {
@@ -86,6 +97,8 @@ export interface GameDetail {
   };
   dll_name: string | null;
   dll_choices: string[];
+  /** OptiScaler / HelixSR Scaler in the game folder that will load ReShade. */
+  loader: Loader | null;
   match: Match;
   status: InstallStatus;
   prefs: { mod_choice?: string; dll_name?: string; subpath?: string };

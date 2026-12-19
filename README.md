@@ -50,6 +50,18 @@ The **Advanced options** toggle lets you:
 
 If reshade.me can't be reached, put `ReShade_Setup_X.Y.Z_Addon.exe` into `~/Downloads`. The plugin uses it automatically.
 
+### Works with HelixSR and OptiScaler
+
+[HelixSR](https://github.com/lonewolf0622/HelixSR) (DLSS / FSR 4 upscaling on the Steam Deck) installs HelixSR Scaler, its build of [OptiScaler](https://github.com/optiscaler/OptiScaler), as the game's `dxgi.dll`. ReShade normally wants that file name too. HDRDeck detects HelixSR Scaler (or a plain OptiScaler) in the game folder and uses OptiScaler's own ReShade support instead:
+
+- ReShade is installed next to it as `ReShade64.dll`, and `LoadReshade=true` is set in the game's `OptiScaler.ini`. HelixSR's files are not touched, and on uninstall `LoadReshade` goes back to its old value.
+- It doesn't matter which you install first. If HDRDeck was there first, HelixSR goes in under another name (e.g. `winmm.dll`) and HDRDeck then asks you to press **Update**, which moves ReShade over to `ReShade64.dll` and keeps your RenoDX settings.
+- If a HelixSR update replaces `OptiScaler.ini`, or HelixSR is removed again, the game's entry says so, and **Update** fixes it.
+- Launch options: HelixSR Scaler as `dxgi.dll` needs none. Under another name it needs e.g. `WINEDLLOVERRIDES="winmm=n,b"`; HDRDeck adds it if it's missing, but never removes it.
+- In the game, **Insert** opens HelixSR Scaler's menu and **Home** opens ReShade/RenoDX.
+
+HelixSR's FSR drop-in mode (it only replaces the game's FSR 3.1 file) doesn't overlap with ReShade at all. Only 64-bit games can use this; HelixSR is 64-bit only anyway.
+
 ### If something doesn't work
 
 - **No ReShade banner when the game starts:** open the game's Properties in Steam and check that the launch options contain `WINEDLLOVERRIDES="dxgi=n,b" %command%` (the plugin shows the exact text and a **Fix launch options** button). If they do, the DLL is probably in the wrong folder: pick the folder of the real game `.exe` under Advanced options.

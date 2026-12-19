@@ -73,7 +73,7 @@ try {
   await page.goto(base);
   await gameSelect.waitFor();
   const labels = await gameSelect.locator("option").allTextContents();
-  check(labels.length === 6, `game list has placeholder + 5 Windows games (${labels.join(" | ")})`);
+  check(labels.length === 7, `game list has placeholder + 6 Windows games (${labels.join(" | ")})`);
   check(labels.includes("ELDEN RING ★") && labels.includes("Lies of P ☆"), "dedicated (★) and generic (☆) mods are marked");
   check(!labels.some((l) => /Hades|Proton/.test(l)), "native Linux games and Proton are hidden");
   await section("Settings").getByText("mods").first().waitFor();
@@ -149,6 +149,28 @@ try {
   await button("Uninstall").waitFor();
   check((await launchOptions())[LIES] === 'WINEDLLOVERRIDES="dxgi=n,b" %command%', "launch options were set although the menu was closed");
   check(!(await button("Uninstall").isDisabled()), "buttons unlock when the install is done");
+
+  step = "helixsr";
+  const CP = 1091500;
+  await selectGame("Cyberpunk 2077");
+  await section("Cyberpunk 2077").getByText("loaded by HelixSR Scaler").waitFor();
+  text = await section("Cyberpunk 2077").innerText();
+  check(text.includes("ReShade as: ReShade64.dll, loaded by HelixSR Scaler"), "HelixSR Scaler is detected and will load ReShade");
+  check(text.includes("Open HelixSR Scaler's menu with Insert"), "hotkeys of both menus are explained");
+  await button("Install ReShade + RenoDX").click(); // no "existing DLL" dialog: HelixSR's dxgi.dll stays
+  await waitToast("Cyberpunk 2077: ReShade 6.6.2 as ReShade64.dll + renodx-");
+  await button("Uninstall").waitFor();
+  const cpDir = path.join((await state()).home, ".local/share/Steam/steamapps/common/Cyberpunk 2077/bin/x64");
+  check(readFileSync(path.join(cpDir, "dxgi.dll")).includes("HelixSR Scaler"), "HelixSR's dxgi.dll is untouched");
+  check(readFileSync(path.join(cpDir, "OptiScaler.ini"), "utf8").includes("LoadReshade=true"), "OptiScaler.ini loads ReShade");
+  check(((await launchOptions())[CP] ?? "") === "", "no launch option is needed for HelixSR as dxgi.dll");
+  check(!(await section("Cyberpunk 2077").innerText()).includes("Launch options need"), "launch options count as fine");
+  await shot("6-helixsr");
+  await button("Uninstall").click();
+  await confirmModal("Uninstall", "Uninstall");
+  await waitToast("Removed ReShade64.dll");
+  check(readFileSync(path.join(cpDir, "OptiScaler.ini"), "utf8").includes("LoadReshade=auto"), "uninstall puts OptiScaler.ini back");
+  check(existsSync(path.join(cpDir, "dxgi.dll")) && existsSync(path.join(cpDir, "HelixSR/helixsr.dll")), "HelixSR is still installed");
 
   step = "unsupported";
   await selectGame("DOOM Eternal");

@@ -90,7 +90,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const load = async (rescan = false) => {
     try {
       const d = await getGame(appid, rescan);
-      const ok = d.status.installed && d.status.launch_dll ? await launchOptionsUpToDate(appid) : null;
+      const ok = d.status.installed ? await launchOptionsUpToDate(appid) : null;
       if (!alive.current) return;
       setError(null);
       setDetail(d);
@@ -154,9 +154,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         return;
       }
       let body = res.message ?? `${verb} complete`;
-      if (res.launch_dll) {
+      if (res.status?.installed) {
         if (!settings.manage_launch_options) {
-          body += ". Launch options were not changed (turned off in settings).";
+          if (res.launch_dll) body += ". Launch options were not changed (turned off in settings).";
         } else if (!(await applyLaunchOptions(appid, res.previous_launch_dll)).ok) {
           body += ". Could not set the launch options, see the game's entry for what to add.";
         }
@@ -223,8 +223,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       }
       let body = `Removed ${res.removed?.join(", ") || "files"}`;
       if (res.restored?.length) body += `, restored ${res.restored.join(", ")}`;
-      if (settings.manage_launch_options && res.launch_dll) {
-        const cleared = await clearLaunchOptions(appid, res.launch_dll, res.launch_env ?? []);
+      if (settings.manage_launch_options && (res.launch_dll || res.launch_env?.length)) {
+        const cleared = await clearLaunchOptions(appid, res.launch_dll ?? "", res.launch_env ?? []);
         if (!cleared.ok) body += ". Could not clean up the launch options.";
       }
       notify(body);
@@ -289,7 +289,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             label="Detected"
             description={
               <span style={small}>
-                {`Folder: ${scan.target_rel}\nReShade as: ${detail.dll_name ?? "not supported"}${detail.pinned_reshade ? `\nReShade pinned to ${detail.pinned_reshade}` : ""}`}
+                {`Folder: ${scan.target_rel}\nReShade as: ${detail.dll_name ?? "not supported"}${
+                  detail.loader ? `, loaded by ${detail.loader.label}` : ""
+                }${detail.pinned_reshade ? `\nReShade pinned to ${detail.pinned_reshade}` : ""}`}
               </span>
             }
             bottomSeparator="none"
@@ -306,6 +308,14 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             <span style={small}>{status.installed ? `ReShade ${status.reshade_version} (${status.dll_name})` : "No"}</span>
           </Field>
         </PanelSectionRow>
+        {detail.loader && (
+          <PanelSectionRow>
+            <div style={small}>
+              {`${detail.loader.label} is installed in this game (${detail.loader.dll}). ReShade is loaded by it, so both work together. ` +
+                `Open ${detail.loader.label}'s menu with Insert and ReShade's with Home.`}
+            </div>
+          </PanelSectionRow>
+        )}
         {detail.warnings.concat(detail.notes).map((w, i) => (
           <PanelSectionRow key={`w${i}`}>
             <div style={warnStyle}>⚠ {truncate(w, 400)}</div>
@@ -407,8 +417,10 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             <DropdownItem
               label="ReShade DLL name"
               menuLabel="ReShade DLL name"
-              description="Applies on the next install/update"
-              disabled={locked}
+              description={
+                detail.loader ? `Not used: ${detail.loader.label} loads ReShade as ReShade64.dll` : "Applies on the next install/update"
+              }
+              disabled={locked || !!detail.loader}
               rgOptions={[
                 { data: "auto", label: `Automatic (${scan.dll_name ?? "none"})` },
                 ...detail.dll_choices.map((d) => ({ data: d, label: d })),

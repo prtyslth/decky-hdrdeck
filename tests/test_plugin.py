@@ -307,6 +307,142 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         with open(os.path.join(self.game_dir(), "dxgi.dll"), "rb") as fh:
             self.assertIn(b"some other mod", fh.read())  # original restored when ReShade moved to d3d12.dll
 
+    # -- HelixSR / OptiScaler ---------------------------------------------------
+    def add_helixsr(self, name="dxgi.dll", load_reshade="auto"):
+        """What HelixSR Desktop / its Decky managers leave in a game folder."""
+        game = self.game_dir()
+        write(os.path.join(game, name), build_pe(True, dll=True, marker=b"HelixSR Scaler, an OptiScaler build"))
+        write(os.path.join(game, "OptiScaler.ini"), f"[Upscalers]\nDx12Upscaler=dlss\n\n[Plugins]\nLoadReshade={load_reshade}\n\n[HelixSR]\nInt8=auto\n")
+        write(os.path.join(game, "HelixSR", "helixsr.dll"), b"network")
+        lines = ["# version=2.3.1"] + ([] if name == "dxgi.dll" else [f"name={name}"]) + [name, "OptiScaler.ini", "HelixSR/"]
+        write(os.path.join(game, "HelixSR-Scaler.files"), "\n".join(lines) + "\n")
+
+    @staticmethod
+    def read(path):
+        with open(path, "rb") as fh:
+            return fh.read()
+
+    def opti_ini(self):
+        with open(os.path.join(self.game_dir(), "OptiScaler.ini")) as fh:
+            return fh.read()
+
+    async def test_helixsr_first_then_hdrdeck(self):
+        os.unlink(os.path.join(self.game_dir(), "dxgi.dll"))
+        self.add_helixsr("dxgi.dll")
+        helix_dll = self.read(os.path.join(self.game_dir(), "dxgi.dll"))
+        detail = await self.plugin.get_game(1245620)
+        self.assertEqual(detail["loader"], {"label": "HelixSR Scaler", "dll": "dxgi.dll", "ini": "OptiScaler.ini"})
+        self.assertEqual(detail["dll_name"], "ReShade64.dll")
+        self.assertEqual(detail["foreign_proxies"], {})  # HelixSR's dxgi.dll is not touched, so no warning
+
+        result = await self.plugin.install(1245620)
+        self.assertTrue(result["ok"], result)
+        self.assertIsNone(result["launch_dll"])
+        self.assertEqual(result["status"]["mode"], "optiscaler")
+        game = self.game_dir()
+        self.assertEqual(self.read(os.path.join(game, "dxgi.dll")), helix_dll)  # HelixSR untouched
+        with open(os.path.join(game, "ReShade64.dll"), "rb") as fh:
+            self.assertIn(b"crosire-64", fh.read())
+        self.assertIn("LoadReshade=true", self.opti_ini())
+        self.assertIn("[HelixSR]\nInt8=auto", self.opti_ini())  # rest of HelixSR's settings kept
+        self.assertTrue(os.path.isfile(os.path.join(game, "ReShade.ini")))  # ReShade only loads with a config file
+        self.assertTrue(any(f.endswith(".addon64") for f in os.listdir(game)))
+        self.assertEqual(self.plugin.installer.state["1245620"]["backups"], [])
+
+        # dxgi.dll needs no launch option; ours are left alone (and HDR still works).
+        self.assertTrue(await self.plugin.launch_options_ok(1245620, "-skipintro"))
+        await self.plugin.set_settings({"dxvk_hdr": True})
+        applied = await self.plugin.launch_options_apply(1245620, "-skipintro")
+        self.assertEqual(applied["options"], "DXVK_HDR=1 %command% -skipintro")
+        self.assertEqual((await self.plugin.get_game(1245620))["status"]["problems"], [])
+
+        result = await self.plugin.uninstall(1245620)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["launch_dll"], result["launch_env"]), (None, ["DXVK_HDR"]))
+        self.assertEqual(await self.plugin.launch_options_clear(applied["options"], "", result["launch_env"]), "-skipintro")
+        self.assertIn("LoadReshade=auto", self.opti_ini())  # put back as it was
+        self.assertFalse(os.path.exists(os.path.join(game, "ReShade64.dll")))
+        self.assertEqual(self.read(os.path.join(game, "dxgi.dll")), helix_dll)
+        self.assertTrue(os.path.isfile(os.path.join(game, "HelixSR", "helixsr.dll")))
+
+    async def test_hdrdeck_first_then_helixsr(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        ini_path = os.path.join(self.game_dir(), "ReShade.ini")
+        with open(ini_path, "a") as fh:
+            fh.write("\n[renodx]\ntoneMapPeakNits=1000\n")  # the user's RenoDX settings
+        # HelixSR's installer sees a dxgi.dll and goes in as winmm.dll, with a launch option.
+        self.add_helixsr("winmm.dll")
+        their_opts = 'WINEDLLOVERRIDES="dxgi=n,b;winmm=n,b" %command%'
+        detail = await self.plugin.get_game(1245620)  # no rescan needed: the folder changed
+        self.assertEqual(detail["loader"]["dll"], "winmm.dll")
+        self.assertTrue(any("Press Update" in p for p in detail["status"]["problems"]))
+
+        result = await self.plugin.update(1245620)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["launch_dll"], result["previous_launch_dll"]), (None, "dxgi"))
+        files = os.listdir(self.game_dir())
+        self.assertIn("ReShade64.dll", files)
+        self.assertIn("winmm.dll", files)
+        with open(os.path.join(self.game_dir(), "dxgi.dll"), "rb") as fh:
+            self.assertIn(b"some other mod", fh.read())  # ReShade moved away; the file we had backed up is back
+        self.assertIn("LoadReshade=true", self.opti_ini())
+        with open(ini_path) as fh:
+            self.assertIn("toneMapPeakNits=1000", fh.read())  # settings survived the move
+        applied = await self.plugin.launch_options_apply(1245620, their_opts, "dxgi")
+        self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="winmm=n,b" %command%')
+        # If the user removes the launch option HelixSR Scaler needs, it is pointed out and fixable.
+        self.assertFalse(await self.plugin.launch_options_ok(1245620, ""))
+        self.assertEqual((await self.plugin.launch_options_apply(1245620, ""))["options"], 'WINEDLLOVERRIDES="winmm=n,b" %command%')
+        self.assertEqual((await self.plugin.get_game(1245620))["status"]["problems"], [])
+
+        # Uninstalling HDRDeck leaves HelixSR's launch option alone.
+        result = await self.plugin.uninstall(1245620)
+        self.assertIsNone(result["launch_dll"])
+        self.assertTrue(os.path.isfile(os.path.join(self.game_dir(), "winmm.dll")))
+        self.assertIn("LoadReshade=auto", self.opti_ini())
+
+    async def test_helixsr_update_resets_ini_and_later_removal(self):
+        os.unlink(os.path.join(self.game_dir(), "dxgi.dll"))
+        self.add_helixsr("dxgi.dll")
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        # A HelixSR update writes a fresh OptiScaler.ini
+        write(os.path.join(self.game_dir(), "OptiScaler.ini"), "[Plugins]\nLoadReshade=auto\n[HelixSR]\n")
+        problems = (await self.plugin.get_game(1245620))["status"]["problems"]
+        self.assertTrue(problems and "no longer loads ReShade" in problems[0])
+        self.assertTrue((await self.plugin.update(1245620))["ok"])
+        self.assertIn("LoadReshade=true", self.opti_ini())
+        self.assertEqual((await self.plugin.get_game(1245620))["status"]["problems"], [])
+
+        # HelixSR removed: ReShade would not load any more; Update installs it on its own.
+        for name in ("dxgi.dll", "OptiScaler.ini", "HelixSR-Scaler.files"):
+            os.unlink(os.path.join(self.game_dir(), name))
+        problems = (await self.plugin.get_game(1245620))["status"]["problems"]
+        self.assertTrue(problems and "was removed" in problems[0])
+        result = await self.plugin.update(1245620)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["status"]["mode"], "proxy")
+        self.assertEqual(result["launch_dll"], "dxgi")
+        files = os.listdir(self.game_dir())
+        self.assertIn("dxgi.dll", files)
+        self.assertNotIn("ReShade64.dll", files)
+
+    async def test_older_install_that_replaced_helixsr_is_repaired(self):
+        """Before HelixSR support, installing moved HelixSR's dxgi.dll into the backups."""
+        os.unlink(os.path.join(self.game_dir(), "dxgi.dll"))
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        game = self.game_dir()
+        # simulate the old behaviour: HelixSR's dxgi.dll sits in our backups, ReShade in its place
+        backup = os.path.join(self.plugin.runtime_dir, "backups", "1245620", "1-dxgi.dll")
+        write(backup, build_pe(True, dll=True, marker=b"OptiScaler"))
+        self.plugin.installer.state["1245620"]["backups"].append({"original": "dxgi.dll", "backup": backup})
+        write(os.path.join(game, "OptiScaler.ini"), "[HelixSR]\n")
+        result = await self.plugin.update(1245620)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["status"]["mode"], "optiscaler")
+        with open(os.path.join(game, "dxgi.dll"), "rb") as fh:
+            self.assertIn(b"OptiScaler", fh.read())  # HelixSR is back in place
+        self.assertTrue(os.path.isfile(os.path.join(game, "ReShade64.dll")))
+
     async def test_update_all_skips_games_that_are_gone(self):
         self.assertTrue((await self.plugin.install(1245620))["ok"])
         self.assertTrue((await self.plugin.install(19680))["ok"])

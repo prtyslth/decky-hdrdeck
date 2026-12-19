@@ -17,7 +17,7 @@ from hdrdeck.renodx import CatalogStore, match_game
 from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
 from hdrdeck.util import load_json, save_json
 
-SCAN_VERSION = 4
+SCAN_VERSION = 5
 RESHADE_CHECK_TTL = 6 * 3600
 HDR_ENV = "DXVK_HDR"
 DEFAULT_SETTINGS: Dict[str, Any] = {
@@ -28,6 +28,13 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
 }
 # Names ReShade exports entry points for (there is no d3d8 proxy).
 DLL_CHOICES = ["dxgi.dll", "d3d11.dll", "d3d12.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll", "dinput8.dll"]
+
+
+def _mtime(path: Optional[str]) -> Optional[int]:
+    try:
+        return os.stat(path).st_mtime_ns if path else None
+    except OSError:
+        return None
 
 
 def _scan_from_dict(data: Dict[str, Any]) -> gameinfo.GameScan:
@@ -157,7 +164,9 @@ class Plugin:
         inputs = self._scan_inputs(app)
         key = f"{SCAN_VERSION}|{app.install_path}|{app.buildid}|{app.last_updated}|{inputs}"
         cached = self.scan_cache.get(str(app.appid))
-        if not force and cached and cached.get("key") == key:
+        # Another tool (e.g. HelixSR) adding files to the game folder changes its
+        # modification time, so the cached scan is not trusted after that.
+        if not force and cached and cached.get("key") == key and cached.get("mtime") == _mtime(cached["scan"].get("target_dir")):
             try:
                 return _scan_from_dict(cached["scan"])
             except (TypeError, KeyError):
@@ -167,7 +176,7 @@ class Plugin:
                 app.install_path, app.name, app.installdir, inputs["subpath"], inputs["api"], inputs["bits"]
             )
         )
-        self.scan_cache[str(app.appid)] = {"key": key, "scan": scan.to_dict()}
+        self.scan_cache[str(app.appid)] = {"key": key, "scan": scan.to_dict(), "mtime": _mtime(scan.target_dir)}
         self._scan_dirty = True
         return scan
 
@@ -282,6 +291,12 @@ class Plugin:
         installed_dll = (status.get("dll_name") or "").lower()
         foreign = {name: kind for name, kind in scan.existing_proxies.items() if name.lower() != installed_dll}
         dll_name = self._effective_dll(app, scan)
+        loader = scan.optiscaler if scan.optiscaler and scan.optiscaler.get("dll") and scan.is64 is not False else None
+        if loader:
+            # ReShade goes next to it as ReShade64.dll and is loaded by it (see installer).
+            dll_name = gameinfo.RESHADE_VIA_OPTISCALER
+            foreign.pop(loader["dll"], None)
+        warnings.extend(status.get("problems") or [])
         latest = self.latest_reshade
         return {
             "appid": app.appid,
@@ -290,6 +305,7 @@ class Plugin:
             "scan": scan.to_dict(),
             "dll_name": dll_name,
             "dll_choices": DLL_CHOICES,
+            "loader": loader,
             "match": ctx.match.to_dict(),
             "status": status,
             "prefs": self._prefs(app.appid),
@@ -438,29 +454,38 @@ class Plugin:
         """What the Steam launch options should be for an installed game.
 
         Only the plugin's own entries are touched: the DLL override, and
-        DXVK_HDR=1 if (and only if) the plugin added it.
+        DXVK_HDR=1 if (and only if) the plugin added it. When OptiScaler /
+        HelixSR Scaler loads ReShade, the override it needs (if it is not
+        dxgi.dll) is made sure of too, but never removed again: it is its own.
         """
         current = current or ""
         rec = self.installer.record(int(appid)) or {}
-        launch = rec.get("launch") or {}
-        dll = launch.get("dll")
-        if not dll:
+        if not rec:
             return {"options": current, "changed": False}
+        launch = rec.get("launch") or {}
+        need: List[str] = [launch["dll"]] if launch.get("dll") else []
+        keep = {d.lower() for d in need}
+        loader = rec.get("loader") if rec.get("mode") == "optiscaler" else None
+        if loader and loader.get("dll"):
+            stem = os.path.splitext(loader["dll"])[0]
+            keep.add(stem.lower())
+            if stem.lower() != "dxgi":  # Proton loads a game-folder dxgi.dll without an override
+                need.append(stem)
         opts = current
-        if previous_dll and previous_dll != dll:
+        if previous_dll and previous_dll.lower() not in keep:
             opts = launchopts.remove_overrides(opts, [previous_dll])
         env_added = set(launch.get("env") or [])
+        env: Dict[str, str] = {}
         if self.settings.get("dxvk_hdr"):
             if not launchopts.has_env(opts, HDR_ENV):
-                opts = launchopts.add_overrides(opts, [dll], {HDR_ENV: "1"})
+                env[HDR_ENV] = "1"
                 env_added.add(HDR_ENV)
-            else:
-                opts = launchopts.add_overrides(opts, [dll])
-        else:
-            if HDR_ENV in env_added:
-                opts = launchopts.remove_overrides(opts, [], [HDR_ENV])
-                env_added.discard(HDR_ENV)
-            opts = launchopts.add_overrides(opts, [dll])
+        elif HDR_ENV in env_added:
+            opts = launchopts.remove_overrides(opts, [], [HDR_ENV])
+            env_added.discard(HDR_ENV)
+        missing = [d for d in need if not launchopts.has_override(opts, d)]
+        if missing or env:
+            opts = launchopts.add_overrides(opts, missing, env)
         if commit:
             self.installer.set_launch_env(int(appid), sorted(env_added))
         return {"options": opts, "changed": opts != current.strip()}
