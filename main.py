@@ -10,24 +10,35 @@ from typing import Any, Dict, List, Optional
 
 import decky
 
-from hdrdeck import gameinfo, launchopts, steam
+from hdrdeck import gameinfo, ini, launchopts, steam
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
 from hdrdeck.renodx import CatalogStore, match_game
 from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
-from hdrdeck.util import load_json, save_json
+from hdrdeck.util import find_case_insensitive, load_json, save_json
 
-SCAN_VERSION = 4
+SCAN_VERSION = 5
 RESHADE_CHECK_TTL = 6 * 3600
-HDR_ENV = "DXVK_HDR"
+# Earlier versions could add DXVK_HDR=1; Steam sets it itself when HDR is on.
+LEGACY_ENV = ("DXVK_HDR",)
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "manage_launch_options": True,
-    "dxvk_hdr": False,
     "use_rhi_manifest": True,
     "show_all_games": False,
 }
 # Names ReShade exports entry points for (there is no d3d8 proxy).
 DLL_CHOICES = ["dxgi.dll", "d3d11.dll", "d3d12.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll", "dinput8.dll"]
+
+
+def _mtime(path: Optional[str]) -> Optional[int]:
+    try:
+        return os.stat(path).st_mtime_ns if path else None
+    except OSError:
+        return None
+
+
+def _is_ue_extended_file(name: Optional[str]) -> bool:
+    return bool(name) and name.lower().startswith("renodx-ue-extended.")
 
 
 def _scan_from_dict(data: Dict[str, Any]) -> gameinfo.GameScan:
@@ -51,6 +62,7 @@ class Plugin:
         self.settings_path = os.path.join(self.settings_dir, "settings.json")
         self.settings: Dict[str, Any] = {**DEFAULT_SETTINGS, **load_json(self.settings_path, {})}
         self.settings.setdefault("games", {})
+        self.settings.pop("dxvk_hdr", None)  # setting removed: Steam sets DXVK_HDR itself
 
         self.http = Http()
         self.reshade = ReShadeManager(os.path.join(self.runtime_dir, "reshade"), self.http, [self.downloads_dir], decky.logger)
@@ -157,7 +169,9 @@ class Plugin:
         inputs = self._scan_inputs(app)
         key = f"{SCAN_VERSION}|{app.install_path}|{app.buildid}|{app.last_updated}|{inputs}"
         cached = self.scan_cache.get(str(app.appid))
-        if not force and cached and cached.get("key") == key:
+        # Another tool (e.g. HelixSR) adding files to the game folder changes its
+        # modification time, so the cached scan is not trusted after that.
+        if not force and cached and cached.get("key") == key and cached.get("mtime") == _mtime(cached["scan"].get("target_dir")):
             try:
                 return _scan_from_dict(cached["scan"])
             except (TypeError, KeyError):
@@ -167,7 +181,7 @@ class Plugin:
                 app.install_path, app.name, app.installdir, inputs["subpath"], inputs["api"], inputs["bits"]
             )
         )
-        self.scan_cache[str(app.appid)] = {"key": key, "scan": scan.to_dict()}
+        self.scan_cache[str(app.appid)] = {"key": key, "scan": scan.to_dict(), "mtime": _mtime(scan.target_dir)}
         self._scan_dirty = True
         return scan
 
@@ -282,6 +296,18 @@ class Plugin:
         installed_dll = (status.get("dll_name") or "").lower()
         foreign = {name: kind for name, kind in scan.existing_proxies.items() if name.lower() != installed_dll}
         dll_name = self._effective_dll(app, scan)
+        loader = scan.optiscaler if scan.optiscaler and scan.optiscaler.get("dll") and scan.is64 is not False else None
+        if loader:
+            # ReShade goes next to it as ReShade64.dll and is loaded by it (see installer).
+            dll_name = gameinfo.RESHADE_VIA_OPTISCALER
+            foreign.pop(loader["dll"], None)
+        warnings.extend(status.get("problems") or [])
+        # Files of other installs that an install would move to the backups (restored on uninstall).
+        keep = [n for n in (status.get("dll_name"), loader["dll"] if loader else None) if n]
+        moves_reshade = set(gameinfo.foreign_reshade(scan.target_dir, keep))
+        if dll_name:
+            moves_reshade |= {name for name in foreign if name.lower() == dll_name.lower()}
+        moves_addons = gameinfo.renodx_addons(scan.target_dir, [status["addon_file"]] if status.get("addon_file") else [])
         latest = self.latest_reshade
         return {
             "appid": app.appid,
@@ -290,6 +316,7 @@ class Plugin:
             "scan": scan.to_dict(),
             "dll_name": dll_name,
             "dll_choices": DLL_CHOICES,
+            "loader": loader,
             "match": ctx.match.to_dict(),
             "status": status,
             "prefs": self._prefs(app.appid),
@@ -303,13 +330,15 @@ class Plugin:
             "notes": [f"ReShade: {reshade_note}"] if reshade_note else [],
             "warnings": warnings,
             "foreign_proxies": foreign,
+            "will_move": {"reshade": sorted(moves_reshade), "addons": moves_addons},
             "dir_choices": sorted({os.path.dirname(c.rel) or "." for c in scan.candidates}),
             "launch_hint": self._launch_options(app.appid, "", None, commit=False)["options"] if status.get("installed") else "",
+            "hdr": self._hdr_info(app, ctx),
         }
 
     async def set_game_prefs(self, appid: int, prefs: Dict[str, Any]) -> Dict[str, Any]:
         current = self._prefs(appid)
-        for key in ("mod_choice", "dll_name", "subpath"):
+        for key in ("mod_choice", "dll_name", "subpath", "hdr_path"):
             if key in (prefs or {}):
                 value = prefs[key]
                 if value in (None, "", "auto"):
@@ -321,6 +350,10 @@ class Plugin:
         else:
             self.settings["games"].pop(str(appid), None)
         self._save_settings()
+        if "hdr_path" in (prefs or {}) and self.installer.record(int(appid)):
+            app = await self._app(appid)
+            scan = await self._scan(app)
+            self._apply_hdr_path(app, self._context(app, scan), fresh=True)  # takes effect on the next game start
         return await self.get_game(appid, rescan="subpath" in (prefs or {}))
 
     async def get_mod_choices(self) -> List[Dict[str, str]]:
@@ -343,7 +376,10 @@ class Plugin:
                 async def progress(message: str, fraction: Optional[float]) -> None:
                     await self._progress(app.appid, message, fraction)
 
+                before = self.installer.record(app.appid) or {}
+                had_ue_extended = _is_ue_extended_file((before.get("addon") or {}).get("file"))
                 result = await self.installer.install(ctx, opts, progress)
+                self._apply_hdr_path(app, ctx, fresh=not had_ue_extended)
                 status = result.get("status") or {}
                 parts = [f"ReShade {status.get('reshade_version')} as {status.get('dll_name')}"]
                 if status.get("addon_file"):
@@ -433,34 +469,112 @@ class Plugin:
             finally:
                 self.busy = None
 
+    # ----------------------------------------------- Unreal Engine Extended
+    def _uses_ue_extended(self, app: steam.SteamApp, ctx: GameContext) -> bool:
+        rec = self.installer.record(app.appid) or {}
+        addon = rec.get("addon") or {}
+        if addon:
+            return _is_ue_extended_file(addon.get("file"))
+        return ctx.match.generic_id == "ue-extended"
+
+    def _hdr_plan(self, app: steam.SteamApp, use_choice: bool = True) -> Dict[str, Any]:
+        """Which "Upgrade Path" the Unreal Engine Extended mod should use, and why."""
+        choice = self._prefs(app.appid).get("hdr_path") if use_choice else None
+        setup = self.catalog.overrides.ue_extended_setup(app.name)
+        if choice in ("game", "sdr"):
+            settings = {"Set_Path": "0" if choice == "game" else "1"}
+            if setup and setup["path"] == choice:
+                settings = dict(setup["settings"])  # keep RHI's per-game upgrades for the same path
+            return {"path": choice, "source": "you", "settings": settings, "comment": (setup or {}).get("comment", "")}
+        if setup:
+            return {"path": setup["path"], "source": "RHI database", "settings": setup["settings"], "comment": setup["comment"]}
+        return {"path": "sdr", "source": "mod default", "settings": {"Set_Path": "1"}, "comment": ""}
+
+    def _reshade_ini(self, app: steam.SteamApp) -> Optional[str]:
+        rec = self.installer.record(app.appid) or {}
+        if not rec.get("target_dir"):
+            return None
+        name = (rec.get("ini") or {}).get("file") or "ReShade.ini"
+        return find_case_insensitive(rec["target_dir"], name) or os.path.join(rec["target_dir"], name)
+
+    def _apply_hdr_path(self, app: steam.SteamApp, ctx: GameContext, fresh: bool) -> None:
+        """Writes Set_Path (and RHI's upgrades) into [renodx] of ReShade.ini.
+
+        Done when the mod is newly installed, when the user picks a path, and on
+        updates once HDRDeck manages it. An older install that HDRDeck never
+        configured is left as it is, so a setup that works keeps working.
+        """
+        rec = self.installer.record(app.appid)
+        if not rec or not _is_ue_extended_file((rec.get("addon") or {}).get("file")):
+            return
+        if not (fresh or rec.get("hdr_path_managed")):
+            return
+        path = self._reshade_ini(app)
+        if not path:
+            return
+        plan = self._hdr_plan(app)
+        try:
+            ini.update_file(path, {"renodx": plan["settings"]}, overwrite=True)
+        except OSError as err:
+            decky.logger.warning("Could not write the HDR path for %s: %s", app.name, err)
+            return
+        self.installer.set_extra(app.appid, "hdr_path_managed", True)
+
+    def _hdr_info(self, app: steam.SteamApp, ctx: GameContext) -> Optional[Dict[str, Any]]:
+        if not self._uses_ue_extended(app, ctx):
+            return None
+        plan = self._hdr_plan(app)
+        current = None
+        path = self._reshade_ini(app)
+        if path and os.path.isfile(path):
+            with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+                value = ini.IniFile(fh.read()).get("renodx", "Set_Path")
+            # The mod's own default is "SDR to HDR" (1) when the key is not set.
+            current = "game" if (value or "1").strip().startswith("0") else "sdr"
+        return {
+            "path": current or plan["path"],
+            "planned": plan["path"],
+            "source": plan["source"] if current in (None, plan["path"]) else "ReShade.ini",
+            "comment": plan["comment"],
+            "choice": self._prefs(app.appid).get("hdr_path") or "auto",
+            "auto": {k: v for k, v in self._hdr_plan(app, use_choice=False).items() if k in ("path", "source")},
+        }
+
     # ---------------------------------------------------- launch options
     def _launch_options(self, appid: int, current: str, previous_dll: Optional[str], commit: bool) -> Dict[str, Any]:
         """What the Steam launch options should be for an installed game.
 
         Only the plugin's own entries are touched: the DLL override, and
-        DXVK_HDR=1 if (and only if) the plugin added it.
+        environment variables an earlier version added (removed again). When OptiScaler /
+        HelixSR Scaler loads ReShade, the override it needs (if it is not
+        dxgi.dll) is made sure of too, but never removed again: it is its own.
         """
         current = current or ""
         rec = self.installer.record(int(appid)) or {}
-        launch = rec.get("launch") or {}
-        dll = launch.get("dll")
-        if not dll:
+        if not rec:
             return {"options": current, "changed": False}
+        launch = rec.get("launch") or {}
+        if commit and launch.get("dll") and "preexisting" not in launch:
+            self.installer.note_launch_preexisting(int(appid), launchopts.has_override(current, launch["dll"]))
+        need: List[str] = [launch["dll"]] if launch.get("dll") else []
+        keep = {d.lower() for d in need}
+        loader = rec.get("loader") if rec.get("mode") == "optiscaler" else None
+        if loader and loader.get("dll"):
+            stem = os.path.splitext(loader["dll"])[0]
+            keep.add(stem.lower())
+            if stem.lower() != "dxgi":  # Proton loads a game-folder dxgi.dll without an override
+                need.append(stem)
         opts = current
-        if previous_dll and previous_dll != dll:
+        if previous_dll and previous_dll.lower() not in keep:
             opts = launchopts.remove_overrides(opts, [previous_dll])
         env_added = set(launch.get("env") or [])
-        if self.settings.get("dxvk_hdr"):
-            if not launchopts.has_env(opts, HDR_ENV):
-                opts = launchopts.add_overrides(opts, [dll], {HDR_ENV: "1"})
-                env_added.add(HDR_ENV)
-            else:
-                opts = launchopts.add_overrides(opts, [dll])
-        else:
-            if HDR_ENV in env_added:
-                opts = launchopts.remove_overrides(opts, [], [HDR_ENV])
-                env_added.discard(HDR_ENV)
-            opts = launchopts.add_overrides(opts, [dll])
+        stale = [key for key in LEGACY_ENV if key in env_added]
+        if stale:  # only ever the plugin's own entries: a value the user set is not in env_added
+            opts = launchopts.remove_overrides(opts, [], stale)
+            env_added.difference_update(stale)
+        missing = [d for d in need if not launchopts.has_override(opts, d)]
+        if missing:
+            opts = launchopts.add_overrides(opts, missing)
         if commit:
             self.installer.set_launch_env(int(appid), sorted(env_added))
         return {"options": opts, "changed": opts != current.strip()}

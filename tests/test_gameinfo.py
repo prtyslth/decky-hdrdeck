@@ -134,6 +134,37 @@ class ScanTests(unittest.TestCase):
             path = write(os.path.join(self.tmp.name, name), build_pe(True, dll=True, marker=marker))
             self.assertEqual(gameinfo.identify_dll(path), expected)
 
+    def test_detects_helixsr_scaler_and_optiscaler(self):
+        exe = {"Game/game.exe": build_pe(True, imports=["dxgi.dll", "d3d12.dll"], padding=MB)}
+        make(self.root, {**exe,
+            "Game/dxgi.dll": build_pe(True, dll=True, marker=b"OptiScaler"),
+            "Game/OptiScaler.ini": "[Upscalers]\nDx12Upscaler=dlss\n\n[HelixSR]\nInt8=auto\n",
+            "Game/HelixSR/helixsr.dll": b"x",
+        })
+        scan = gameinfo.scan_game(self.root, "Game", "Game")
+        self.assertEqual(scan.optiscaler, {"label": "HelixSR Scaler", "dll": "dxgi.dll", "ini": "OptiScaler.ini"})
+        self.assertEqual(scan.existing_proxies, {"dxgi.dll": "HelixSR Scaler"})
+
+        # HelixSR's installer picks another name when the game already has a dxgi.dll
+        other = os.path.join(self.tmp.name, "Other")
+        make(other, {**exe,
+            "Game/dxgi.dll": build_pe(True, dll=True, marker=b"crosire"),
+            "Game/WINMM.dll": build_pe(True, dll=True, marker=b"no marker"),
+            "Game/optiscaler.ini": "[Plugins]\nLoadReshade=auto\n",
+            "Game/HelixSR-Scaler.files": "# version=2.3.1\nname=winmm.dll\nOptiScaler.ini\n",
+        })
+        scan = gameinfo.scan_game(other, "Game", "Game")
+        self.assertEqual(scan.optiscaler, {"label": "HelixSR Scaler", "dll": "WINMM.dll", "ini": "optiscaler.ini"})
+        self.assertEqual(scan.existing_proxies["dxgi.dll"], "ReShade")
+
+        plain = os.path.join(self.tmp.name, "Plain")
+        make(plain, {**exe, "Game/version.dll": build_pe(True, dll=True, marker=b"OptiScaler"), "Game/OptiScaler.ini": ""})
+        self.assertEqual(gameinfo.scan_game(plain, "Game", "Game").optiscaler["dll"], "version.dll")
+        # A leftover OptiScaler.ini without the DLL is still reported, without a DLL
+        leftover = os.path.join(self.tmp.name, "Leftover")
+        make(leftover, {**exe, "Game/OptiScaler.ini": ""})
+        self.assertEqual(gameinfo.scan_game(leftover, "Game", "Game").optiscaler["dll"], None)
+
     def test_overrides(self):
         make(self.root, {
             "bin/bg3.exe": build_pe(True, imports=["vulkan-1.dll"], padding=MB),

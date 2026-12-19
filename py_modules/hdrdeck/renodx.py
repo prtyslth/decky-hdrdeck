@@ -24,6 +24,8 @@ WIKI_URL = "https://raw.githubusercontent.com/wiki/clshortfuse/renodx/Mods.md"
 WIKI_PAGE = "https://github.com/clshortfuse/renodx/wiki/Mods"
 RHI_DB_URL = "https://raw.githubusercontent.com/RankFTW/rhi-repo/main/database/RenoDXdb.json"
 RHI_MANIFEST_URL = "https://raw.githubusercontent.com/RankFTW/RHI/main/manifest.json"
+# RHI's per-game setup for the generic "Unreal Engine Extended" mod (how RHI configures it on Windows)
+RHI_UNREAL_URL = "https://raw.githubusercontent.com/RankFTW/rhi-repo/main/database/RenoDXdb-unreal.json"
 
 REFRESH_INTERVAL = 6 * 3600
 RETRY_INTERVAL = 120  # after a failed refresh
@@ -351,6 +353,33 @@ def parse_rhi_db(text: str) -> Catalog:
 # ---------------------------------------------------------------------------
 
 
+_UPGRADE_SIZES = {"output size": "1", "output ratio": "2", "any size": "3"}
+_DIRECT_KEYS = {"proxy_revert_state", "forceborderless", "preventfullscreen", "settingsmode", "set_path", "fxupgraderender"}
+
+
+def parse_ue_upgrades(text: Optional[str]) -> Dict[str, str]:
+    """RHI's "Upgrades" notation into [renodx] keys.
+
+    "`B8G8R8A8_TYPELESS` `Output Size`" -> {"Upgrade_B8G8R8A8_TYPELESS": "1"};
+    "`Proxy_Revert_State` `1`" -> {"Proxy_Revert_State": "1"}.
+    """
+    tokens = [t.strip() for t in re.findall(r"`([^`]*)`", text or "") if t.strip()]
+    result: Dict[str, str] = {}
+    i = 0
+    while i + 1 < len(tokens):
+        key, raw = tokens[i], tokens[i + 1].lower()
+        value = _UPGRADE_SIZES.get(raw) or (raw if raw.isdigit() else None)
+        if value is None:
+            i += 1
+            continue
+        key = key.replace(" ", "_")
+        if not key.lower().startswith("upgrade_") and key.lower() not in _DIRECT_KEYS:
+            key = "Upgrade_" + key
+        result[key] = value
+        i += 2
+    return result
+
+
 class Overrides:
     """Per-game fix-ups from RHI's public manifest.json (keyed by game name)."""
 
@@ -361,8 +390,13 @@ class Overrides:
         "legacyReShadeVersions", "noUeExtendedGames", "reshadeGameInfo",
     )
 
-    def __init__(self, data: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(self, data: Optional[Dict[str, Any]] = None, unreal: Optional[List[Dict[str, Any]]] = None) -> None:
         self.raw = data or {}
+        self.unreal = unreal or []
+        self._unreal: Dict[str, Dict[str, Any]] = {}
+        for entry in self.unreal:
+            if isinstance(entry, dict) and isinstance(entry.get("Name"), str):
+                self._unreal.setdefault(normalize_name(entry["Name"]), entry)
         self._index: Dict[str, Dict[str, Any]] = {}
         for name in self.FIELDS:
             value = self.raw.get(name)
@@ -394,6 +428,25 @@ class Overrides:
         if self.get("sixtyFourBitGames", game):
             return 64
         return None
+
+    def ue_extended_setup(self, game: str) -> Optional[Dict[str, Any]]:
+        """How RHI sets up "Unreal Engine Extended" for this game, or None if it is not listed.
+
+        {"path": "game" | "sdr", "settings": {[renodx] key: value}, "comment": str, "method": str}
+        "game" = the game's own HDR output (Set_Path=0, in-game HDR on);
+        "sdr"  = RenoDX turns the SDR output into HDR (Set_Path=1, in-game HDR off).
+        RHI's "ini" method turns HDR on through Engine.ini, which HDRDeck does not edit,
+        so those games use the SDR path here.
+        """
+        entry = self._unreal.get(normalize_name(game))
+        if not entry:
+            return None
+        method = str(entry.get("Method") or "").lower()
+        path = "game" if method == "native" else "sdr"
+        settings = {"Set_Path": "0" if path == "game" else "1"}
+        settings.update(parse_ue_upgrades(entry.get("Upgrades")))
+        settings["Set_Path"] = "0" if path == "game" else "1"
+        return {"path": path, "settings": settings, "comment": str(entry.get("Comments") or ""), "method": method or "default"}
 
     def note(self, field_name: str, game: str) -> str:
         value = self.get(field_name, game)
@@ -642,7 +695,7 @@ class CatalogStore:
         self.catalog = Catalog.from_dict(load_json(self._path("catalog.json"), {})).with_default_generics()
         manifest = load_json(self._path("rhi-manifest.json"), {})
         manifest = manifest if isinstance(manifest, dict) else {}
-        self._manifest_overrides = Overrides(manifest.get("data"))
+        self._manifest_overrides = Overrides(manifest.get("data"), manifest.get("unreal"))
         self._no_overrides = Overrides(None)
         self.manifest_fetched_at = float(manifest.get("fetched_at") or 0)
         self.last_error = ""
@@ -659,6 +712,8 @@ class CatalogStore:
         now = time.time()
         if not self.catalog.mods or now - self.catalog.fetched_at > REFRESH_INTERVAL:
             return True
+        if self.use_manifest and not self._manifest_overrides.unreal:
+            return True  # cache from a version without the Unreal database
         return self.use_manifest and now - self.manifest_fetched_at > REFRESH_INTERVAL
 
     def should_refresh(self) -> bool:
@@ -682,15 +737,28 @@ class CatalogStore:
         return None
 
     async def _fetch_manifest(self, errors: List[str]) -> Optional[Dict[str, Any]]:
+        """RHI's manifest plus its Unreal Engine Extended database: {"data": ..., "unreal": [...]}."""
+        data: Optional[Dict[str, Any]] = None
         try:
             _, text = await self.http.get_text(RHI_MANIFEST_URL, timeout=FETCH_TIMEOUT)
-            data = json.loads(text)
-            if isinstance(data, dict):
-                return data
-            errors.append("RHI manifest: unexpected format")
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                data = parsed
+            else:
+                errors.append("RHI manifest: unexpected format")
         except Exception as err:
             errors.append(f"RHI manifest: {err}")
-        return None
+        if data is None:
+            return None
+        unreal = list(self._manifest_overrides.unreal)  # keep the cached copy if this download fails
+        try:
+            _, text = await self.http.get_text(RHI_UNREAL_URL, timeout=FETCH_TIMEOUT)
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                unreal = parsed
+        except Exception as err:
+            errors.append(f"RHI Unreal database: {err}")
+        return {"data": data, "unreal": unreal}
 
     async def refresh(self, force: bool = False) -> bool:
         """Re-downloads the catalog (and manifest). Returns True if anything changed."""
@@ -712,9 +780,9 @@ class CatalogStore:
             save_json(self._path("catalog.json"), catalog.to_dict())
             changed = True
         if manifest is not None:
-            self._manifest_overrides = Overrides(manifest)
+            self._manifest_overrides = Overrides(manifest["data"], manifest["unreal"])
             self.manifest_fetched_at = time.time()
-            save_json(self._path("rhi-manifest.json"), {"fetched_at": self.manifest_fetched_at, "data": manifest})
+            save_json(self._path("rhi-manifest.json"), {"fetched_at": self.manifest_fetched_at, **manifest})
             changed = True
         self.last_error = "; ".join(errors)
         if self.log and errors:

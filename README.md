@@ -19,8 +19,8 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 | Uses RHI's fixes (optional) | Reads RHI's public `manifest.json` for name mappings, install-folder, API, bitness and DLL-name overrides, snapshot URLs, `[renodx]` ini settings and pinned ReShade versions. |
 | Installs ReShade | Downloads `ReShade_Setup_<latest>_Addon.exe` from reshade.me (version from the download page, or GitHub tags as a fallback). The installer is just an EXE with a ZIP appended, so `ReShade64.dll` / `ReShade32.dll` are extracted directly and cached. It copies the DLL under the right name and writes a minimal `ReShade.ini` with RHI's defaults (no tutorial; Generic Depth and Effect Runtime Sync turned off). It never overwrites ini values you already set. |
 | Installs RenoDX | Downloads the `.addon64` / `.addon32` that matches the game's bitness and places it next to ReShade. |
-| Sets launch options | Adds `WINEDLLOVERRIDES="dxgi=n,b" %command%` (or `d3d9`, …) to the game's Steam launch options so Proton loads ReShade. Your existing options are kept, and only the plugin's own entry is removed on uninstall. Optionally adds `DXVK_HDR=1`. |
-| Installs safely | Downloads and checks finish before the game folder is touched, so a failed download leaves the game as it was. Every file is tracked. If a file was already there (for example another mod's `dxgi.dll`), it is moved to a backup and restored on uninstall. |
+| Sets launch options | Adds `WINEDLLOVERRIDES="dxgi=n,b" %command%` (or `d3d9`, …) to the game's Steam launch options so Proton loads ReShade. Your existing options are kept, and only the plugin's own entry is removed on uninstall. |
+| Installs safely | Downloads and checks finish before the game folder is touched, so a failed download leaves the game as it was. Every file is tracked. Files of an existing install that would clash are moved to a backup after you confirm, and put back on uninstall (see below). |
 
 ## Install
 
@@ -33,11 +33,11 @@ Alternatively, copy the unpacked `decky-hdrdeck` folder to `~/homebrew/plugins/`
 ## Use
 
 1. Open the Quick Access Menu (`…` button) → **HDRDeck**.
-2. Pick a game. A game that's running is selected automatically. ★ means a dedicated RenoDX mod, ☆ a generic engine mod, ● already installed.
-3. Press **Install ReShade + RenoDX**, then start the game.
+2. Pick a game. A game that's running is selected automatically. The list is grouped into *Installed*, *RenoDX mod available* and *Other games*.
+3. Press **Install ReShade and RenoDX**, then start the game.
 4. Open the overlay with the **Home** key. Bind Home to a back button in the game's Steam Input layout (Keyboard → Home). RenoDX's settings are in the *Add-ons* tab.
 
-On a Steam Deck OLED, or an external HDR display with HDR turned on in Steam's display settings, turn on **Enable HDR output (DXVK_HDR=1)**. That lets the game and RenoDX output HDR. Games that are already installed then show a **Fix launch options** button.
+With HDR turned on in Steam's display settings (Steam Deck OLED or an HDR monitor), games get HDR output without any extra launch option.
 
 ### When automation isn't enough
 
@@ -46,9 +46,39 @@ The **Advanced options** toggle lets you:
 - pick a different RenoDX mod (any wiki mod, a generic engine mod, or none),
 - force the ReShade DLL name (`dxgi.dll`, `d3d11.dll`, `d3d12.dll`, `d3d9.dll`, `opengl32.dll`, `dinput8.dll`, …),
 - choose a different install folder from the executables that were found,
-- install an `.addon64`/`.addon32` you downloaded yourself. This is for mods that are only on Nexus or Discord: download the file to `~/Downloads` and use **Install addon from file…**.
+- install an `.addon64`/`.addon32` you downloaded yourself. This is for mods that are only on Nexus or Discord: download the file to `~/Downloads` and use **Install addon from file**.
 
 If reshade.me can't be reached, put `ReShade_Setup_X.Y.Z_Addon.exe` into `~/Downloads`. The plugin uses it automatically.
+
+### Unreal Engine games (generic RenoDX mod)
+
+Unreal games without their own RenoDX mod get **Unreal Engine Extended**. It works one of two ways, and the game's own HDR setting has to match:
+
+- **Game's HDR** (`Set_Path=0`): the game outputs HDR itself and RenoDX fixes it up. HDR must be **on** in the game.
+- **SDR to HDR** (`Set_Path=1`, the mod's default): RenoDX turns the game's SDR picture into HDR. HDR must be **off** in the game.
+
+HDRDeck picks the way per game from RHI's database (the same setup RHI uses on Windows) and writes it into `ReShade.ini` on install. The game's entry shows **In-game HDR: On/Off** accordingly. You can switch under Advanced options → **HDR path**; it applies the next time the game starts. Restart the game after changing its HDR setting: switching it while playing can crash the game with RenoDX loaded. Installs made before this version keep whatever they are set to now.
+
+### Existing ReShade, RenoDX or OptiScaler installs
+
+- **ReShade you installed yourself:** a ReShade DLL under any name (`dxgi.dll`, `d3d11.dll`, `dinput8.dll`, …) would otherwise load a second time, so it is moved to a backup after you confirm. Your `ReShade.ini` stays: only missing keys are added, and since HDRDeck didn't create it, uninstall leaves it. Presets and `reshade-shaders` are not touched.
+- **RenoDX mods you installed yourself:** other `renodx-*.addon64/32` game mods, including a file with the same name as the one HDRDeck downloads, are moved to a backup when HDRDeck installs a RenoDX mod. RenoDX tools (`renodx-devkit`, `renodx-dlssfix`, `renodx-fpslimiter`) and other ReShade add-ons stay.
+- **Launch options:** if a game already had `WINEDLLOVERRIDES="dxgi=n,b"` (or the override HDRDeck needs) before the install, uninstall leaves it in place.
+- **OptiScaler / HelixSR Scaler:** see below.
+
+Uninstall puts every backed-up file back. Backups live in `~/homebrew/data/decky-hdrdeck/backups/`.
+
+### Works with HelixSR and OptiScaler
+
+[HelixSR](https://github.com/lonewolf0622/HelixSR) (DLSS / FSR 4 upscaling on the Steam Deck) installs HelixSR Scaler, its build of [OptiScaler](https://github.com/optiscaler/OptiScaler), as the game's `dxgi.dll`. ReShade normally wants that file name too. HDRDeck detects HelixSR Scaler (or a plain OptiScaler) in the game folder and uses OptiScaler's own ReShade support instead:
+
+- ReShade is installed next to it as `ReShade64.dll`, and `LoadReshade=true` is set in the game's `OptiScaler.ini`. HelixSR's files are not touched, and on uninstall `LoadReshade` goes back to its old value.
+- It doesn't matter which you install first. If HDRDeck was there first, HelixSR goes in under another name (e.g. `winmm.dll`) and HDRDeck then asks you to press **Update**, which moves ReShade over to `ReShade64.dll` and keeps your RenoDX settings.
+- If a HelixSR update replaces `OptiScaler.ini`, or HelixSR is removed again, the game's entry says so, and **Update** fixes it.
+- Launch options: HelixSR Scaler as `dxgi.dll` needs none. Under another name it needs e.g. `WINEDLLOVERRIDES="winmm=n,b"`; HDRDeck adds it if it's missing, but never removes it.
+- In the game, **Insert** opens HelixSR Scaler's menu and **Home** opens ReShade/RenoDX.
+
+HelixSR's FSR drop-in mode (it only replaces the game's FSR 3.1 file) doesn't overlap with ReShade at all. Only 64-bit games can use this; HelixSR is 64-bit only anyway.
 
 ### If something doesn't work
 
@@ -65,6 +95,10 @@ If reshade.me can't be reached, put `ReShade_Setup_X.Y.Z_Addon.exe` into `~/Down
 - **Engine.ini tweaks** that the wiki suggests for some Unreal games aren't applied automatically. The wiki notes are shown in the plugin.
 - Only **Steam** games are detected. Heroic and Lutris aren't supported yet.
 - A game update can delete or replace the installed files. The plugin shows when files are missing, and **Update** puts them back.
+
+## UI
+
+The panel only uses the Steam components that Decky exposes (`PanelSection`, `Field`, `ButtonItem`, `ToggleField`, `DropdownItem`, `ProgressBarWithInfo`, `ConfirmModal`), with no custom styles, colours or symbols, so it looks and behaves like the rest of the Quick Access Menu.
 
 ## Develop
 

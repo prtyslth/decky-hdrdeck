@@ -12,7 +12,7 @@ import os
 import re
 from collections import deque
 from dataclasses import asdict, dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import pe
 from .util import find_case_insensitive, name_tokens, normalize_name
@@ -58,8 +58,15 @@ _PENALIZE_EXE = re.compile(
 
 KNOWN_PROXY_DLLS = (
     "dxgi.dll", "d3d9.dll", "d3d8.dll", "d3d10.dll", "d3d11.dll", "d3d12.dll", "opengl32.dll",
-    "dinput8.dll", "winmm.dll", "version.dll", "ddraw.dll",
+    "dinput8.dll", "winmm.dll", "version.dll", "ddraw.dll", "dbghelp.dll", "wininet.dll", "winhttp.dll",
 )
+
+# OptiScaler (and HelixSR Scaler, HelixSR's build of it) can load ReShade itself:
+# ReShade then lives next to it as ReShade64.dll and OptiScaler.ini says LoadReshade=true.
+OPTISCALER_INI = "OptiScaler.ini"
+RESHADE_VIA_OPTISCALER = "ReShade64.dll"
+HELIXSR_SCALER_FILES = "HelixSR-Scaler.files"  # HelixSR's install list ("name=winmm.dll" when not dxgi.dll)
+_HELIXSR_SECTION = re.compile(r"(?mi)^\s*\[HelixSR\]\s*$")
 
 # Checked in order; tools that embed other tools' names come first.
 _DLL_SIGNATURES = (
@@ -112,6 +119,8 @@ class GameScan:
     existing_addons: List[str] = field(default_factory=list)
     has_windows_exe: bool = False
     warnings: List[str] = field(default_factory=list)
+    # OptiScaler / HelixSR Scaler in the target folder: {"label", "dll", "ini"} (dll may be None if not found)
+    optiscaler: Optional[Dict[str, Any]] = None
 
     @property
     def engine_label(self) -> str:
@@ -287,6 +296,82 @@ def identify_dll(path: str, limit: int = 96 * 1024 * 1024) -> str:
     return "unknown"
 
 
+# RenoDX add-ons that are tools, meant to run next to a game's RenoDX mod.
+RENODX_UTILITY_ADDONS = {"renodx-devkit", "renodx-dlssfix", "renodx-fpslimiter"}
+
+
+def foreign_reshade(directory: str, keep: Optional[List[str]] = None) -> List[str]:
+    """ReShade DLLs under any proxy name in `directory`, except the names in `keep`.
+
+    A second ReShade under another name (e.g. d3d11.dll next to our dxgi.dll)
+    would load twice, so these are moved aside on install.
+    """
+    skip = {k.lower() for k in keep or []}
+    found = []
+    for real in _existing_files(directory, KNOWN_PROXY_DLLS + (RESHADE_VIA_OPTISCALER,)).values():
+        if real.lower() not in skip and identify_dll(os.path.join(directory, real)) == "ReShade":
+            found.append(real)
+    return sorted(found)
+
+
+def renodx_addons(directory: str, keep: Optional[List[str]] = None) -> List[str]:
+    """RenoDX game mods (renodx-*.addon64/32) in `directory`, without tools and the names in `keep`."""
+    skip = {k.lower() for k in keep or []}
+    found = []
+    try:
+        entries = os.listdir(directory)
+    except OSError:
+        return []
+    for entry in entries:
+        stem, ext = os.path.splitext(entry)
+        if ext.lower() not in (".addon64", ".addon32") or not stem.lower().startswith("renodx-"):
+            continue
+        if stem.lower() in RENODX_UTILITY_ADDONS or entry.lower() in skip:
+            continue
+        if os.path.isfile(os.path.join(directory, entry)):
+            found.append(entry)
+    return sorted(found)
+
+
+def detect_optiscaler(directory: str) -> Optional[Dict[str, Any]]:
+    """OptiScaler or HelixSR Scaler installed in `directory`, or None.
+
+    Returns {"label": "HelixSR Scaler" | "OptiScaler", "dll": its proxy DLL's
+    real file name (None if it could not be found), "ini": OptiScaler.ini's
+    real file name}.
+    """
+    ini_path = find_case_insensitive(directory, OPTISCALER_INI)
+    if not ini_path or not os.path.isfile(ini_path):
+        return None
+    try:
+        with open(ini_path, "r", encoding="utf-8", errors="replace") as fh:
+            ini_text = fh.read()
+    except OSError:
+        ini_text = ""
+    helixsr = bool(_HELIXSR_SECTION.search(ini_text))
+    dll: Optional[str] = None
+    files = find_case_insensitive(directory, HELIXSR_SCALER_FILES)
+    if files and os.path.isfile(files):
+        helixsr = True
+        dll = "dxgi.dll"  # HelixSR's list only names the DLL when it is not dxgi.dll
+        try:
+            with open(files, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line.lower().startswith("name=") and line[5:].strip():
+                        dll = os.path.basename(line[5:].strip())
+        except OSError:
+            pass
+        real = find_case_insensitive(directory, dll)
+        dll = os.path.basename(real) if real else None
+    if dll is None:
+        for real in _existing_files(directory, KNOWN_PROXY_DLLS).values():
+            if identify_dll(os.path.join(directory, real)) == "OptiScaler":
+                dll = real
+                break
+    return {"label": "HelixSR Scaler" if helixsr else "OptiScaler", "dll": dll, "ini": os.path.basename(ini_path)}
+
+
 def scan_game(
     root: str,
     game_name: str,
@@ -396,8 +481,12 @@ def scan_game(
         for score, path in candidates[:12]
     ]
 
-    for real in _existing_files(scan.target_dir, KNOWN_PROXY_DLLS).values():
-        scan.existing_proxies[real] = identify_dll(os.path.join(scan.target_dir, real))
+    scan.optiscaler = detect_optiscaler(scan.target_dir)
+    for real in _existing_files(scan.target_dir, KNOWN_PROXY_DLLS + (RESHADE_VIA_OPTISCALER,)).values():
+        if scan.optiscaler and real == scan.optiscaler["dll"]:
+            scan.existing_proxies[real] = scan.optiscaler["label"]
+        else:
+            scan.existing_proxies[real] = identify_dll(os.path.join(scan.target_dir, real))
     try:
         scan.existing_addons = sorted(
             e for e in os.listdir(scan.target_dir) if e.lower().endswith((".addon64", ".addon32", ".addon"))
@@ -414,6 +503,11 @@ def scan_game(
             scan.warnings.append("This game uses DirectX 8 or older, which ReShade cannot hook directly.")
     elif "vulkan" in apis:
         scan.warnings.append("This game also has a Vulkan renderer. ReShade only works with the DirectX one, so start the game in DirectX mode.")
+    if scan.optiscaler and scan.is64 is False:
+        scan.warnings.append(
+            f"{scan.optiscaler['label']} is installed, but this is a 32-bit game: it can only load 64-bit ReShade, "
+            "so ReShade would be installed on its own next to it."
+        )
     if scan.anticheat:
         scan.warnings.append(
             "Anti-cheat detected (" + ", ".join(scan.anticheat) + "). ReShade with add-on support can get you banned online and is often blocked. Use in offline/single-player only."

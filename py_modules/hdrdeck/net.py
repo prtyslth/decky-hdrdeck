@@ -9,7 +9,7 @@ import ssl
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
-USER_AGENT = "decky-hdrdeck/0.2"
+USER_AGENT = "decky-hdrdeck/0.3"
 
 ProgressCb = Optional[Callable[[int, int], Awaitable[None]]]
 

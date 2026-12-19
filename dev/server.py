@@ -27,7 +27,7 @@ sys.path.insert(0, ROOT)
 
 from helpers import FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer  # noqa: E402
 
-from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, WIKI_URL, parse_wiki  # noqa: E402
+from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL, parse_wiki  # noqa: E402
 from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME  # noqa: E402
 
 MB = 1024 * 1024
@@ -75,6 +75,13 @@ def build_world(base: str, delay: float):
     add_game(libs["root"], 782330, "DOOM Eternal", "DOOMEternal", {
         "DOOMEternalx64vk.exe": build_pe(True, imports=["vulkan-1.dll"], padding=MB),
     })
+    add_game(libs["root"], 1091500, "Cyberpunk 2077", "Cyberpunk 2077", {  # HelixSR Scaler already installed
+        "bin/x64/Cyberpunk2077.exe": build_pe(True, imports=["dxgi.dll", "d3d12.dll"], padding=2 * MB),
+        "bin/x64/dxgi.dll": build_pe(True, dll=True, marker=b"HelixSR Scaler (OptiScaler)"),
+        "bin/x64/OptiScaler.ini": b"[Upscalers]\nDx12Upscaler=dlss\n\n[Plugins]\nLoadReshade=auto\n\n[HelixSR]\nInt8=auto\n",
+        "bin/x64/HelixSR/helixsr.dll": b"network",
+        "bin/x64/HelixSR-Scaler.files": b"# version=2.3.1\ndxgi.dll\nOptiScaler.ini\nHelixSR/\n",
+    })
     add_game(libs["root"], 1145360, "Hades", "Hades", {"Hades.x86_64": b"\x7fELF"})  # native Linux build
     add_game(libs["root"], 2805730, "Proton 9.0", "Proton 9.0", {"files/bin/wine.exe": build_pe(True)})
     os.makedirs(os.path.join(home, "Downloads"), exist_ok=True)
@@ -85,10 +92,12 @@ def build_world(base: str, delay: float):
     routes = {
         WIKI_URL: fixture("wiki-Mods.md"),
         RHI_MANIFEST_URL: fixture("rhi-manifest.json"),
+        RHI_UNREAL_URL: fixture("RenoDXdb-unreal.json"),
         RHI_DB_URL: fixture("RenoDXdb.json"),
         RESHADE_HOME: '<a href="/downloads/ReShade_Setup_6.6.2_Addon.exe">',
         DOWNLOAD_URL.format(version="6.6.2"): reshade_installer(),
         catalog.find_mod("ELDEN RING").url64: addon(True, b"elden"),
+        catalog.find_mod("Cyberpunk 2077").url64: addon(True, b"cp2077"),
         catalog.find_mod("Alice: Madness Returns").url32: addon(False, b"alice"),
         catalog.generics["ue-extended"].url64: addon(True, b"ue-ext"),
     }

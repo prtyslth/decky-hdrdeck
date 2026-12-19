@@ -154,6 +154,27 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(ov.bits("Assassin's Creed"), 32)
 
 
+class UeExtendedSetupTests(unittest.TestCase):
+    def test_parse_upgrades(self):
+        from hdrdeck.renodx import parse_ue_upgrades
+
+        self.assertEqual(parse_ue_upgrades("`B8G8R8A8_TYPELESS` `Output Ratio`"), {"Upgrade_B8G8R8A8_TYPELESS": "2"})
+        self.assertEqual(
+            parse_ue_upgrades("`B8G8R8A8_TYPELESS` `Output Size` `Proxy_Revert_State` `1`"),
+            {"Upgrade_B8G8R8A8_TYPELESS": "1", "Proxy_Revert_State": "1"},
+        )
+        self.assertEqual(parse_ue_upgrades(None), {})
+
+    def test_setup_per_method(self):
+        ov = Overrides({}, json.loads(fixture("RenoDXdb-unreal.json")))
+        hogwarts = ov.ue_extended_setup("Hogwarts Legacy")
+        self.assertEqual((hogwarts["path"], hogwarts["settings"]), ("game", {"Set_Path": "0"}))
+        self.assertEqual(hogwarts["comment"], "Native HDR must be on.")
+        self.assertEqual(ov.ue_extended_setup("ABZÛ")["settings"], {"Set_Path": "1", "Upgrade_B8G8R8A8_TYPELESS": "2"})
+        self.assertEqual(ov.ue_extended_setup("Lies of P")["path"], "sdr")  # "ini": Engine.ini is not edited
+        self.assertIsNone(ov.ue_extended_setup("Unknown Game"))
+
+
 class RhiDbTests(unittest.TestCase):
     def test_parse(self):
         catalog = parse_rhi_db(fixture("RenoDXdb.json"))

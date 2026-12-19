@@ -35,16 +35,25 @@ export const ToggleField = ({ label, description, checked, disabled, onChange }:
 );
 
 export const DropdownItem = ({ label, description, rgOptions, selectedOption, strDefaultLabel, disabled, onChange }: any) => {
-  const index = rgOptions.findIndex((o: any) => o.data === selectedOption);
+  // Steam's dropdown supports groups ({ label, options }); flatten them for <select>.
+  const flat: any[] = rgOptions.flatMap((o: any) => (o.options ? o.options.map((x: any) => ({ ...x, group: o.label })) : [o]));
+  const index = flat.findIndex((o: any) => o.data === selectedOption);
+  const groups: string[] = [...new Set<string>(flat.map((o: any) => o.group).filter(Boolean))];
+  const opt = (o: any) => (
+    <option key={flat.indexOf(o)} value={flat.indexOf(o)}>
+      {o.label}
+    </option>
+  );
   return (
     <div className="item dropdown" data-dropdown={typeof label === "string" ? label : undefined}>
       <label>{label}</label>
-      <select disabled={!!disabled} value={index} onChange={(e) => onChange?.(rgOptions[Number(e.target.value)])}>
+      <select disabled={!!disabled} value={index} onChange={(e) => onChange?.(flat[Number(e.target.value)])}>
         {index < 0 && <option value={-1}>{strDefaultLabel ?? ""}</option>}
-        {rgOptions.map((o: any, i: number) => (
-          <option key={i} value={i}>
-            {o.label}
-          </option>
+        {flat.filter((o: any) => !o.group).map(opt)}
+        {groups.map((g) => (
+          <optgroup key={g} label={g}>
+            {flat.filter((o: any) => o.group === g).map(opt)}
+          </optgroup>
         ))}
       </select>
       {description && <div className="description">{description}</div>}

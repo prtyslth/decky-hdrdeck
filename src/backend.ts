@@ -2,7 +2,6 @@ import { callable } from "@decky/api";
 
 export interface Settings {
   manage_launch_options: boolean;
-  dxvk_hdr: boolean;
   use_rhi_manifest: boolean;
   show_all_games: boolean;
 }
@@ -66,6 +65,17 @@ export interface InstallStatus {
   launch_dll?: string | null;
   launch_env?: string[];
   missing_files?: string[];
+  /** "proxy": ReShade is the game's dxgi.dll/d3d9.dll/...; "optiscaler": OptiScaler / HelixSR Scaler loads it. */
+  mode?: "proxy" | "optiscaler";
+  loader?: string | null;
+  /** Things that changed since the install; "Update" fixes them. */
+  problems?: string[];
+}
+
+export interface Loader {
+  label: string;
+  dll: string;
+  ini: string;
 }
 
 export interface GameDetail {
@@ -86,6 +96,8 @@ export interface GameDetail {
   };
   dll_name: string | null;
   dll_choices: string[];
+  /** OptiScaler / HelixSR Scaler in the game folder that will load ReShade. */
+  loader: Loader | null;
   match: Match;
   status: InstallStatus;
   prefs: { mod_choice?: string; dll_name?: string; subpath?: string };
@@ -94,7 +106,19 @@ export interface GameDetail {
   notes: string[];
   warnings: string[];
   foreign_proxies: Record<string, string>;
+  /** Files of other installs an install/update would move to the backups (restored on uninstall). */
+  will_move: { reshade: string[]; addons: string[] };
   dir_choices: string[];
+  /** Unreal Engine Extended only: which HDR setting the game needs. */
+  hdr: {
+    path: "game" | "sdr";
+    planned: "game" | "sdr";
+    source: string;
+    comment: string;
+    choice: "auto" | "game" | "sdr";
+    /** What "Automatic" means for this game. */
+    auto: { path: "game" | "sdr"; source: string };
+  } | null;
   /** Launch options a fresh game would need (shown when they cannot be set automatically). */
   launch_hint: string;
 }

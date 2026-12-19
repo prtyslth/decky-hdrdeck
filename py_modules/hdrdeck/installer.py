@@ -37,6 +37,20 @@ class InstallError(Exception):
     pass
 
 
+def _load_reshade(ini_path: str) -> Optional[str]:
+    """Value of [Plugins] LoadReshade in an OptiScaler.ini (lower-case), None if unset or unreadable."""
+    try:
+        with open(ini_path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+            value = ini.IniFile(fh.read()).get("Plugins", "LoadReshade")
+    except OSError:
+        return None
+    return value.strip().lower() if value is not None else None
+
+
+def _set_load_reshade(ini_path: str, value: str) -> None:
+    ini.update_file(ini_path, {"Plugins": {"LoadReshade": value}}, overwrite=True)
+
+
 @dataclass
 class GameContext:
     appid: int
@@ -98,7 +112,42 @@ class Installer:
             "installed_at": rec.get("installed_at"),
             "updated_at": rec.get("updated_at"),
             "missing_files": missing,
+            "mode": rec.get("mode") or "proxy",
+            "loader": (rec.get("loader") or {}).get("label"),
+            "problems": self._problems(rec),
         }
+
+    def _problems(self, rec: Dict[str, Any]) -> List[str]:
+        """Things that changed in the game folder since the install; "Update" fixes each."""
+        target = rec["target_dir"]
+        found = gameinfo.detect_optiscaler(target) if os.path.isdir(target) else None
+        if rec.get("mode") == "optiscaler":
+            label = (rec.get("loader") or {}).get("label") or "OptiScaler"
+            if not found or not found["dll"]:
+                return [f"{label} was removed, so nothing loads ReShade any more. Press Update to install ReShade on its own."]
+            if _load_reshade(os.path.join(target, found["ini"])) != "true":
+                return [f"{label}'s OptiScaler.ini no longer loads ReShade (an update of {label} may have replaced it). "
+                        "Press Update to fix."]
+            return []
+        if found and found["dll"] and (rec.get("reshade") or {}).get("bits") == 64:
+            return [f"{found['label']} is installed in this game now. Press Update so it loads ReShade, "
+                    "instead of both hooking the game on their own."]
+        return []
+
+    def _find_loader(self, target: str, old: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """OptiScaler / HelixSR Scaler that should load ReShade in `target`, or None."""
+        found = gameinfo.detect_optiscaler(target)
+        if not found:
+            return None
+        if found["dll"]:
+            return found
+        # Older versions of this plugin moved OptiScaler's dxgi.dll to the backups
+        # and put ReShade there; the backup is restored when the install is moved.
+        for backup in (old or {}).get("backups") or []:
+            path = backup.get("backup")
+            if path and os.path.isfile(path) and gameinfo.identify_dll(path) == "OptiScaler":
+                return {**found, "dll": backup["original"]}
+        return None
 
     # -- helpers -------------------------------------------------------------
     def _backup(self, appid: int, path: str, rec: Dict[str, Any]) -> Dict[str, str]:
@@ -187,9 +236,18 @@ class Installer:
             raise InstallError(f"Game folder is not writable: {target}")
 
         dll_name = os.path.basename((opts.dll_name or scan.dll_name or "").strip())
+        warnings: List[str] = []
+        loader: Optional[Dict[str, Any]] = None
+        if opts.reshade:
+            loader = self._find_loader(target, old)
+            if loader and not is64:
+                warnings.append(f"{loader['label']} only loads 64-bit ReShade; ReShade was installed on its own.")
+                loader = None
+            if loader:
+                # OptiScaler / HelixSR Scaler owns the proxy DLL and loads ReShade itself.
+                dll_name = gameinfo.RESHADE_VIA_OPTISCALER
         if opts.reshade and not dll_name:
             raise InstallError("ReShade cannot hook this game's graphics API. You can force a DLL name under Advanced.")
-        warnings: List[str] = []
         if scan.is64 is None and opts.reshade:
             warnings.append("Could not detect whether the game is 32- or 64-bit; assumed 64-bit.")
 
@@ -244,8 +302,10 @@ class Installer:
         # ---- Phase 2: write to the game folder --------------------------------
         if progress:
             await progress("Installing…", None)
-        previous_launch_dll = ((old or {}).get("launch") or {}).get("dll")
-        previous_env = list(((old or {}).get("launch") or {}).get("env") or [])
+        old_launch = (old or {}).get("launch") or {}
+        # An override the user had before installing is theirs: never hand it out for removal.
+        previous_launch_dll = None if old_launch.get("preexisting") else old_launch.get("dll")
+        previous_env = list(old_launch.get("env") or [])
         carried_addon: Optional[Dict[str, Any]] = None
         try:
             if old and opts.reshade and (
@@ -262,8 +322,15 @@ class Installer:
                         os.makedirs(os.path.dirname(addon_source), exist_ok=True)
                         shutil.copyfile(current, addon_source)
                         carried_addon = dict(prev_addon)
-                await self.uninstall(game.appid)
-                old = None
+                same_folder = os.path.realpath(old["target_dir"]) == os.path.realpath(target)
+                kept_ini = old.get("ini") if same_folder else None
+                await self.uninstall(game.appid, keep_config=same_folder)
+                old = {
+                    "backups": [],
+                    "installed_at": old.get("installed_at") or time.time(),
+                    "ini": kept_ini,
+                    "hdr_path_managed": old.get("hdr_path_managed", False),
+                } if kept_ini else None
             rec: Dict[str, Any] = dict(old) if old else {"backups": [], "installed_at": time.time()}
             rec.update({"appid": game.appid, "name": game.name, "root": game.root, "target_dir": target})
             rec["target_rel"] = os.path.relpath(target, game.root) if target != game.root else "."
@@ -291,10 +358,29 @@ class Installer:
                                 self.log.error("Could not restore %s from %s", moved_aside["original"], moved_aside["backup"])
                     raise
                 rec["reshade"] = {"version": version, "file": dll_name, "bits": 64 if is64 else 32, "sha256": sha256_file(dest)}
-                rec["launch"] = {"dll": dll_name[:-4] if dll_name.lower().endswith(".dll") else dll_name, "env": previous_env}
+                if loader:
+                    ini_file = os.path.join(target, loader["ini"])
+                    prev_loader = rec.get("loader") or {}
+                    previous = prev_loader["previous"] if "previous" in prev_loader else _load_reshade(ini_file)
+                    if previous == "true":
+                        previous = None  # already on before us: nothing to undo
+                    _set_load_reshade(ini_file, "true")
+                    rec["mode"] = "optiscaler"
+                    rec["loader"] = {"label": loader["label"], "dll": loader["dll"], "ini": loader["ini"], "previous": previous}
+                    rec["launch"] = {"dll": None, "env": previous_env}
+                else:
+                    rec["mode"] = "proxy"
+                    rec.pop("loader", None)
+                    launch_dll = dll_name[:-4] if dll_name.lower().endswith(".dll") else dll_name
+                    rec["launch"] = {"dll": launch_dll, "env": previous_env}
+                    if old_launch.get("dll") == launch_dll and "preexisting" in old_launch:
+                        rec["launch"]["preexisting"] = old_launch["preexisting"]
                 rec["updated_at"] = time.time()
                 self.state[str(game.appid)] = rec
                 self._save()
+                # A second ReShade under another name (d3d11.dll, dinput8.dll, ...) would load twice.
+                keep = [dll_name] + ([loader["dll"]] if loader else [])
+                self._backup_all(game.appid, rec, target, gameinfo.foreign_reshade(target, keep))
 
                 ini_path = find_case_insensitive(target, INI_NAME) or os.path.join(target, INI_NAME)
                 created = not os.path.exists(ini_path)
@@ -309,13 +395,21 @@ class Installer:
                 name = os.path.basename(addon_source)
                 dest = os.path.join(target, name)
                 staged = self._stage(addon_source, dest)
-                existing = find_case_insensitive(target, name)
-                if existing and existing != dest:
-                    os.unlink(existing)  # same file name in different case
-                os.replace(staged, dest)
                 prev = rec.get("addon") or {}
+                existing = find_case_insensitive(target, name)
+                if existing:
+                    ours = (prev.get("file") or "").lower() == name.lower() and sha256_file(existing) == prev.get("sha256")
+                    if ours:
+                        if existing != dest:
+                            os.unlink(existing)  # same file name in different case
+                    else:
+                        # Same name, but not the file we put there: the user's copy, kept as a backup.
+                        self._backup_all(game.appid, rec, target, [os.path.basename(existing)])
+                os.replace(staged, dest)
                 if prev.get("file") and prev["file"].lower() != name.lower():
                     self._remove(find_case_insensitive(target, prev["file"]))
+                # Other RenoDX game mods would load next to this one; RenoDX tools stay.
+                self._backup_all(game.appid, rec, target, gameinfo.renodx_addons(target, [name]))
                 if addon_url or carried_addon:
                     self._remove(addon_source)
                 rec["addon"] = {
@@ -345,6 +439,21 @@ class Installer:
             "warnings": warnings,
         }
 
+    def _backup_all(self, appid: int, rec: Dict[str, Any], target: str, names: List[str]) -> List[str]:
+        """Moves files of other installs aside (restored on uninstall) and saves the record."""
+        moved = []
+        for name in names:
+            path = find_case_insensitive(target, name)
+            if path and os.path.isfile(path):
+                self._backup(appid, path, rec)
+                moved.append(os.path.basename(path))
+        if moved:
+            rec.setdefault("moved_aside", [])
+            rec["moved_aside"] = sorted(set(rec["moved_aside"]) | set(moved))
+            self.state[str(appid)] = rec
+            self._save()
+        return moved
+
     def set_launch_env(self, appid: int, env: List[str]) -> None:
         """Remembers which environment variables the plugin added to the launch options."""
         rec = self.record(appid)
@@ -354,6 +463,22 @@ class Installer:
         if sorted(launch.get("env") or []) != sorted(env):
             launch["env"] = sorted(env)
             self._save()
+
+    def set_extra(self, appid: int, key: str, value: Any) -> None:
+        """Stores a plugin-level flag in the game's record."""
+        rec = self.record(appid)
+        if rec is not None and rec.get(key) != value:
+            rec[key] = value
+            self._save()
+
+    def note_launch_preexisting(self, appid: int, preexisting: bool) -> None:
+        """Remembers, once per DLL name, whether its override was in the launch options before us."""
+        rec = self.record(appid)
+        launch = (rec or {}).get("launch") or {}
+        if rec is None or not launch.get("dll") or "preexisting" in launch:
+            return
+        launch["preexisting"] = bool(preexisting)
+        self._save()
 
     async def remove_addon(self, appid: int) -> Dict[str, Any]:
         rec = self.record(appid)
@@ -365,12 +490,19 @@ class Installer:
         self._save()
         return {"ok": True, "status": self.status(appid)}
 
-    async def uninstall(self, appid: int) -> Dict[str, Any]:
+    async def uninstall(self, appid: int, keep_config: bool = False) -> Dict[str, Any]:
+        """Removes everything the plugin installed. `keep_config` keeps ReShade.ini
+        (and with it the RenoDX settings) when the install is only being moved."""
         rec = self.record(appid)
         if not rec:
             raise InstallError("ReShade was not installed by this plugin for this game.")
         target = rec["target_dir"]
         removed: List[str] = []
+        loader = rec.get("loader") or {}
+        if rec.get("mode") == "optiscaler" and loader.get("ini"):
+            ini_file = find_case_insensitive(target, loader["ini"])
+            if ini_file and _load_reshade(ini_file) == "true" and loader.get("previous") != "true":
+                _set_load_reshade(ini_file, loader.get("previous") or "auto")
         rs = rec.get("reshade") or {}
         if rs.get("file"):
             path = find_case_insensitive(target, rs["file"])
@@ -380,7 +512,11 @@ class Installer:
         if addon.get("file") and self._remove(find_case_insensitive(target, addon["file"])):
             removed.append(addon["file"])
         ini_rec = rec.get("ini") or {}
-        if ini_rec.get("created") and self._remove(find_case_insensitive(target, ini_rec.get("file") or INI_NAME)):
+        if (
+            not keep_config
+            and ini_rec.get("created")
+            and self._remove(find_case_insensitive(target, ini_rec.get("file") or INI_NAME))
+        ):
             removed.append(ini_rec.get("file") or INI_NAME)
         for log in RESHADE_LOGS:
             if self._remove(find_case_insensitive(target, log)):
@@ -401,6 +537,7 @@ class Installer:
             "ok": True,
             "removed": removed,
             "restored": restored,
-            "launch_dll": launch.get("dll"),
+            "launch_dll": None if launch.get("preexisting") else launch.get("dll"),
             "launch_env": list(launch.get("env") or []),
+            "loader_dll": loader.get("dll") if rec.get("mode") == "optiscaler" else None,
         }
