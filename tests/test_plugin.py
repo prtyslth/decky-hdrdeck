@@ -164,27 +164,20 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         with open(dll, "rb") as fh:
             self.assertIn(b"OptiScaler from a later mod", fh.read())  # newest backup wins
 
-    async def test_launch_options_track_hdr(self):
+    async def test_dxvk_hdr_from_earlier_versions_is_cleaned_up(self):
         self.assertTrue((await self.plugin.install(1245620))["ok"])
-        await self.plugin.set_settings({"dxvk_hdr": True})
-        self.assertFalse(await self.plugin.launch_options_ok(1245620, 'WINEDLLOVERRIDES="dxgi=n,b" %command%'))
-        applied = await self.plugin.launch_options_apply(1245620, "mangohud %command%")
-        self.assertEqual(applied["options"], 'DXVK_HDR=1 WINEDLLOVERRIDES="dxgi=n,b" mangohud %command%')
-        self.assertEqual(self.plugin.installer.status(1245620)["launch_env"], ["DXVK_HDR"])
-        self.assertEqual((await self.plugin.get_game(1245620))["launch_hint"], 'DXVK_HDR=1 WINEDLLOVERRIDES="dxgi=n,b" %command%')
-        # Turning the setting off removes only what the plugin added.
-        await self.plugin.set_settings({"dxvk_hdr": False})
-        applied = await self.plugin.launch_options_apply(1245620, applied["options"])
+        # An earlier version (with the HDR toggle) added DXVK_HDR=1 and recorded it.
+        self.plugin.installer.set_launch_env(1245620, ["DXVK_HDR"])
+        old = 'DXVK_HDR=1 WINEDLLOVERRIDES="dxgi=n,b" mangohud %command%'
+        self.assertFalse(await self.plugin.launch_options_ok(1245620, old))
+        applied = await self.plugin.launch_options_apply(1245620, old)
         self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="dxgi=n,b" mangohud %command%')
         self.assertEqual(self.plugin.installer.status(1245620)["launch_env"], [])
-        # A DXVK_HDR the user set themselves is never claimed or removed.
-        await self.plugin.set_settings({"dxvk_hdr": True})
-        own = "DXVK_HDR=0 %command%"
-        applied = await self.plugin.launch_options_apply(1245620, own)
-        self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="dxgi=n,b" DXVK_HDR=0 %command%')
-        result = await self.plugin.uninstall(1245620)
-        self.assertEqual(result["launch_env"], [])
-        self.assertEqual(await self.plugin.launch_options_clear(applied["options"], result["launch_dll"], result["launch_env"]), own)
+        # A DXVK_HDR the user set themselves is never touched.
+        own = 'DXVK_HDR=1 WINEDLLOVERRIDES="dxgi=n,b" %command%'
+        self.assertTrue(await self.plugin.launch_options_ok(1245620, own))
+        self.assertEqual((await self.plugin.launch_options_apply(1245620, own))["options"], own)
+        self.assertNotIn("dxvk_hdr", (await self.plugin.get_overview())["settings"])
 
     async def test_generic_unreal_into_binaries(self):
         result = await self.plugin.install(1627720)
@@ -349,17 +342,15 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(f.endswith(".addon64") for f in os.listdir(game)))
         self.assertEqual(self.plugin.installer.state["1245620"]["backups"], [])
 
-        # dxgi.dll needs no launch option; ours are left alone (and HDR still works).
+        # dxgi.dll needs no launch option; the user's own are left alone.
         self.assertTrue(await self.plugin.launch_options_ok(1245620, "-skipintro"))
-        await self.plugin.set_settings({"dxvk_hdr": True})
         applied = await self.plugin.launch_options_apply(1245620, "-skipintro")
-        self.assertEqual(applied["options"], "DXVK_HDR=1 %command% -skipintro")
+        self.assertEqual(applied, {"options": "-skipintro", "changed": False})
         self.assertEqual((await self.plugin.get_game(1245620))["status"]["problems"], [])
 
         result = await self.plugin.uninstall(1245620)
         self.assertTrue(result["ok"], result)
-        self.assertEqual((result["launch_dll"], result["launch_env"]), (None, ["DXVK_HDR"]))
-        self.assertEqual(await self.plugin.launch_options_clear(applied["options"], "", result["launch_env"]), "-skipintro")
+        self.assertEqual((result["launch_dll"], result["launch_env"]), (None, []))
         self.assertIn("LoadReshade=auto", self.opti_ini())  # put back as it was
         self.assertFalse(os.path.exists(os.path.join(game, "ReShade64.dll")))
         self.assertEqual(self.read(os.path.join(game, "dxgi.dll")), helix_dll)

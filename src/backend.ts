@@ -2,7 +2,6 @@ import { callable } from "@decky/api";
 
 export interface Settings {
   manage_launch_options: boolean;
-  dxvk_hdr: boolean;
   use_rhi_manifest: boolean;
   show_all_games: boolean;
 }

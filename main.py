@@ -19,10 +19,10 @@ from hdrdeck.util import load_json, save_json
 
 SCAN_VERSION = 5
 RESHADE_CHECK_TTL = 6 * 3600
-HDR_ENV = "DXVK_HDR"
+# Earlier versions could add DXVK_HDR=1; Steam sets it itself when HDR is on.
+LEGACY_ENV = ("DXVK_HDR",)
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "manage_launch_options": True,
-    "dxvk_hdr": False,
     "use_rhi_manifest": True,
     "show_all_games": False,
 }
@@ -58,6 +58,7 @@ class Plugin:
         self.settings_path = os.path.join(self.settings_dir, "settings.json")
         self.settings: Dict[str, Any] = {**DEFAULT_SETTINGS, **load_json(self.settings_path, {})}
         self.settings.setdefault("games", {})
+        self.settings.pop("dxvk_hdr", None)  # setting removed: Steam sets DXVK_HDR itself
 
         self.http = Http()
         self.reshade = ReShadeManager(os.path.join(self.runtime_dir, "reshade"), self.http, [self.downloads_dir], decky.logger)
@@ -454,7 +455,7 @@ class Plugin:
         """What the Steam launch options should be for an installed game.
 
         Only the plugin's own entries are touched: the DLL override, and
-        DXVK_HDR=1 if (and only if) the plugin added it. When OptiScaler /
+        environment variables an earlier version added (removed again). When OptiScaler /
         HelixSR Scaler loads ReShade, the override it needs (if it is not
         dxgi.dll) is made sure of too, but never removed again: it is its own.
         """
@@ -475,17 +476,13 @@ class Plugin:
         if previous_dll and previous_dll.lower() not in keep:
             opts = launchopts.remove_overrides(opts, [previous_dll])
         env_added = set(launch.get("env") or [])
-        env: Dict[str, str] = {}
-        if self.settings.get("dxvk_hdr"):
-            if not launchopts.has_env(opts, HDR_ENV):
-                env[HDR_ENV] = "1"
-                env_added.add(HDR_ENV)
-        elif HDR_ENV in env_added:
-            opts = launchopts.remove_overrides(opts, [], [HDR_ENV])
-            env_added.discard(HDR_ENV)
+        stale = [key for key in LEGACY_ENV if key in env_added]
+        if stale:  # only ever the plugin's own entries: a value the user set is not in env_added
+            opts = launchopts.remove_overrides(opts, [], stale)
+            env_added.difference_update(stale)
         missing = [d for d in need if not launchopts.has_override(opts, d)]
-        if missing or env:
-            opts = launchopts.add_overrides(opts, missing, env)
+        if missing:
+            opts = launchopts.add_overrides(opts, missing)
         if commit:
             self.installer.set_launch_env(int(appid), sorted(env_added))
         return {"options": opts, "changed": opts != current.strip()}

@@ -108,17 +108,8 @@ try {
   check(existsSync(path.join(gameDir, "ReShade.ini")), "files are in the game folder");
   await shot("3-installed");
 
-  step = "hdr";
-  await setToggle("Enable HDR output", true);
-  await button("Fix launch options").waitFor();
-  check((await section("ELDEN RING").innerText()).includes("DXVK_HDR=1"), "missing HDR variable is pointed out");
-  await button("Fix launch options").click();
-  await waitToast("Launch options: DXVK_HDR=1");
-  check((await launchOptions())[ELDEN] === 'DXVK_HDR=1 WINEDLLOVERRIDES="dxgi=n,b" %command%', "HDR variable was added");
-  await setToggle("Enable HDR output", false);
-  await button("Fix launch options").click();
-  await page.waitForFunction((id) => window.__launchOptions[id] === 'WINEDLLOVERRIDES="dxgi=n,b" %command%', ELDEN);
-  check(true, "HDR variable is removed again when the setting is turned off");
+  step = "settings";
+  check(!(await section("Settings").innerText()).includes("HDR"), "there is no HDR toggle: Steam sets DXVK_HDR itself");
 
   step = "advanced";
   await setToggle("Advanced options", true);

@@ -19,7 +19,7 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 | Uses RHI's fixes (optional) | Reads RHI's public `manifest.json` for name mappings, install-folder, API, bitness and DLL-name overrides, snapshot URLs, `[renodx]` ini settings and pinned ReShade versions. |
 | Installs ReShade | Downloads `ReShade_Setup_<latest>_Addon.exe` from reshade.me (version from the download page, or GitHub tags as a fallback). The installer is just an EXE with a ZIP appended, so `ReShade64.dll` / `ReShade32.dll` are extracted directly and cached. It copies the DLL under the right name and writes a minimal `ReShade.ini` with RHI's defaults (no tutorial; Generic Depth and Effect Runtime Sync turned off). It never overwrites ini values you already set. |
 | Installs RenoDX | Downloads the `.addon64` / `.addon32` that matches the game's bitness and places it next to ReShade. |
-| Sets launch options | Adds `WINEDLLOVERRIDES="dxgi=n,b" %command%` (or `d3d9`, …) to the game's Steam launch options so Proton loads ReShade. Your existing options are kept, and only the plugin's own entry is removed on uninstall. Optionally adds `DXVK_HDR=1`. |
+| Sets launch options | Adds `WINEDLLOVERRIDES="dxgi=n,b" %command%` (or `d3d9`, …) to the game's Steam launch options so Proton loads ReShade. Your existing options are kept, and only the plugin's own entry is removed on uninstall. |
 | Installs safely | Downloads and checks finish before the game folder is touched, so a failed download leaves the game as it was. Every file is tracked. If a file was already there (for example another mod's `dxgi.dll`), it is moved to a backup and restored on uninstall. |
 
 ## Install
@@ -37,7 +37,7 @@ Alternatively, copy the unpacked `decky-hdrdeck` folder to `~/homebrew/plugins/`
 3. Press **Install ReShade and RenoDX**, then start the game.
 4. Open the overlay with the **Home** key. Bind Home to a back button in the game's Steam Input layout (Keyboard → Home). RenoDX's settings are in the *Add-ons* tab.
 
-On a Steam Deck OLED, or an external HDR display with HDR turned on in Steam's display settings, turn on **Enable HDR output (DXVK_HDR=1)**. That lets the game and RenoDX output HDR. Games that are already installed then show a **Fix launch options** button.
+With HDR turned on in Steam's display settings (Steam Deck OLED or an HDR monitor), games get HDR output without any extra launch option.
 
 ### When automation isn't enough
 

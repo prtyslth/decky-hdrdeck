@@ -295,14 +295,6 @@ function Content() {
             </PanelSectionRow>
             <PanelSectionRow>
               <ToggleField
-                label="Enable HDR output (DXVK_HDR=1)"
-                description="For Steam Deck OLED / HDR displays with HDR enabled in Steam. Installed games show a button to fix their launch options."
-                checked={settings.dxvk_hdr}
-                onChange={(v) => changeSetting({ dxvk_hdr: v })}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ToggleField
                 label="Use RHI game fixes"
                 description="Name mappings, install folders and API hints from RHI's public manifest"
                 checked={settings.use_rhi_manifest}
