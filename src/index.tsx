@@ -1,17 +1,17 @@
 import {
   ButtonItem,
   DropdownItem,
+  DropdownOption,
   Field,
   PanelSection,
   PanelSectionRow,
   ProgressBarWithInfo,
   Router,
-  Spinner,
   ToggleField,
   staticClasses,
 } from "@decky/ui";
 import { addEventListener, definePlugin, removeEventListener, toaster } from "@decky/api";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FaMagic } from "react-icons/fa";
 import {
   GameSummary,
@@ -25,21 +25,27 @@ import {
   updateAll,
   updateReshade,
 } from "./backend";
-import { GameDetail } from "./GameDetail";
+import { GameDetail, invalidateModChoices } from "./GameDetail";
 
 const TITLE = "HDRDeck";
-const small: React.CSSProperties = { fontSize: "12px", lineHeight: "16px", whiteSpace: "pre-wrap" };
 
-// The QAM panel is re-mounted every time it opens; keep a little state around.
+// The QAM panel is re-mounted every time it opens; keep a little state around
+// so it does not start from scratch each time.
 let lastSelected: number | null = null;
 let lastAutoSelected: number | null = null;
 let onlyWithMods = false;
 let cachedGames: GameSummary[] | null = null;
+let cachedOverview: Overview | null = null;
+let actionRunning = false;
 
 interface ProgressEvent {
   appid: number;
   message: string;
   fraction: number | null;
+}
+
+function notify(body: string) {
+  toaster.toast({ title: TITLE, body });
 }
 
 function ago(ts: number): string {
@@ -51,98 +57,203 @@ function ago(ts: number): string {
   return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
 }
 
-function gameLabel(g: GameSummary): string {
-  const mark = g.installed ? (g.addon_installed ? "● " : "◐ ") : "";
-  const mod = g.mod_kind === "named" ? " ★" : g.mod_kind === "generic" ? " ☆" : "";
-  return `${mark}${g.name}${mod}`;
+/** Steam-style grouped game list: installed first, then games with a mod, then the rest. */
+function gameOptions(games: GameSummary[]): DropdownOption[] {
+  const option = (g: GameSummary) => ({ data: g.appid, label: g.name });
+  const groups: [string, GameSummary[]][] = [
+    ["Installed", games.filter((g) => g.installed)],
+    ["RenoDX mod available", games.filter((g) => !g.installed && g.mod_kind !== "none")],
+    ["Other games", games.filter((g) => !g.installed && g.mod_kind === "none")],
+  ];
+  const used = groups.filter(([, list]) => list.length);
+  if (used.length === 1) return used[0][1].map(option);
+  return used.map(([label, list]) => ({ label, options: list.map(option) }));
+}
+
+/** App id of the game that is running right now, if any. */
+function runningAppId(): number | null {
+  try {
+    return Number(Router?.MainRunningApp?.appid ?? 0) || null;
+  } catch (e) {
+    return null;
+  }
 }
 
 function Content() {
-  const [overview, setOverview] = useState<Overview | null>(null);
+  const [overview, setOverview] = useState<Overview | null>(cachedOverview);
   const [games, setGames] = useState<GameSummary[] | null>(cachedGames);
   const [selected, setSelected] = useState<number | null>(lastSelected);
   const [filterMods, setFilterMods] = useState(onlyWithMods);
-  const [busy, setBusy] = useState(false);
+  /** An action started from this panel is running. */
+  const [busy, setBusyState] = useState(false);
+  // Remembered outside the component: an action keeps running when the panel is
+  // closed or re-created, and the new panel must not offer the buttons meanwhile.
+  const setBusy = (value: boolean) => {
+    actionRunning = value;
+    if (alive.current) setBusyState(value);
+  };
+  /** The backend is still busy with an action started before the panel was (re)opened. */
+  const [remoteBusy, setRemoteBusy] = useState(actionRunning);
+  const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
-  const [latestReshade, setLatestReshade] = useState<string | null>(null);
+  const [latestReshade, setLatestReshade] = useState<string | null>(cachedOverview?.reshade.latest ?? null);
+  const [refresh, setRefresh] = useState(0);
+  const alive = useRef(true);
 
-  const reloadGames = async (force = false) => {
-    setBusy(true);
+  const select = (appid: number | null) => {
+    lastSelected = appid;
+    setSelected(appid);
+  };
+
+  const loadOverview = async (): Promise<Overview | null> => {
     try {
-      const list = await listGames(force);
-      cachedGames = list;
-      setGames(list);
-      // Jump to the game that is running right now (once per launched game).
-      const runningId = Number(Router.MainRunningApp?.appid ?? 0) || null;
-      if (runningId && runningId !== lastAutoSelected && list.some((g) => g.appid === runningId)) {
-        lastAutoSelected = runningId;
-        lastSelected = runningId;
-        setSelected(runningId);
-      } else if (lastSelected !== null && !list.some((g) => g.appid === lastSelected)) {
-        lastSelected = null;
-        setSelected(null);
-      }
+      const next = await getOverview();
+      cachedOverview = next;
+      if (alive.current) setOverview(next);
+      return next;
     } catch (e) {
-      toaster.toast({ title: TITLE, body: `Could not list games: ${e}` });
-    } finally {
-      setBusy(false);
-      setProgress(null);
+      console.error("[HDRDeck] get_overview failed", e);
+      return null;
     }
   };
 
-  useEffect(() => {
-    const listener = addEventListener<[ProgressEvent]>("hdrdeck_progress", (event) => setProgress(event));
-    getOverview().then(setOverview);
-    reloadGames(false);
-    checkReshade().then((r) => setLatestReshade(r.latest));
-    return () => removeEventListener("hdrdeck_progress", listener);
-  }, []);
+  /** Re-reads the game list. `force` rescans every game folder. */
+  const loadGames = async (force = false) => {
+    if (force || cachedGames === null) setScanning(true);
+    try {
+      const list = await listGames(force);
+      cachedGames = list;
+      if (!alive.current) return;
+      setGames(list);
+      // Jump to the game that is running right now (once per launched game).
+      const running = runningAppId();
+      if (running && running !== lastAutoSelected && list.some((g) => g.appid === running)) {
+        lastAutoSelected = running;
+        select(running);
+      } else if (lastSelected !== null && !list.some((g) => g.appid === lastSelected)) {
+        select(null);
+      }
+    } catch (e) {
+      notify(`Could not list games: ${e}`);
+    } finally {
+      if (alive.current) {
+        setScanning(false);
+        setProgress(null);
+      }
+    }
+  };
+
+  const reloadAll = () => {
+    loadOverview();
+    loadGames();
+    setRefresh((n) => n + 1);
+  };
 
   useEffect(() => {
-    if (!busy) setProgress(null);
-  }, [busy]);
+    alive.current = true;
+    const onProgress = addEventListener<[ProgressEvent]>("hdrdeck_progress", (event) => setProgress(event));
+    // The backend refreshed the mod list in the background.
+    const onCatalog = addEventListener<[unknown]>("hdrdeck_catalog", () => {
+      invalidateModChoices();
+      reloadAll();
+    });
+    loadOverview().then((o) => {
+      if (o?.busy && alive.current) setRemoteBusy(true);
+    });
+    loadGames();
+    checkReshade(false)
+      .then((r) => alive.current && setLatestReshade(r.latest))
+      .catch(() => undefined);
+    return () => {
+      alive.current = false;
+      removeEventListener("hdrdeck_progress", onProgress);
+      removeEventListener("hdrdeck_catalog", onCatalog);
+    };
+  }, []);
+
+  // An install that was started before the panel was closed keeps running in
+  // the backend; wait for it instead of offering the buttons again.
+  useEffect(() => {
+    if (!remoteBusy) return;
+    const timer = setInterval(async () => {
+      const o = await loadOverview();
+      if (o && !o.busy && !actionRunning && alive.current) {
+        setRemoteBusy(false);
+        reloadAll();
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [remoteBusy]);
+
+  const locked = busy || remoteBusy;
+
+  useEffect(() => {
+    if (!locked && !scanning) setProgress(null);
+  }, [locked, scanning]);
 
   const visible = useMemo(
     () => (games ?? []).filter((g) => !filterMods || g.mod_kind !== "none" || g.installed),
     [games, filterMods],
   );
 
+  /** Runs a settings-level action with the buttons locked. */
+  const guarded = async (action: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await action();
+    } catch (e) {
+      notify(`Failed: ${e}`);
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
+
   const changeSetting = async (values: Partial<Settings>) => {
-    const next = await setSettings(values);
-    setOverview(next);
-    if ("show_all_games" in values || "use_rhi_manifest" in values) reloadGames(false);
+    try {
+      const next = await setSettings(values);
+      cachedOverview = next;
+      setOverview(next);
+      if ("show_all_games" in values || "use_rhi_manifest" in values) loadGames();
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      notify(`Could not save the setting: ${e}`);
+    }
   };
 
   const settings = overview?.settings;
   const cachedReshade = overview?.reshade.cached[0];
+  const showProgress = (locked || scanning) && (progress || remoteBusy);
 
   return (
     <>
       <PanelSection title="Game">
         {games === null ? (
           <PanelSectionRow>
-            <Spinner style={{ height: "32px" }} />
+            <ProgressBarWithInfo indeterminate sOperationText="Looking for games…" />
+          </PanelSectionRow>
+        ) : games.length === 0 ? (
+          <PanelSectionRow>
+            <Field
+              label="No Windows games found"
+              description="Games that run natively on Linux cannot use ReShade. Force Proton in their compatibility settings."
+            />
           </PanelSectionRow>
         ) : (
           <>
             <PanelSectionRow>
               <DropdownItem
+                layout="below"
                 label={`${visible.length} game${visible.length === 1 ? "" : "s"}`}
                 menuLabel="Select a game"
                 strDefaultLabel="Select a game"
-                disabled={busy && !selected}
-                rgOptions={visible.map((g) => ({ data: g.appid, label: gameLabel(g) }))}
+                rgOptions={gameOptions(visible)}
                 selectedOption={selected}
-                onChange={(o) => {
-                  lastSelected = o.data;
-                  setSelected(o.data);
-                }}
+                onChange={(o) => select(o.data)}
               />
             </PanelSectionRow>
             <PanelSectionRow>
               <ToggleField
                 label="Only games with a RenoDX mod"
-                description="★ dedicated mod · ☆ generic engine mod · ● installed"
                 checked={filterMods}
                 onChange={(v) => {
                   onlyWithMods = v;
@@ -152,12 +263,12 @@ function Content() {
             </PanelSectionRow>
           </>
         )}
-        {progress && busy && (
+        {showProgress && (
           <PanelSectionRow>
             <ProgressBarWithInfo
-              nProgress={progress.fraction !== null ? progress.fraction * 100 : undefined}
-              indeterminate={progress.fraction === null}
-              sOperationText={progress.message}
+              nProgress={progress && progress.fraction !== null ? progress.fraction * 100 : undefined}
+              indeterminate={!progress || progress.fraction === null}
+              sOperationText={progress?.message ?? overview?.busy ?? "Working…"}
             />
           </PanelSectionRow>
         )}
@@ -169,14 +280,12 @@ function Content() {
           appid={selected}
           settings={settings}
           downloadsDir={overview.downloads_dir}
-          busy={busy}
+          locked={locked}
           setBusy={setBusy}
+          refresh={refresh}
           onChanged={() => {
-            getOverview().then(setOverview);
-            listGames(false).then((list) => {
-              cachedGames = list;
-              setGames(list);
-            });
+            loadOverview();
+            loadGames();
           }}
         />
       )}
@@ -190,14 +299,6 @@ function Content() {
                 description={'Adds WINEDLLOVERRIDES="dxgi=n,b" (or d3d9, …) so Proton loads ReShade'}
                 checked={settings.manage_launch_options}
                 onChange={(v) => changeSetting({ manage_launch_options: v })}
-              />
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ToggleField
-                label="Enable HDR output (DXVK_HDR=1)"
-                description="For Steam Deck OLED / HDR displays with HDR enabled in Steam. Applied on the next install or update."
-                checked={settings.dxvk_hdr}
-                onChange={(v) => changeSetting({ dxvk_hdr: v })}
               />
             </PanelSectionRow>
             <PanelSectionRow>
@@ -218,100 +319,103 @@ function Content() {
           </>
         )}
         <PanelSectionRow>
-          <Field
-            label="ReShade"
-            bottomSeparator="none"
-            description={<span style={small}>{latestReshade ? `Latest: ${latestReshade}` : "Latest: unknown"}</span>}
-          >
-            <span style={small}>{cachedReshade ? `Cached ${cachedReshade}` : "Not downloaded yet"}</span>
+          <Field label="ReShade" description={latestReshade ? `Latest version: ${latestReshade}` : undefined}>
+            {cachedReshade ?? "Not downloaded"}
           </Field>
         </PanelSectionRow>
-        <PanelSectionRow>
-          <ButtonItem
-            layout="below"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                const res = await updateReshade();
-                toaster.toast({ title: TITLE, body: res.ok ? `ReShade ${res.version} ready` : res.error ?? "Failed" });
-                setOverview(await getOverview());
-              } finally {
-                setBusy(false);
+        {(!cachedReshade || (latestReshade !== null && latestReshade !== cachedReshade)) && (
+          <PanelSectionRow>
+            <ButtonItem
+              layout="below"
+              disabled={locked}
+              onClick={() =>
+                guarded(async () => {
+                  const res = await updateReshade();
+                  notify(res.ok ? `ReShade ${res.version} is ready` : res.error ?? "Download failed");
+                  await loadOverview();
+                })
               }
-            }}
-          >
-            Download latest ReShade
-          </ButtonItem>
-        </PanelSectionRow>
+            >
+              Download latest ReShade
+            </ButtonItem>
+          </PanelSectionRow>
+        )}
         {(overview?.installed_count ?? 0) > 0 && (
           <PanelSectionRow>
             <ButtonItem
               layout="below"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
+              disabled={locked}
+              onClick={() =>
+                guarded(async () => {
                   const res = await updateAll();
                   const failed = res.results.filter((r) => !r.ok);
-                  toaster.toast({
-                    title: TITLE,
-                    body: failed.length ? `${failed.length} update(s) failed: ${failed[0].error}` : `Updated ${res.results.length} game(s)`,
-                  });
-                } finally {
-                  setBusy(false);
-                  reloadGames(false);
-                }
-              }}
+                  notify(
+                    failed.length
+                      ? `${failed.length} of ${res.results.length} updates failed. ${failed[0].name}: ${failed[0].error}`
+                      : `Updated ${res.results.length} game${res.results.length === 1 ? "" : "s"}`,
+                  );
+                  reloadAll();
+                })
+              }
             >
               Update all installed games
             </ButtonItem>
           </PanelSectionRow>
         )}
         <PanelSectionRow>
-          <Field
-            label="RenoDX mod list"
-            bottomSeparator="none"
-            description={
-              <span style={small}>
-                {overview ? `Updated ${ago(overview.catalog.fetched_at)} (${overview.catalog.source})` : ""}
-                {overview?.catalog.error ? `\n⚠ ${overview.catalog.error}` : ""}
-              </span>
-            }
-          >
-            <span style={small}>{overview ? `${overview.catalog.mods} mods` : "…"}</span>
+          <Field label="RenoDX mod list" description={overview ? `Updated ${ago(overview.catalog.fetched_at)}` : undefined}>
+            {overview ? `${overview.catalog.mods} mods` : ""}
           </Field>
         </PanelSectionRow>
+        {overview?.catalog.error && (
+          <PanelSectionRow>
+            <Field label="Mod list update failed" description={overview.catalog.error} />
+          </PanelSectionRow>
+        )}
         <PanelSectionRow>
           <ButtonItem
             layout="below"
-            disabled={busy}
-            onClick={async () => {
-              setBusy(true);
-              try {
+            disabled={locked || scanning}
+            onClick={() =>
+              guarded(async () => {
                 await refreshCatalog();
-                setOverview(await getOverview());
-              } finally {
-                setBusy(false);
-              }
-              await reloadGames(true);
-            }}
+                invalidateModChoices();
+                await loadOverview();
+                await loadGames(true);
+                setRefresh((n) => n + 1);
+                checkReshade(true)
+                  .then((r) => alive.current && setLatestReshade(r.latest))
+                  .catch(() => undefined);
+              })
+            }
           >
             Refresh mod list and rescan games
           </ButtonItem>
         </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="Help">
         <PanelSectionRow>
-          <div style={small}>
-            Open the ReShade/RenoDX menu in-game with the Home key (bind it to a back button in Steam Input). Single-player only.
-          </div>
+          <Field
+            label="In-game menu"
+            description="Press Home to open ReShade and RenoDX. Bind Home to a back button in the game's controller layout."
+          />
         </PanelSectionRow>
+        <PanelSectionRow>
+          <Field label="Online games" description="ReShade add-ons can trigger anti-cheat. Use them in single-player only." />
+        </PanelSectionRow>
+        {overview && (
+          <PanelSectionRow>
+            <Field label="Version">{overview.version}</Field>
+          </PanelSectionRow>
+        )}
       </PanelSection>
     </>
   );
 }
 
 export default definePlugin(() => ({
-  name: "HDRDeck",
+  name: TITLE,
   titleView: <div className={staticClasses.Title}>{TITLE}</div>,
   content: <Content />,
   icon: <FaMagic />,

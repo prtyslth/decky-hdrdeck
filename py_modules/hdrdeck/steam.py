@@ -143,21 +143,3 @@ def installed_apps(home: str) -> List[SteamApp]:
                     continue
                 apps.setdefault(app.appid, app)
     return sorted(apps.values(), key=lambda a: a.name.lower())
-
-
-def compat_tool_mapping(home: str) -> Dict[int, str]:
-    """Per-game compatibility tool chosen in Steam (e.g. "proton_experimental")."""
-    result: Dict[int, str] = {}
-    for root in find_steam_roots(home):
-        cfg = os.path.join(root, "config", "config.vdf")
-        if not os.path.isfile(cfg):
-            continue
-        mapping = vdf.get(vdf.load(cfg), "InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping", default={})
-        if not isinstance(mapping, dict):
-            continue
-        for key, value in mapping.items():
-            if key.isdigit() and isinstance(value, dict):
-                name = vdf.get(value, "name") or ""
-                if name:
-                    result[int(key)] = name
-    return result

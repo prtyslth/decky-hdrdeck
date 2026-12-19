@@ -8,6 +8,7 @@ overrides, the same way RHI uses it on Windows.
 
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import os
@@ -23,8 +24,12 @@ WIKI_URL = "https://raw.githubusercontent.com/wiki/clshortfuse/renodx/Mods.md"
 WIKI_PAGE = "https://github.com/clshortfuse/renodx/wiki/Mods"
 RHI_DB_URL = "https://raw.githubusercontent.com/RankFTW/rhi-repo/main/database/RenoDXdb.json"
 RHI_MANIFEST_URL = "https://raw.githubusercontent.com/RankFTW/RHI/main/manifest.json"
+# RHI's per-game setup for the generic "Unreal Engine Extended" mod (how RHI configures it on Windows)
+RHI_UNREAL_URL = "https://raw.githubusercontent.com/RankFTW/rhi-repo/main/database/RenoDXdb-unreal.json"
 
 REFRESH_INTERVAL = 6 * 3600
+RETRY_INTERVAL = 120  # after a failed refresh
+FETCH_TIMEOUT = 20.0
 
 DEFAULT_GENERICS = {
     "ue-extended": ("Unreal Engine Extended", "https://marat569.github.io/renodx/renodx-ue-extended.addon64", None),
@@ -81,6 +86,7 @@ class Catalog:
     generics: Dict[str, GenericMod] = field(default_factory=dict)
     source: str = "none"
     fetched_at: float = 0.0
+    _index: Optional["_Index"] = field(default=None, init=False, repr=False, compare=False)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -101,19 +107,18 @@ class Catalog:
             )
         return cat
 
+    @property
+    def index(self) -> "_Index":
+        """Lookup tables for matching, built once per catalog."""
+        if self._index is None:
+            self._index = _Index(self)
+        return self._index
+
     def find_mod(self, name: str) -> Optional[Mod]:
+        idx = self.index
         norm = normalize_name(name)
-        for mod in self.mods:
-            if mod.name == name:
-                return mod
-        for mod in self.mods:
-            if normalize_name(mod.name) == norm:
-                return mod
-        # "Assassin's Creed: Director's Cut" -> "... Director's Cut (DX10)"
-        for mod in self.mods:
-            if normalize_name(re.sub(r"\([^)]*\)", "", mod.name)) == norm:
-                return mod
-        return None
+        # Exact title, then ignoring case/punctuation, then ignoring "(DX10)"-style suffixes.
+        return idx.by_name.get(name) or idx.by_norm.get(norm) or idx.by_norm_no_paren.get(norm)
 
     def with_default_generics(self) -> "Catalog":
         for key, (title, u64, u32) in DEFAULT_GENERICS.items():
@@ -348,6 +353,33 @@ def parse_rhi_db(text: str) -> Catalog:
 # ---------------------------------------------------------------------------
 
 
+_UPGRADE_SIZES = {"output size": "1", "output ratio": "2", "any size": "3"}
+_DIRECT_KEYS = {"proxy_revert_state", "forceborderless", "preventfullscreen", "settingsmode", "set_path", "fxupgraderender"}
+
+
+def parse_ue_upgrades(text: Optional[str]) -> Dict[str, str]:
+    """RHI's "Upgrades" notation into [renodx] keys.
+
+    "`B8G8R8A8_TYPELESS` `Output Size`" -> {"Upgrade_B8G8R8A8_TYPELESS": "1"};
+    "`Proxy_Revert_State` `1`" -> {"Proxy_Revert_State": "1"}.
+    """
+    tokens = [t.strip() for t in re.findall(r"`([^`]*)`", text or "") if t.strip()]
+    result: Dict[str, str] = {}
+    i = 0
+    while i + 1 < len(tokens):
+        key, raw = tokens[i], tokens[i + 1].lower()
+        value = _UPGRADE_SIZES.get(raw) or (raw if raw.isdigit() else None)
+        if value is None:
+            i += 1
+            continue
+        key = key.replace(" ", "_")
+        if not key.lower().startswith("upgrade_") and key.lower() not in _DIRECT_KEYS:
+            key = "Upgrade_" + key
+        result[key] = value
+        i += 2
+    return result
+
+
 class Overrides:
     """Per-game fix-ups from RHI's public manifest.json (keyed by game name)."""
 
@@ -358,8 +390,13 @@ class Overrides:
         "legacyReShadeVersions", "noUeExtendedGames", "reshadeGameInfo",
     )
 
-    def __init__(self, data: Optional[Dict[str, Any]] = None) -> None:
+    def __init__(self, data: Optional[Dict[str, Any]] = None, unreal: Optional[List[Dict[str, Any]]] = None) -> None:
         self.raw = data or {}
+        self.unreal = unreal or []
+        self._unreal: Dict[str, Dict[str, Any]] = {}
+        for entry in self.unreal:
+            if isinstance(entry, dict) and isinstance(entry.get("Name"), str):
+                self._unreal.setdefault(normalize_name(entry["Name"]), entry)
         self._index: Dict[str, Dict[str, Any]] = {}
         for name in self.FIELDS:
             value = self.raw.get(name)
@@ -391,6 +428,25 @@ class Overrides:
         if self.get("sixtyFourBitGames", game):
             return 64
         return None
+
+    def ue_extended_setup(self, game: str) -> Optional[Dict[str, Any]]:
+        """How RHI sets up "Unreal Engine Extended" for this game, or None if it is not listed.
+
+        {"path": "game" | "sdr", "settings": {[renodx] key: value}, "comment": str, "method": str}
+        "game" = the game's own HDR output (Set_Path=0, in-game HDR on);
+        "sdr"  = RenoDX turns the SDR output into HDR (Set_Path=1, in-game HDR off).
+        RHI's "ini" method turns HDR on through Engine.ini, which HDRDeck does not edit,
+        so those games use the SDR path here.
+        """
+        entry = self._unreal.get(normalize_name(game))
+        if not entry:
+            return None
+        method = str(entry.get("Method") or "").lower()
+        path = "game" if method == "native" else "sdr"
+        settings = {"Set_Path": "0" if path == "game" else "1"}
+        settings.update(parse_ue_upgrades(entry.get("Upgrades")))
+        settings["Set_Path"] = "0" if path == "game" else "1"
+        return {"path": path, "settings": settings, "comment": str(entry.get("Comments") or ""), "method": method or "default"}
 
     def note(self, field_name: str, game: str) -> str:
         value = self.get(field_name, game)
@@ -459,41 +515,64 @@ def _rank(mod: Mod) -> Tuple[int, int]:
     return (1 if mod.downloadable else 0, 1 if mod.status == "done" else 0)
 
 
-def find_named(game_names: Iterable[str], mods: List[Mod]) -> Tuple[Optional[Mod], str]:
+class _Index:
+    """Pre-computed name tables so matching a whole library stays fast."""
+
+    def __init__(self, catalog: "Catalog") -> None:
+        self.by_name: Dict[str, Mod] = {}
+        self.by_norm: Dict[str, Mod] = {}
+        self.by_norm_no_paren: Dict[str, Mod] = {}
+        self.exact: Dict[str, List[Mod]] = {}
+        self.variant: Dict[str, List[Mod]] = {}
+        self.core: Dict[Tuple[str, ...], List[Tuple[int, Mod]]] = {}
+        self.generic: Dict[str, Dict[str, Dict[str, str]]] = {}
+        for mod in catalog.mods:
+            self.by_name.setdefault(mod.name, mod)
+            self.by_norm.setdefault(normalize_name(mod.name), mod)
+            self.by_norm_no_paren.setdefault(normalize_name(re.sub(r"\([^)]*\)", "", mod.name)), mod)
+            for i, alias in enumerate(_aliases(mod.name)):
+                table = self.exact if i == 0 else self.variant
+                table.setdefault(normalize_name(alias), []).append(mod)
+                tokens = name_tokens(alias)
+                self.core.setdefault(tuple(_core(tokens)), []).append((len(tokens), mod))
+        for key, generic in catalog.generics.items():
+            table = self.generic.setdefault(key, {})
+            for entry in generic.games:
+                for alias in _aliases(entry["name"]):
+                    table.setdefault(normalize_name(alias), entry)
+
+
+def find_named(game_names: Iterable[str], catalog: "Catalog") -> Tuple[Optional[Mod], str]:
     names = [n for n in game_names if n]
     if not names:
         return None, ""
-    alias_table = [(mod, [(a, normalize_name(a), name_tokens(a)) for a in _aliases(mod.name)]) for mod in mods]
-
-    for level, test in (
-        ("exact name", lambda g, aliases: normalize_name(g) == aliases[0][1]),
-        ("name variant", lambda g, aliases: any(normalize_name(g) == a[1] for a in aliases[1:])),
-    ):
-        for game in names:
-            hits = [mod for mod, aliases in alias_table if test(game, aliases)]
+    idx = catalog.index
+    norms = [normalize_name(n) for n in names]
+    for level, table in (("exact name", idx.exact), ("name variant", idx.variant)):
+        for norm in norms:
+            hits = table.get(norm)
             if hits:
                 return max(hits, key=_rank), level
 
-    gcore = _core(name_tokens(names[0]))
+    gcore = tuple(_core(name_tokens(names[0])))
     if len("".join(gcore)) < 4:
         return None, ""
     best: Optional[Tuple[int, Mod]] = None
-    for mod, aliases in alias_table:
-        for _, _, atok in aliases:
-            if _core(atok) == gcore:
-                score = len(atok)
-                if best is None or score > best[0] or (score == best[0] and _rank(mod) > _rank(best[1])):
-                    best = (score, mod)
+    for score, mod in idx.core.get(gcore, ()):
+        if best is None or score > best[0] or (score == best[0] and _rank(mod) > _rank(best[1])):
+            best = (score, mod)
     if best:
         return best[1], "edition variant"
     return None, ""
 
 
-def _generic_entry(game_names: Iterable[str], generic: GenericMod) -> Optional[Dict[str, str]]:
-    norms = {normalize_name(n) for n in game_names if n}
-    for entry in generic.games:
-        if any(normalize_name(a) in norms for a in _aliases(entry["name"])):
-            return entry
+def _generic_entry(game_names: Iterable[str], generic: GenericMod, catalog: "Catalog") -> Optional[Dict[str, str]]:
+    table = catalog.index.generic.get(generic.id) or {}
+    for name in game_names:
+        if name:
+            entry = table.get(normalize_name(name))
+            if entry:
+                return entry
     return None
 
 
@@ -531,7 +610,7 @@ def match_game(
         if choice.startswith("generic:"):
             generic = catalog.generics.get(choice[8:])
             if generic:
-                result = _from_generic(generic, _generic_entry(names, generic), "chosen by you")
+                result = _from_generic(generic, _generic_entry(names, generic, catalog), "chosen by you")
         elif choice.startswith("named:"):
             mod = catalog.find_mod(choice[6:])
             if mod:
@@ -546,14 +625,14 @@ def match_game(
             if mod:
                 result = _from_mod(mod, "RHI name mapping")
         if result is None and not overrides.get("wikiUnlinks", game_name):
-            mod, level = find_named(names, catalog.mods)
+            mod, level = find_named(names, catalog)
             if mod:
                 result = _from_mod(mod, level)
 
     unreal_id = "unrealengine" if overrides.get("noUeExtendedGames", game_name) else "ue-extended"
     if result is None:
         for generic in catalog.generics.values():
-            entry = _generic_entry(names, generic)
+            entry = _generic_entry(names, generic, catalog)
             if not entry or not (generic.url64 or generic.url32):
                 continue
             if generic.id == "unrealengine" and unreal_id == "ue-extended" and "ue-extended" in catalog.generics:
@@ -574,7 +653,7 @@ def match_game(
             generic_id = "unityengine"
         generic = catalog.generics.get(generic_id or "")
         if generic:
-            result = _from_generic(generic, _generic_entry(names, generic), "engine detected")
+            result = _from_generic(generic, _generic_entry(names, generic, catalog), "engine detected")
 
     result = result or Match(reason="no mod found")
 
@@ -605,63 +684,110 @@ def match_game(
 
 
 class CatalogStore:
-    def __init__(self, cache_dir: str, http: Http, logger=None) -> None:
+    """Fetches and caches the mod catalog and (optionally) RHI's manifest."""
+
+    def __init__(self, cache_dir: str, http: Http, logger=None, use_manifest: bool = True) -> None:
         self.cache_dir = cache_dir
         self.http = http
         self.log = logger
+        self.use_manifest = use_manifest
         os.makedirs(cache_dir, exist_ok=True)
         self.catalog = Catalog.from_dict(load_json(self._path("catalog.json"), {})).with_default_generics()
         manifest = load_json(self._path("rhi-manifest.json"), {})
-        self.overrides = Overrides(manifest.get("data") if isinstance(manifest, dict) else None)
-        self.manifest_fetched_at = float(manifest.get("fetched_at") or 0) if isinstance(manifest, dict) else 0.0
+        manifest = manifest if isinstance(manifest, dict) else {}
+        self._manifest_overrides = Overrides(manifest.get("data"), manifest.get("unreal"))
+        self._no_overrides = Overrides(None)
+        self.manifest_fetched_at = float(manifest.get("fetched_at") or 0)
         self.last_error = ""
+        self.last_attempt = 0.0
 
     def _path(self, name: str) -> str:
         return os.path.join(self.cache_dir, name)
 
-    def stale(self) -> bool:
-        return not self.catalog.mods or time.time() - self.catalog.fetched_at > REFRESH_INTERVAL
+    @property
+    def overrides(self) -> Overrides:
+        return self._manifest_overrides if self.use_manifest else self._no_overrides
 
-    async def refresh(self, force: bool = False, use_rhi_manifest: bool = True) -> Catalog:
-        if not force and not self.stale():
-            return self.catalog
-        errors = []
-        catalog: Optional[Catalog] = None
+    def stale(self) -> bool:
+        now = time.time()
+        if not self.catalog.mods or now - self.catalog.fetched_at > REFRESH_INTERVAL:
+            return True
+        if self.use_manifest and not self._manifest_overrides.unreal:
+            return True  # cache from a version without the Unreal database
+        return self.use_manifest and now - self.manifest_fetched_at > REFRESH_INTERVAL
+
+    def should_refresh(self) -> bool:
+        """Stale and not tried very recently (avoids hammering when offline)."""
+        return self.stale() and time.time() - self.last_attempt > RETRY_INTERVAL
+
+    async def _fetch_catalog(self, errors: List[str]) -> Optional[Catalog]:
         try:
-            _, text = await self.http.get_text(WIKI_URL)
+            _, text = await self.http.get_text(WIKI_URL, timeout=FETCH_TIMEOUT)
             parsed = parse_wiki(text)
             if len(parsed.mods) >= 20:
-                catalog = parsed
-            else:
-                errors.append(f"wiki parse returned only {len(parsed.mods)} mods")
+                return parsed
+            errors.append(f"wiki parse returned only {len(parsed.mods)} mods")
         except Exception as err:
             errors.append(f"wiki: {err}")
-        if catalog is None:
-            try:
-                _, text = await self.http.get_text(RHI_DB_URL)
-                catalog = parse_rhi_db(text)
-            except Exception as err:
-                errors.append(f"RHI database: {err}")
+        try:
+            _, text = await self.http.get_text(RHI_DB_URL, timeout=FETCH_TIMEOUT)
+            return parse_rhi_db(text)
+        except Exception as err:
+            errors.append(f"RHI database: {err}")
+        return None
+
+    async def _fetch_manifest(self, errors: List[str]) -> Optional[Dict[str, Any]]:
+        """RHI's manifest plus its Unreal Engine Extended database: {"data": ..., "unreal": [...]}."""
+        data: Optional[Dict[str, Any]] = None
+        try:
+            _, text = await self.http.get_text(RHI_MANIFEST_URL, timeout=FETCH_TIMEOUT)
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                data = parsed
+            else:
+                errors.append("RHI manifest: unexpected format")
+        except Exception as err:
+            errors.append(f"RHI manifest: {err}")
+        if data is None:
+            return None
+        unreal = list(self._manifest_overrides.unreal)  # keep the cached copy if this download fails
+        try:
+            _, text = await self.http.get_text(RHI_UNREAL_URL, timeout=FETCH_TIMEOUT)
+            parsed = json.loads(text)
+            if isinstance(parsed, list):
+                unreal = parsed
+        except Exception as err:
+            errors.append(f"RHI Unreal database: {err}")
+        return {"data": data, "unreal": unreal}
+
+    async def refresh(self, force: bool = False) -> bool:
+        """Re-downloads the catalog (and manifest). Returns True if anything changed."""
+        if not force and not self.stale():
+            return False
+        self.last_attempt = time.time()
+        errors: List[str] = []
+
+        async def skip() -> None:
+            return None
+
+        catalog, manifest = await asyncio.gather(
+            self._fetch_catalog(errors), self._fetch_manifest(errors) if self.use_manifest else skip()
+        )
+        changed = False
         if catalog is not None:
             catalog.fetched_at = time.time()
             self.catalog = catalog
             save_json(self._path("catalog.json"), catalog.to_dict())
-        if use_rhi_manifest:
-            try:
-                _, text = await self.http.get_text(RHI_MANIFEST_URL)
-                data = json.loads(text)
-                if isinstance(data, dict):
-                    self.overrides = Overrides(data)
-                    self.manifest_fetched_at = time.time()
-                    save_json(self._path("rhi-manifest.json"), {"fetched_at": self.manifest_fetched_at, "data": data})
-            except Exception as err:
-                errors.append(f"RHI manifest: {err}")
-        else:
-            self.overrides = Overrides(None)
+            changed = True
+        if manifest is not None:
+            self._manifest_overrides = Overrides(manifest["data"], manifest["unreal"])
+            self.manifest_fetched_at = time.time()
+            save_json(self._path("rhi-manifest.json"), {"fetched_at": self.manifest_fetched_at, **manifest})
+            changed = True
         self.last_error = "; ".join(errors)
         if self.log and errors:
             self.log.warning("Catalog refresh problems: %s", self.last_error)
-        return self.catalog
+        return changed
 
     def summary(self) -> Dict[str, Any]:
         return {
