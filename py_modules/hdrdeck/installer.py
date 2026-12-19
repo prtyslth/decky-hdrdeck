@@ -94,20 +94,34 @@ class Installer:
             "addon_kind": addon.get("kind"),
             "addon_choice": addon.get("choice"),
             "launch_dll": (rec.get("launch") or {}).get("dll"),
+            "launch_env": list((rec.get("launch") or {}).get("env") or []),
             "installed_at": rec.get("installed_at"),
             "updated_at": rec.get("updated_at"),
             "missing_files": missing,
         }
 
     # -- helpers -------------------------------------------------------------
-    def _backup(self, appid: int, path: str, rec: Dict[str, Any]) -> None:
+    def _backup(self, appid: int, path: str, rec: Dict[str, Any]) -> Dict[str, str]:
         backup_dir = os.path.join(self.data_dir, "backups", str(appid))
         os.makedirs(backup_dir, exist_ok=True)
         dest = os.path.join(backup_dir, f"{int(time.time())}-{os.path.basename(path)}")
         shutil.move(path, dest)
-        rec.setdefault("backups", []).append({"original": os.path.basename(path), "backup": dest})
+        entry = {"original": os.path.basename(path), "backup": dest}
+        rec.setdefault("backups", []).append(entry)
         if self.log:
             self.log.info("Backed up %s -> %s", path, dest)
+        return entry
+
+    @staticmethod
+    def _stage(src: str, dest: str) -> str:
+        """Copies `src` next to `dest` under a temporary name; os.replace() then swaps it in."""
+        tmp = dest + ".hdrdeck-tmp"
+        try:
+            shutil.copyfile(src, tmp)
+        except OSError:
+            Installer._remove(tmp)
+            raise
+        return tmp
 
     @staticmethod
     def _remove(path: Optional[str]) -> bool:
@@ -127,22 +141,44 @@ class Installer:
             if progress and total:
                 await progress(f"Downloading {name}…", done / total)
 
+        if progress:
+            await progress(f"Downloading {name}…", None)
         try:
             await self.http.download(url, dest, progress=on_chunk, max_bytes=256 * 1024 * 1024)
         except HttpError as err:
             raise InstallError(f"Downloading the RenoDX mod failed: {err}") from err
         return dest
 
+    def _is_ours(self, path: str, rec: Dict[str, Any]) -> bool:
+        """True if `path` is the ReShade DLL this plugin installed (or any ReShade DLL)."""
+        rs = rec.get("reshade") or {}
+        if not rs.get("file") or os.path.basename(path).lower() != rs["file"].lower():
+            return False
+        try:
+            if sha256_file(path) == rs.get("sha256"):
+                return True
+        except OSError:
+            return False
+        return gameinfo.identify_dll(path) == "ReShade"
+
     # -- install -------------------------------------------------------------
     async def install(self, game: GameContext, opts: InstallOptions, progress: Optional[Progress] = None) -> Dict[str, Any]:
+        """Installs/updates ReShade and/or the RenoDX addon.
+
+        Everything that can fail for outside reasons (downloads, validation)
+        happens before the game folder is touched, and the record is saved
+        after each step, so a failure never leaves untracked files behind.
+        """
         scan = game.scan
         old = self.record(game.appid)
         target = scan.target_dir
         is64 = True if scan.is64 is None else scan.is64
-        if not opts.reshade and old:
+        if not opts.reshade:
+            if not old or not old.get("reshade"):
+                raise InstallError("ReShade is not installed for this game yet.")
             # Adding/replacing only the addon: it must sit next to the existing ReShade DLL.
             target = old["target_dir"]
-            bits = (old.get("reshade") or {}).get("bits")
+            bits = old["reshade"].get("bits")
             if bits in (32, 64):
                 is64 = bits == 64
         if not os.path.isdir(target):
@@ -150,25 +186,15 @@ class Installer:
         if not os.access(target, os.W_OK):
             raise InstallError(f"Game folder is not writable: {target}")
 
-        dll_name = (opts.dll_name or scan.dll_name or "").strip()
+        dll_name = os.path.basename((opts.dll_name or scan.dll_name or "").strip())
         if opts.reshade and not dll_name:
-            raise InstallError("No usable ReShade DLL name for this game (Vulkan only?). Pick one under Advanced.")
+            raise InstallError("ReShade cannot hook this game's graphics API. You can force a DLL name under Advanced.")
         warnings: List[str] = []
-        if scan.is64 is None:
-            warnings.append("Could not detect the game's bitness; assumed 64-bit.")
+        if scan.is64 is None and opts.reshade:
+            warnings.append("Could not detect whether the game is 32- or 64-bit; assumed 64-bit.")
 
-        previous_launch_dll = ((old or {}).get("launch") or {}).get("dll")
-        if old and opts.reshade and (
-            os.path.realpath(old["target_dir"]) != os.path.realpath(target)
-            or ((old.get("reshade") or {}).get("file") or "").lower() != dll_name.lower()
-        ):
-            await self.uninstall(game.appid)
-            old = None
-        rec: Dict[str, Any] = dict(old) if old else {"backups": [], "installed_at": time.time()}
-        rec.update({"appid": game.appid, "name": game.name, "root": game.root, "target_dir": target})
-        rec["target_rel"] = os.path.relpath(target, game.root) if target != game.root else "."
-
-        # 1. ReShade -----------------------------------------------------------
+        # ---- Phase 1: fetch and validate (no changes to the game yet) --------
+        version: Optional[str] = None
         if opts.reshade:
             if progress:
                 await progress("Preparing ReShade…", None)
@@ -176,82 +202,135 @@ class Installer:
                 version = await self.reshade.ensure(game.reshade_version, progress)
             except ReShadeError as err:
                 raise InstallError(str(err)) from err
-            src = self.reshade.dll_path(version, is64)
-            existing = find_case_insensitive(target, dll_name)
-            ours = (rec.get("reshade") or {}).get("file")
-            if existing:
-                if ours and os.path.basename(existing).lower() == ours.lower():
-                    os.unlink(existing)
-                else:
-                    self._backup(game.appid, existing, rec)
-            dest = os.path.join(target, dll_name)
-            shutil.copyfile(src, dest)
-            rec["reshade"] = {"version": version, "file": dll_name, "bits": 64 if is64 else 32, "sha256": sha256_file(dest)}
-            rec["launch"] = {"dll": dll_name[:-4] if dll_name.lower().endswith(".dll") else dll_name}
 
-            ini_path = find_case_insensitive(target, INI_NAME) or os.path.join(target, INI_NAME)
-            created = not os.path.exists(ini_path)
-            values = {k: dict(v) for k, v in INI_DEFAULTS.items()}
-            if game.ini_overrides:
-                values["renodx"] = {k: str(v) for k, v in game.ini_overrides.items()}
-            ini.update_file(ini_path, values, overwrite=False)
-            prev_ini = rec.get("ini") or {}
-            rec["ini"] = {"file": os.path.basename(ini_path), "created": bool(prev_ini.get("created") or created)}
-        elif not rec.get("reshade"):
-            raise InstallError("ReShade is not installed for this game yet.")
-
-        # 2. RenoDX ------------------------------------------------------------
+        addon_source: Optional[str] = None
+        addon_url: Optional[str] = None
+        addon_title = ""
         if opts.renodx:
             match = game.match
             if opts.local_addon:
-                source = opts.local_addon
-                if not os.path.isfile(source):
-                    raise InstallError(f"File not found: {source}")
-                title = os.path.basename(source)
-                url = None
+                addon_source = opts.local_addon
+                if not os.path.isfile(addon_source):
+                    raise InstallError(f"File not found: {addon_source}")
+                addon_title = os.path.basename(addon_source)
             else:
-                url = match.url64 if is64 else match.url32
-                if not url:
-                    other = match.url32 if is64 else match.url64
-                    if other:
+                addon_url = match.url64 if is64 else match.url32
+                if not addon_url:
+                    if match.url32 if is64 else match.url64:
                         raise InstallError(
                             f"{match.title} is only available as a {'32' if is64 else '64'}-bit addon, "
                             f"but the game is {'64' if is64 else '32'}-bit."
                         )
                     raise InstallError(
-                        f"{match.title} has no direct download. Get the .addon file from the mod page, "
-                        "put it into ~/Downloads and use 'Install addon from Downloads'."
+                        f"{match.title} has no direct download. Get the .addon file from the mod page "
+                        "and use 'Install addon from file' under Advanced."
                     )
-                source = await self._fetch_addon(url, progress)
-                title = match.title
-            info = pe.parse(source)
-            if info is None or not info.is_dll:
-                raise InstallError(f"{os.path.basename(source)} is not a valid ReShade addon (not a DLL).")
-            if info.is64 != is64:
-                raise InstallError(
-                    f"{os.path.basename(source)} is a {'64' if info.is64 else '32'}-bit addon but the game is "
-                    f"{'64' if is64 else '32'}-bit."
-                )
-            name = os.path.basename(source)
-            prev = rec.get("addon") or {}
-            if prev.get("file") and prev["file"].lower() != name.lower():
-                self._remove(find_case_insensitive(target, prev["file"]))
-            existing = find_case_insensitive(target, name)
-            if existing and existing != os.path.join(target, name):
-                os.unlink(existing)
-            dest = os.path.join(target, name)
-            shutil.copyfile(source, dest)
-            if url:
-                self._remove(source)
-            rec["addon"] = {
-                "file": name,
-                "url": url,
-                "title": title,
-                "kind": "local" if opts.local_addon else match.kind,
-                "mod_name": getattr(match, "mod_name", None),
-                "generic_id": getattr(match, "generic_id", None),
-                "sha256": sha256_file(dest),
-            }
+                addon_source = await self._fetch_addon(addon_url, progress)
+                addon_title = match.title
+            try:
+                info = pe.parse(addon_source)
+                if info is None or not info.is_dll:
+                    raise InstallError(f"{os.path.basename(addon_source)} is not a valid ReShade addon.")
+                if info.is64 != is64:
+                    raise InstallError(
+                        f"{os.path.basename(addon_source)} is a {'64' if info.is64 else '32'}-bit addon but the game is "
+                        f"{'64' if is64 else '32'}-bit."
+                    )
+            except InstallError:
+                if addon_url:
+                    self._remove(addon_source)
+                raise
+
+        # ---- Phase 2: write to the game folder --------------------------------
+        if progress:
+            await progress("Installing…", None)
+        previous_launch_dll = ((old or {}).get("launch") or {}).get("dll")
+        previous_env = list(((old or {}).get("launch") or {}).get("env") or [])
+        carried_addon: Optional[Dict[str, Any]] = None
+        try:
+            if old and opts.reshade and (
+                os.path.realpath(old["target_dir"]) != os.path.realpath(target)
+                or ((old.get("reshade") or {}).get("file") or "").lower() != dll_name.lower()
+            ):
+                # Folder or DLL name changed: move the installation. An addon that is
+                # not being re-downloaded (e.g. one picked from a file) moves along.
+                prev_addon = old.get("addon") or {}
+                if addon_source is None and prev_addon.get("file"):
+                    current = find_case_insensitive(old["target_dir"], prev_addon["file"])
+                    if current:
+                        addon_source = os.path.join(self.data_dir, "downloads", prev_addon["file"])
+                        os.makedirs(os.path.dirname(addon_source), exist_ok=True)
+                        shutil.copyfile(current, addon_source)
+                        carried_addon = dict(prev_addon)
+                await self.uninstall(game.appid)
+                old = None
+            rec: Dict[str, Any] = dict(old) if old else {"backups": [], "installed_at": time.time()}
+            rec.update({"appid": game.appid, "name": game.name, "root": game.root, "target_dir": target})
+            rec["target_rel"] = os.path.relpath(target, game.root) if target != game.root else "."
+
+            if opts.reshade and version:
+                dest = os.path.join(target, dll_name)
+                staged = self._stage(self.reshade.dll_path(version, is64), dest)  # fails before anything is replaced
+                existing = find_case_insensitive(target, dll_name)
+                moved_aside: Optional[Dict[str, str]] = None
+                try:
+                    if existing:
+                        if self._is_ours(existing, rec):
+                            os.unlink(existing)
+                        else:
+                            moved_aside = self._backup(game.appid, existing, rec)
+                    os.replace(staged, dest)
+                except OSError:
+                    self._remove(staged)
+                    if moved_aside:  # put the other tool's file back where it was
+                        try:
+                            shutil.move(moved_aside["backup"], os.path.join(target, moved_aside["original"]))
+                            rec["backups"].remove(moved_aside)
+                        except OSError:
+                            if self.log:
+                                self.log.error("Could not restore %s from %s", moved_aside["original"], moved_aside["backup"])
+                    raise
+                rec["reshade"] = {"version": version, "file": dll_name, "bits": 64 if is64 else 32, "sha256": sha256_file(dest)}
+                rec["launch"] = {"dll": dll_name[:-4] if dll_name.lower().endswith(".dll") else dll_name, "env": previous_env}
+                rec["updated_at"] = time.time()
+                self.state[str(game.appid)] = rec
+                self._save()
+
+                ini_path = find_case_insensitive(target, INI_NAME) or os.path.join(target, INI_NAME)
+                created = not os.path.exists(ini_path)
+                values = {k: dict(v) for k, v in INI_DEFAULTS.items()}
+                if game.ini_overrides:
+                    values["renodx"] = {k: str(v) for k, v in game.ini_overrides.items()}
+                ini.update_file(ini_path, values, overwrite=False)
+                prev_ini = rec.get("ini") or {}
+                rec["ini"] = {"file": os.path.basename(ini_path), "created": bool(prev_ini.get("created") or created)}
+
+            if addon_source:
+                name = os.path.basename(addon_source)
+                dest = os.path.join(target, name)
+                staged = self._stage(addon_source, dest)
+                existing = find_case_insensitive(target, name)
+                if existing and existing != dest:
+                    os.unlink(existing)  # same file name in different case
+                os.replace(staged, dest)
+                prev = rec.get("addon") or {}
+                if prev.get("file") and prev["file"].lower() != name.lower():
+                    self._remove(find_case_insensitive(target, prev["file"]))
+                if addon_url or carried_addon:
+                    self._remove(addon_source)
+                rec["addon"] = {
+                    **(carried_addon or {
+                        "url": addon_url,
+                        "title": addon_title,
+                        "kind": "local" if opts.local_addon else game.match.kind,
+                        "mod_name": getattr(game.match, "mod_name", None),
+                        "generic_id": getattr(game.match, "generic_id", None),
+                    }),
+                    "file": name,
+                    "sha256": sha256_file(dest),
+                }
+        except OSError as err:
+            raise InstallError(f"Could not write to the game folder ({err.strerror or err}). Is the disk full or read-only?") from err
         rec["updated_at"] = time.time()
         self.state[str(game.appid)] = rec
         self._save()
@@ -265,6 +344,16 @@ class Installer:
             "previous_launch_dll": previous_launch_dll if previous_launch_dll != launch_dll else None,
             "warnings": warnings,
         }
+
+    def set_launch_env(self, appid: int, env: List[str]) -> None:
+        """Remembers which environment variables the plugin added to the launch options."""
+        rec = self.record(appid)
+        if rec is None:
+            return
+        launch = rec.setdefault("launch", {})
+        if sorted(launch.get("env") or []) != sorted(env):
+            launch["env"] = sorted(env)
+            self._save()
 
     async def remove_addon(self, appid: int) -> Dict[str, Any]:
         rec = self.record(appid)
@@ -285,14 +374,11 @@ class Installer:
         rs = rec.get("reshade") or {}
         if rs.get("file"):
             path = find_case_insensitive(target, rs["file"])
-            if path and (sha256_file(path) == rs.get("sha256") or gameinfo.identify_dll(path) == "ReShade"):
-                if self._remove(path):
-                    removed.append(os.path.basename(path))
+            if path and self._is_ours(path, rec) and self._remove(path):
+                removed.append(os.path.basename(path))
         addon = rec.get("addon") or {}
-        if addon.get("file"):
-            path = find_case_insensitive(target, addon["file"])
-            if self._remove(path):
-                removed.append(addon["file"])
+        if addon.get("file") and self._remove(find_case_insensitive(target, addon["file"])):
+            removed.append(addon["file"])
         ini_rec = rec.get("ini") or {}
         if ini_rec.get("created") and self._remove(find_case_insensitive(target, ini_rec.get("file") or INI_NAME)):
             removed.append(ini_rec.get("file") or INI_NAME)
@@ -300,12 +386,21 @@ class Installer:
             if self._remove(find_case_insensitive(target, log)):
                 removed.append(log)
         restored: List[str] = []
-        for backup in rec.get("backups") or []:
+        for backup in reversed(rec.get("backups") or []):  # newest first
             src, original = backup.get("backup"), backup.get("original")
-            if src and original and os.path.isfile(src) and os.path.isdir(target) and not find_case_insensitive(target, original):
+            if not (src and original and os.path.isfile(src)):
+                continue
+            # A file that is (still) in place wins; its backup stays in the data folder.
+            if os.path.isdir(target) and not find_case_insensitive(target, original):
                 shutil.move(src, os.path.join(target, original))
                 restored.append(original)
         launch = rec.get("launch") or {}
         del self.state[str(appid)]
         self._save()
-        return {"ok": True, "removed": removed, "restored": restored, "launch_dll": launch.get("dll")}
+        return {
+            "ok": True,
+            "removed": removed,
+            "restored": restored,
+            "launch_dll": launch.get("dll"),
+            "launch_env": list(launch.get("env") or []),
+        }

@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>HDRDeck UI harness</title>
+    <style>
+      body { background: #0e141b; color: #dcdedf; font: 14px/1.4 "Motiva Sans", Arial, sans-serif; margin: 0; display: flex; gap: 24px; padding: 16px; }
+      #qam { width: 300px; background: #23262e; padding: 8px 12px; border-radius: 4px; }
+      .titlebar { font-weight: bold; font-size: 18px; padding: 8px 0; display: flex; gap: 8px; align-items: center; }
+      h3 { font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #8b929a; margin: 16px 0 4px; }
+      .row { padding: 6px 0; border-bottom: 1px solid #32353c; }
+      button { width: 100%; padding: 8px; background: #3d4450; color: #fff; border: 0; border-radius: 2px; font-size: 14px; }
+      button:disabled { opacity: 0.4; }
+      select { width: 100%; padding: 6px; background: #3d4450; color: #fff; border: 0; }
+      .field-head { display: flex; justify-content: space-between; gap: 8px; }
+      .description { color: #8b929a; font-size: 12px; margin-top: 2px; }
+      progress { width: 100%; }
+      aside { width: 420px; }
+      #toggle-qam { width: auto; margin-bottom: 8px; }
+      pre, li { font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+      .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.7); display: flex; align-items: center; justify-content: center; }
+      .modal { background: #23262e; padding: 16px; width: 380px; }
+      .modal button { width: 48%; margin-right: 2%; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <aside>
+      <h3>Steam launch options (fake Steam client)</h3>
+      <pre id="launch-options"></pre>
+      <h3>Toasts</h3>
+      <ol id="toasts"></ol>
+    </aside>
+    <script src="/bundle.js"></script>
+  </body>
+</html>

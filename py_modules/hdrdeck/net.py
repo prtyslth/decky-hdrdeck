@@ -9,7 +9,7 @@ import ssl
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Dict, Optional, Tuple
 
-USER_AGENT = "decky-hdrdeck/0.1"
+USER_AGENT = "decky-hdrdeck/0.2"
 
 ProgressCb = Optional[Callable[[int, int], Awaitable[None]]]
 
@@ -73,16 +73,25 @@ class Http:
         return headers
 
     async def get_text(
-        self, url: str, headers: Optional[Dict[str, str]] = None, accept_error_body: bool = False
+        self,
+        url: str,
+        headers: Optional[Dict[str, str]] = None,
+        accept_error_body: bool = False,
+        timeout: Optional[float] = None,
     ) -> Tuple[int, str]:
-        status, body, _ = await self.get_bytes(url, headers, accept_error_body)
+        status, body, _ = await self.get_bytes(url, headers, accept_error_body, timeout)
         return status, body.decode("utf-8", "replace")
 
     async def get_bytes(
-        self, url: str, headers: Optional[Dict[str, str]] = None, accept_error_body: bool = False
+        self,
+        url: str,
+        headers: Optional[Dict[str, str]] = None,
+        accept_error_body: bool = False,
+        timeout: Optional[float] = None,
     ) -> Tuple[int, bytes, str]:
+        seconds = timeout or self.timeout
         if _HAVE_AIOHTTP:
-            timeout = aiohttp.ClientTimeout(total=self.timeout)
+            timeout = aiohttp.ClientTimeout(total=seconds)
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.get(url, headers=self._headers(headers), ssl=self._ssl) as resp:
                     body = await resp.read()
@@ -90,16 +99,18 @@ class Http:
                         raise HttpError(url, resp.status)
                     return resp.status, body, str(resp.url)
         return await asyncio.get_running_loop().run_in_executor(
-            None, self._urllib_get, url, headers, accept_error_body
+            None, self._urllib_get, url, headers, accept_error_body, seconds
         )
 
-    def _urllib_get(self, url: str, headers: Optional[Dict[str, str]], accept_error_body: bool) -> Tuple[int, bytes, str]:
+    def _urllib_get(
+        self, url: str, headers: Optional[Dict[str, str]], accept_error_body: bool, seconds: float
+    ) -> Tuple[int, bytes, str]:
         import urllib.error
         import urllib.request
 
         req = urllib.request.Request(url, headers=self._headers(headers))
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout, context=self._ssl) as resp:
+            with urllib.request.urlopen(req, timeout=seconds, context=self._ssl) as resp:
                 return resp.status, resp.read(), resp.geturl()
         except urllib.error.HTTPError as err:
             if accept_error_body:

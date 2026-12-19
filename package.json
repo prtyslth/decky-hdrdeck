@@ -1,13 +1,16 @@
 {
   "name": "decky-hdrdeck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Decky plugin for per-game HDR and graphics mods on Steam Deck (ReShade with add-on support + RenoDX)",
   "type": "module",
   "scripts": {
     "build": "rollup -c",
     "watch": "rollup -c -w",
     "typecheck": "tsc --noEmit",
-    "test": "python3 -m unittest discover -s tests -v"
+    "test": "python3 -m unittest discover -s tests",
+    "ui:build": "esbuild dev/entry.tsx --bundle --outfile=dev/out/bundle.js --alias:@decky/ui=./dev/stubs/decky-ui.tsx --alias:@decky/api=./dev/stubs/decky-api.ts --jsx=automatic --define:process.env.NODE_ENV=\\\"development\\\" --log-level=warning",
+    "ui:serve": "pnpm ui:build && python3 dev/server.py",
+    "ui:test": "pnpm ui:build && node dev/smoke.mjs"
   },
   "keywords": [
     "decky",
@@ -24,6 +27,9 @@
     "@types/react": "19.1.1",
     "@types/react-dom": "19.1.1",
     "@types/webpack": "^5.28.5",
+    "esbuild": "^0.25.12",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "rollup": "^4.53.3",
     "typescript": "^5.6.2"
   },

@@ -14,13 +14,13 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 |---|---|
 | Finds your games | Reads every Steam library (internal storage and SD card) from `libraryfolders.vdf` and `appmanifest_*.acf`. Proton, Steam runtimes and redistributables are skipped. Native Linux builds (no `.exe`) are hidden by default. |
 | Finds the right folder | Looks for the real game `.exe`: Unreal `…/Binaries/Win64/*-Shipping.exe`, Unity's `UnityPlayer.dll` folder, and otherwise the best-scoring executable (launchers, crash handlers and redistributables are ignored). |
-| Detects bitness and graphics API | Reads the PE header and import table (including delay-loaded DLLs) and picks ReShade's DLL name the way RHI does: `dxgi.dll` for DX10/11/12, `d3d9.dll`, `d3d8.dll`, or `opengl32.dll`. |
+| Detects bitness and graphics API | Reads the PE header and import table (including delay-loaded DLLs) and picks ReShade's DLL name: `dxgi.dll` for DX10/11/12, `d3d9.dll` for DX9, or `opengl32.dll`. |
 | Matches the RenoDX mod | Parses the official [RenoDX wiki mod list](https://github.com/clshortfuse/renodx/wiki/Mods). Matching is by exact name, by name variants (`Resident Evil 2 (Remake)` matches `Resident Evil 2`), and by edition suffixes (`… GOTY Edition`). Sequels never match (`Hades II` ≠ `Hades`). Without a dedicated mod it falls back to the generic **Unreal Engine Extended**, **Unity** or **Source** mod. |
 | Uses RHI's fixes (optional) | Reads RHI's public `manifest.json` for name mappings, install-folder, API, bitness and DLL-name overrides, snapshot URLs, `[renodx]` ini settings and pinned ReShade versions. |
 | Installs ReShade | Downloads `ReShade_Setup_<latest>_Addon.exe` from reshade.me (version from the download page, or GitHub tags as a fallback). The installer is just an EXE with a ZIP appended, so `ReShade64.dll` / `ReShade32.dll` are extracted directly and cached. It copies the DLL under the right name and writes a minimal `ReShade.ini` with RHI's defaults (no tutorial; Generic Depth and Effect Runtime Sync turned off). It never overwrites ini values you already set. |
 | Installs RenoDX | Downloads the `.addon64` / `.addon32` that matches the game's bitness and places it next to ReShade. |
 | Sets launch options | Adds `WINEDLLOVERRIDES="dxgi=n,b" %command%` (or `d3d9`, …) to the game's Steam launch options so Proton loads ReShade. Your existing options are kept, and only the plugin's own entry is removed on uninstall. Optionally adds `DXVK_HDR=1`. |
-| Uninstalls cleanly | Every file is tracked. If a file was already there (for example another mod's `dxgi.dll`), it is moved to a backup and restored on uninstall. |
+| Installs safely | Downloads and checks finish before the game folder is touched, so a failed download leaves the game as it was. Every file is tracked. If a file was already there (for example another mod's `dxgi.dll`), it is moved to a backup and restored on uninstall. |
 
 ## Install
 
@@ -37,22 +37,30 @@ Alternatively, copy the unpacked `decky-hdrdeck` folder to `~/homebrew/plugins/`
 3. Press **Install ReShade + RenoDX**, then start the game.
 4. Open the overlay with the **Home** key. Bind Home to a back button in the game's Steam Input layout (Keyboard → Home). RenoDX's settings are in the *Add-ons* tab.
 
-On a Steam Deck OLED, or an external HDR display with HDR turned on in Steam's display settings, enable **Enable HDR output (DXVK_HDR=1)** before installing. That lets the game and RenoDX output HDR.
+On a Steam Deck OLED, or an external HDR display with HDR turned on in Steam's display settings, turn on **Enable HDR output (DXVK_HDR=1)**. That lets the game and RenoDX output HDR. Games that are already installed then show a **Fix launch options** button.
 
 ### When automation isn't enough
 
 The **Advanced options** toggle lets you:
 
 - pick a different RenoDX mod (any wiki mod, a generic engine mod, or none),
-- force the ReShade DLL name (`dxgi.dll`, `d3d11.dll`, `d3d12.dll`, `d3d9.dll`, …),
+- force the ReShade DLL name (`dxgi.dll`, `d3d11.dll`, `d3d12.dll`, `d3d9.dll`, `opengl32.dll`, `dinput8.dll`, …),
 - choose a different install folder from the executables that were found,
 - install an `.addon64`/`.addon32` you downloaded yourself. This is for mods that are only on Nexus or Discord: download the file to `~/Downloads` and use **Install addon from file…**.
 
 If reshade.me can't be reached, put `ReShade_Setup_X.Y.Z_Addon.exe` into `~/Downloads`. The plugin uses it automatically.
 
+### If something doesn't work
+
+- **No ReShade banner when the game starts:** open the game's Properties in Steam and check that the launch options contain `WINEDLLOVERRIDES="dxgi=n,b" %command%` (the plugin shows the exact text and a **Fix launch options** button). If they do, the DLL is probably in the wrong folder: pick the folder of the real game `.exe` under Advanced options.
+- **ReShade loads but RenoDX doesn't show up:** look at `ReShade.log` in the game's install folder. It lists every add-on it loaded or rejected.
+- **The plugin itself misbehaves:** its log is in `~/homebrew/logs/decky-hdrdeck/`.
+- **The game no longer starts:** press **Uninstall**. That removes the plugin's files, restores anything it moved, and cleans up the launch options.
+
 ## Limitations
 
-- **Vulkan-only games:** ReShade hooks Vulkan through a Windows layer that Proton doesn't load, so these games are flagged as unsupported.
+- **Vulkan-only games:** ReShade hooks Vulkan through a Windows layer that Proton doesn't load, so these games are flagged as unsupported. For games with both a DirectX and a Vulkan renderer, start the DirectX one.
+- **DirectX 8 and older:** ReShade has no entry point for these, so such games are flagged as unsupported.
 - **Unreal Engine 3:** the generic Unreal RenoDX mod needs UE4/5, so UE3 games only get ReShade.
 - **Engine.ini tweaks** that the wiki suggests for some Unreal games aren't applied automatically. The wiki notes are shown in the plugin.
 - Only **Steam** games are detected. Heroic and Lutris aren't supported yet.
@@ -62,9 +70,11 @@ If reshade.me can't be reached, put `ReShade_Setup_X.Y.Z_Addon.exe` into `~/Down
 
 ```bash
 pnpm install
-pnpm build                               # frontend → dist/index.js
-python3 -m unittest discover -s tests    # backend tests (no network needed)
-scripts/package.sh                       # build + test + out/decky-hdrdeck.zip
+pnpm build          # frontend → dist/index.js
+pnpm test           # backend tests (no network needed)
+pnpm ui:test        # drives the real UI + backend in a headless browser (needs Playwright)
+pnpm ui:serve       # the same harness to click through yourself: http://127.0.0.1:8765
+scripts/package.sh  # build + test + out/decky-hdrdeck.zip
 ```
 
 Layout:
@@ -73,6 +83,7 @@ Layout:
 - `py_modules/hdrdeck/`: `steam` (libraries), `gameinfo` + `pe` (exe, engine, API, bitness), `reshade` (download/extract), `renodx` (wiki parser, matching, RHI overrides), `installer`, `launchopts`, `ini`, `net`
 - `src/`: React UI (`index.tsx` for the QAM panel, `GameDetail.tsx` for per-game actions, `launchOptions.ts` for Steam launch options via `SteamClient`)
 - `tests/`: unit and end-to-end tests with synthetic PE files, a fake Steam library and a fake HTTP layer. `tests/fixtures/wiki-Mods.md` is a trimmed copy of the real wiki page. To check the parser against the live page, set `RDX_FULL_WIKI=/path/to/Mods.md`.
+- `dev/`: browser harness. It runs the unmodified UI code with plain-HTML stand-ins for Decky's components and a fake Steam client, against the real backend and a fake Steam library (see `dev/README.md`).
 
 Files on the Deck:
 

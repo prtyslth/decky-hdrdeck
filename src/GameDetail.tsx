@@ -11,7 +11,7 @@ import {
   showModal,
 } from "@decky/ui";
 import { openFilePicker, toaster } from "@decky/api";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ActionResult,
   GameDetail as Detail,
@@ -25,16 +25,25 @@ import {
   uninstall,
   update,
 } from "./backend";
-import { applyLaunchOptions, clearLaunchOptions, hasLaunchOverride, manualLaunchOptions } from "./launchOptions";
+import { applyLaunchOptions, clearLaunchOptions, launchOptionsUpToDate } from "./launchOptions";
 
 const TITLE = "HDRDeck";
 let cachedModChoices: { data: string; label: string }[] | null = null;
+
+/** Called when the mod list was refreshed, so the "RenoDX mod" dropdown is rebuilt. */
+export function invalidateModChoices() {
+  cachedModChoices = null;
+}
 
 const small: React.CSSProperties = { fontSize: "12px", lineHeight: "16px", whiteSpace: "pre-wrap", wordBreak: "break-word" };
 const warnStyle: React.CSSProperties = { ...small, color: "#ffc82c" };
 
 function truncate(text: string, max = 280): string {
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
+}
+
+function notify(body: string) {
+  toaster.toast({ title: TITLE, body });
 }
 
 function confirm(title: string, description: string, ok: string): Promise<boolean> {
@@ -55,52 +64,70 @@ interface Props {
   appid: number;
   settings: Settings;
   downloadsDir: string;
-  busy: boolean;
+  /** An install/update is running; actions are disabled meanwhile. */
+  locked: boolean;
   setBusy: (busy: boolean) => void;
+  /** Changes whenever the parent wants the details re-read (e.g. mod list updated). */
+  refresh: number;
   onChanged: () => void;
 }
 
-export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onChanged }: Props) {
+export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, refresh, onChanged }: Props) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [advanced, setAdvanced] = useState(false);
   const [modChoices, setModChoices] = useState(cachedModChoices);
   const [launchOk, setLaunchOk] = useState<boolean | null>(null);
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const load = async (rescan = false) => {
     try {
-      setError(null);
       const d = await getGame(appid, rescan);
+      const ok = d.status.installed && d.status.launch_dll ? await launchOptionsUpToDate(appid) : null;
+      if (!alive.current) return;
+      setError(null);
       setDetail(d);
-      if (d.status.installed && d.status.launch_dll) {
-        setLaunchOk(await hasLaunchOverride(appid, d.status.launch_dll));
-      } else {
-        setLaunchOk(null);
-      }
+      setLaunchOk(ok);
     } catch (e) {
-      setError(String(e));
+      if (alive.current) setError(String(e));
     }
   };
 
   useEffect(() => {
-    setDetail(null);
     load();
-  }, [appid]);
+  }, [appid, refresh]);
 
   useEffect(() => {
-    if (advanced && !modChoices) {
-      getModChoices().then((choices) => {
-        cachedModChoices = choices.map((c) => ({ data: c.id, label: c.label }));
-        setModChoices(cachedModChoices);
-      });
+    if (!advanced) return;
+    if (cachedModChoices) {
+      setModChoices(cachedModChoices);
+      return;
     }
-  }, [advanced]);
+    getModChoices()
+      .then((choices) => {
+        cachedModChoices = choices.map((c) => ({ data: c.id, label: c.label }));
+        if (alive.current) setModChoices(cachedModChoices);
+      })
+      .catch((e) => console.error("[HDRDeck] get_mod_choices failed", e));
+  }, [advanced, refresh]);
 
   if (error) {
     return (
       <PanelSection title="Game">
         <PanelSectionRow>
           <div style={warnStyle}>{error}</div>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" onClick={() => load()}>
+            Retry
+          </ButtonItem>
         </PanelSectionRow>
       </PanelSection>
     );
@@ -117,26 +144,27 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
 
   const { match, scan, status } = detail;
 
-  const afterAction = async (res: ActionResult, verb: string) => {
-    if (!res.ok) {
-      toaster.toast({ title: TITLE, body: res.error ?? `${verb} failed` });
-      return;
-    }
-    let body = res.message ?? `${verb} complete`;
-    if (settings.manage_launch_options && res.launch_dll) {
-      const change = await applyLaunchOptions(appid, res.launch_dll, res.previous_launch_dll);
-      if (!change.ok) body += `. Could not read launch options, set them to: ${manualLaunchOptions(res.launch_dll)}`;
-    }
-    (res.warnings ?? []).forEach((w) => toaster.toast({ title: TITLE, body: w }));
-    toaster.toast({ title: TITLE, body });
-  };
-
+  /** Runs a backend action, then fixes up launch options and reports the outcome. */
   const run = async (verb: string, action: () => Promise<ActionResult>) => {
     setBusy(true);
     try {
-      await afterAction(await action(), verb);
+      const res = await action();
+      if (!res.ok) {
+        notify(res.error ?? `${verb} failed`);
+        return;
+      }
+      let body = res.message ?? `${verb} complete`;
+      if (res.launch_dll) {
+        if (!settings.manage_launch_options) {
+          body += ". Launch options were not changed (turned off in settings).";
+        } else if (!(await applyLaunchOptions(appid, res.previous_launch_dll)).ok) {
+          body += ". Could not set the launch options, see the game's entry for what to add.";
+        }
+      }
+      (res.warnings ?? []).forEach(notify);
+      notify(body);
     } catch (e) {
-      toaster.toast({ title: TITLE, body: `${verb} failed: ${e}` });
+      notify(`${verb} failed: ${e}`);
     } finally {
       setBusy(false);
       await load();
@@ -145,18 +173,16 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
   };
 
   const doInstall = async (renodx: boolean) => {
-    const foreign = Object.entries(detail.foreign_proxies);
-    if (foreign.length) {
-      const list = foreign.map(([file, kind]) => `${file} (${kind === "unknown" ? "unknown tool" : kind})`).join(", ");
-      const target = detail.dll_name ?? "";
-      if (foreign.some(([file]) => file.toLowerCase() === target.toLowerCase())) {
-        const ok = await confirm(
-          "Existing DLL found",
-          `${list} is already in the game folder. It will be moved to a backup and restored when you uninstall.`,
-          "Continue",
-        );
-        if (!ok) return;
-      }
+    const target = (detail.dll_name ?? "").toLowerCase();
+    const clash = Object.entries(detail.foreign_proxies).find(([file]) => file.toLowerCase() === target);
+    if (clash) {
+      const owner = clash[1] === "unknown" ? "another tool or the game itself" : clash[1];
+      const ok = await confirm(
+        "Existing DLL found",
+        `${clash[0]} (${owner}) is already in the game folder. It will be moved to a backup and restored when you uninstall.`,
+        "Continue",
+      );
+      if (!ok) return;
     }
     if (scan.anticheat.length) {
       const ok = await confirm(
@@ -170,13 +196,15 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
   };
 
   const doLocalAddon = async () => {
+    let path: string | undefined;
     try {
-      const picked = await openFilePicker(0 as any, downloadsDir, true, true, undefined, ["addon64", "addon32", "addon"]);
-      if (!picked?.path) return;
-      await run("Install", () => (status.installed ? installAddonOnly(appid, picked.path) : install(appid, true, picked.path)));
+      path = (await openFilePicker(0 as any, downloadsDir, true, true, undefined, ["addon64", "addon32", "addon"]))?.path;
     } catch (e) {
-      // Picker closed.
+      return; // picker closed
     }
+    if (!path) return;
+    const picked = path;
+    await run("Install", () => (status.installed ? installAddonOnly(appid, picked) : install(appid, true, picked)));
   };
 
   const doUninstall = async () => {
@@ -190,12 +218,18 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
     try {
       const res = await uninstall(appid);
       if (!res.ok) {
-        toaster.toast({ title: TITLE, body: res.error ?? "Uninstall failed" });
-      } else {
-        if (settings.manage_launch_options && res.launch_dll) await clearLaunchOptions(appid, res.launch_dll);
-        const restored = res.restored?.length ? `, restored ${res.restored.join(", ")}` : "";
-        toaster.toast({ title: TITLE, body: `Removed ${res.removed?.join(", ") || "files"}${restored}` });
+        notify(res.error ?? "Uninstall failed");
+        return;
       }
+      let body = `Removed ${res.removed?.join(", ") || "files"}`;
+      if (res.restored?.length) body += `, restored ${res.restored.join(", ")}`;
+      if (settings.manage_launch_options && res.launch_dll) {
+        const cleared = await clearLaunchOptions(appid, res.launch_dll, res.launch_env ?? []);
+        if (!cleared.ok) body += ". Could not clean up the launch options.";
+      }
+      notify(body);
+    } catch (e) {
+      notify(`Uninstall failed: ${e}`);
     } finally {
       setBusy(false);
       await load();
@@ -206,10 +240,20 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
   const changePref = async (prefs: Record<string, string | null>) => {
     setBusy(true);
     try {
-      setDetail(await setGamePrefs(appid, prefs));
+      const next = await setGamePrefs(appid, prefs);
+      if (alive.current) setDetail(next);
+    } catch (e) {
+      notify(`Could not save: ${e}`);
     } finally {
       setBusy(false);
+      onChanged();
     }
+  };
+
+  const fixLaunchOptions = async () => {
+    const change = await applyLaunchOptions(appid);
+    notify(change.ok ? `Launch options: ${change.after}` : "Could not read or set the launch options");
+    load();
   };
 
   const modLine = match.kind === "none" ? "No RenoDX mod found" : `${match.title}${match.status === "wip" ? " 🚧" : " ✅"}`;
@@ -217,11 +261,20 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
   const modDescription = [
     match.maintainer ? `by ${match.maintainer}` : "",
     match.reason ? `matched: ${match.reason}` : "",
+    match.status === "wip" ? "work in progress" : "",
     match.notes ? truncate(match.notes) : "",
   ]
     .filter(Boolean)
     .join("\n");
   const externalPage = match.nexus ?? match.page ?? match.discord;
+  const installedLines = [
+    `RenoDX: ${status.addon_file ?? "not installed"}`,
+    detail.reshade_update ? "A newer ReShade is available" : "",
+    launchOk === false ? `⚠ Launch options need:\n${detail.launch_hint}` : "",
+    status.missing_files?.length ? `⚠ Missing: ${status.missing_files.join(", ")} (game update?). Use Update to restore.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   return (
     <>
@@ -236,27 +289,19 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
             label="Detected"
             description={
               <span style={small}>
-                {`Folder: ${scan.target_rel}\nReShade as: ${detail.dll_name ?? "unsupported"}${detail.pinned_reshade ? `\nReShade pinned to ${detail.pinned_reshade}` : ""}`}
+                {`Folder: ${scan.target_rel}\nReShade as: ${detail.dll_name ?? "not supported"}${detail.pinned_reshade ? `\nReShade pinned to ${detail.pinned_reshade}` : ""}`}
               </span>
             }
             bottomSeparator="none"
           >
-            <span style={small}>{`${scan.engine_label} · ${scan.api_label} · ${bits}-bit`}</span>
+            <span style={small}>{[scan.engine === "unknown" ? "" : scan.engine_label, scan.api_label, `${bits}-bit`].filter(Boolean).join(" · ")}</span>
           </Field>
         </PanelSectionRow>
         <PanelSectionRow>
           <Field
             label="Installed"
             bottomSeparator="none"
-            description={
-              status.installed ? (
-                <span style={small}>
-                  {`RenoDX: ${status.addon_file ?? "not installed"}`}
-                  {launchOk === false ? "\n⚠ Launch options are missing the DLL override" : ""}
-                  {status.missing_files?.length ? `\n⚠ Missing: ${status.missing_files.join(", ")} (game update?)` : ""}
-                </span>
-              ) : undefined
-            }
+            description={status.installed ? <span style={small}>{installedLines}</span> : undefined}
           >
             <span style={small}>{status.installed ? `ReShade ${status.reshade_version} (${status.dll_name})` : "No"}</span>
           </Field>
@@ -270,12 +315,12 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
         {!status.installed && (
           <>
             <PanelSectionRow>
-              <ButtonItem layout="below" disabled={busy || !detail.dll_name || !match.downloadable} onClick={() => doInstall(true)}>
+              <ButtonItem layout="below" disabled={locked || !detail.dll_name || !match.downloadable} onClick={() => doInstall(true)}>
                 Install ReShade + RenoDX
               </ButtonItem>
             </PanelSectionRow>
             <PanelSectionRow>
-              <ButtonItem layout="below" disabled={busy || !detail.dll_name} onClick={() => doInstall(false)}>
+              <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={() => doInstall(false)}>
                 Install ReShade only
               </ButtonItem>
             </PanelSectionRow>
@@ -284,41 +329,33 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
         {status.installed && (
           <>
             <PanelSectionRow>
-              <ButtonItem layout="below" disabled={busy} onClick={() => run("Update", () => update(appid))}>
+              <ButtonItem layout="below" disabled={locked} onClick={() => run("Update", () => update(appid))}>
                 Update ReShade{status.addon_file && status.addon_kind !== "local" ? " + RenoDX" : ""}
               </ButtonItem>
             </PanelSectionRow>
             {!status.addon_file && match.downloadable && (
               <PanelSectionRow>
-                <ButtonItem layout="below" disabled={busy} onClick={() => run("Install", () => installAddonOnly(appid, null))}>
+                <ButtonItem layout="below" disabled={locked} onClick={() => run("Install", () => installAddonOnly(appid, null))}>
                   Add RenoDX mod
                 </ButtonItem>
               </PanelSectionRow>
             )}
             {status.addon_file && (
               <PanelSectionRow>
-                <ButtonItem layout="below" disabled={busy} onClick={() => run("Remove", () => removeAddon(appid))}>
+                <ButtonItem layout="below" disabled={locked} onClick={() => run("Remove", () => removeAddon(appid))}>
                   Remove RenoDX mod
                 </ButtonItem>
               </PanelSectionRow>
             )}
-            {launchOk === false && status.launch_dll && (
+            {launchOk === false && (
               <PanelSectionRow>
-                <ButtonItem
-                  layout="below"
-                  disabled={busy}
-                  onClick={async () => {
-                    const change = await applyLaunchOptions(appid, status.launch_dll!);
-                    toaster.toast({ title: TITLE, body: change.ok ? `Launch options: ${change.after}` : "Could not read launch options" });
-                    load();
-                  }}
-                >
+                <ButtonItem layout="below" disabled={locked} onClick={fixLaunchOptions}>
                   Fix launch options
                 </ButtonItem>
               </PanelSectionRow>
             )}
             <PanelSectionRow>
-              <ButtonItem layout="below" disabled={busy} onClick={doUninstall}>
+              <ButtonItem layout="below" disabled={locked} onClick={doUninstall}>
                 Uninstall
               </ButtonItem>
             </PanelSectionRow>
@@ -327,7 +364,8 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
         {match.kind !== "none" && !match.downloadable && (
           <PanelSectionRow>
             <div style={small}>
-              This mod has no direct download. Download the .addon64/.addon32 from its page, then use "Install addon from file".
+              This mod has no direct download. Download the .addon64/.addon32 from its page, then use "Install addon from file" under
+              Advanced options.
             </div>
           </PanelSectionRow>
         )}
@@ -355,7 +393,7 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
             <DropdownItem
               label="RenoDX mod"
               menuLabel="RenoDX mod"
-              disabled={busy}
+              disabled={locked}
               rgOptions={[
                 { data: "auto", label: "Automatic" },
                 { data: "none", label: "None (ReShade only)" },
@@ -370,9 +408,9 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
               label="ReShade DLL name"
               menuLabel="ReShade DLL name"
               description="Applies on the next install/update"
-              disabled={busy}
+              disabled={locked}
               rgOptions={[
-                { data: "auto", label: `Automatic (${scan.dll_name ?? "unsupported"})` },
+                { data: "auto", label: `Automatic (${scan.dll_name ?? "none"})` },
                 ...detail.dll_choices.map((d) => ({ data: d, label: d })),
               ]}
               selectedOption={detail.prefs.dll_name ?? "auto"}
@@ -384,22 +422,22 @@ export function GameDetail({ appid, settings, downloadsDir, busy, setBusy, onCha
               label="Install folder"
               menuLabel="Install folder"
               description="Must be the folder of the game's main .exe"
-              disabled={busy}
+              disabled={locked}
               rgOptions={[
                 { data: "auto", label: "Automatic" },
-                ...detail.dir_choices.map((d) => ({ data: d, label: d })),
+                ...detail.dir_choices.map((d) => ({ data: d, label: d === "." ? "(game root)" : d })),
               ]}
               selectedOption={detail.prefs.subpath ?? "auto"}
               onChange={(o) => changePref({ subpath: o.data })}
             />
           </PanelSectionRow>
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={busy || !detail.dll_name} onClick={doLocalAddon}>
+            <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={doLocalAddon}>
               Install addon from file…
             </ButtonItem>
           </PanelSectionRow>
           <PanelSectionRow>
-            <ButtonItem layout="below" disabled={busy} onClick={() => load(true)}>
+            <ButtonItem layout="below" disabled={locked} onClick={() => load(true)}>
               Rescan game files
             </ButtonItem>
           </PanelSectionRow>

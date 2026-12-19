@@ -105,6 +105,12 @@ def remove_overrides(opts: str, dlls: Iterable[str], env_keys: Iterable[str] = (
     return _render(prefix, suffix)
 
 
+def has_env(opts: str, key: str) -> bool:
+    """True if `KEY=...` is set before %command%."""
+    prefix, _, had_command = _split(opts)
+    return had_command and re.search(rf"(?<!\S){re.escape(key)}=", prefix) is not None
+
+
 def has_override(opts: str, dll: str) -> bool:
     prefix, _, had_command = _split(opts)
     if not had_command:

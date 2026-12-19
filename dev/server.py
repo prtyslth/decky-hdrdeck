@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Runs the real plugin backend against a fake Steam library and serves the
+browser harness (see dev/README.md).
+
+    python3 dev/server.py [--port 8765] [--delay 0.0]
+
+Downloads are served from canned data (a trimmed copy of the RenoDX wiki, a
+fake ReShade installer, fake addons), so nothing here touches the network or
+real game folders. `--delay` slows downloads down to make progress visible.
+"""
+
+import argparse
+import asyncio
+import http.server
+import importlib
+import json
+import os
+import sys
+import tempfile
+import threading
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+sys.path.insert(0, ROOT)
+
+from helpers import FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer  # noqa: E402
+
+from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, WIKI_URL, parse_wiki  # noqa: E402
+from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME  # noqa: E402
+
+MB = 1024 * 1024
+
+
+class SlowHttp(FakeHttp):
+    """FakeHttp whose downloads take `delay` seconds and report progress."""
+
+    def __init__(self, routes, delay: float) -> None:
+        super().__init__(routes)
+        self.delay = delay
+
+    async def download(self, url, dest, headers=None, progress=None, max_bytes=0):
+        steps = 10
+        for step in range(steps):
+            if self.delay:
+                await asyncio.sleep(self.delay / steps)
+            if progress and url in self.routes:
+                await progress(step + 1, steps)
+        return await super().download(url, dest, headers, None, max_bytes)
+
+
+def build_world(base: str, delay: float):
+    """Fake home with a Steam library on "internal storage" and an "SD card"."""
+    home = os.path.join(base, "home")
+    decky = install_decky_stub(home, os.path.join(base, "settings"), os.path.join(base, "data"))
+    libs = make_steam(home, sdcard=os.path.join(base, "sdcard"))
+    add_game(libs["root"], 1245620, "ELDEN RING", "ELDEN RING", {
+        "Game/eldenring.exe": build_pe(True, imports=["dxgi.dll", "d3d12.dll"], padding=2 * MB),
+        "Game/start_protected_game.exe": build_pe(True),
+        "Game/dxgi.dll": build_pe(True, dll=True, marker=b"some other mod"),
+    })
+    add_game(libs["sdcard"], 1627720, "Lies of P", "Lies of P", {
+        "LiesofP.exe": build_pe(True),
+        "LiesofP/Binaries/Win64/LOP-Win64-Shipping.exe": build_pe(True, padding=2 * MB),
+        "LiesofP/Content/Paks/": b"",
+    })
+    add_game(libs["root"], 19680, "Alice: Madness Returns", "Alice Madness Returns", {
+        "Binaries/Win32/AliceMadnessReturns.exe": build_pe(False, imports=["d3d9.dll"], padding=MB),
+    })
+    add_game(libs["root"], 1086940, "Baldur's Gate 3", "Baldurs Gate 3", {
+        "bin/bg3.exe": build_pe(True, imports=["vulkan-1.dll"], padding=MB),
+        "bin/bg3_dx11.exe": build_pe(True, imports=["d3d11.dll", "dxgi.dll"], padding=MB),
+    })
+    add_game(libs["root"], 782330, "DOOM Eternal", "DOOMEternal", {
+        "DOOMEternalx64vk.exe": build_pe(True, imports=["vulkan-1.dll"], padding=MB),
+    })
+    add_game(libs["root"], 1145360, "Hades", "Hades", {"Hades.x86_64": b"\x7fELF"})  # native Linux build
+    add_game(libs["root"], 2805730, "Proton 9.0", "Proton 9.0", {"files/bin/wine.exe": build_pe(True)})
+    os.makedirs(os.path.join(home, "Downloads"), exist_ok=True)
+    with open(os.path.join(home, "Downloads", "renodx-custom.addon64"), "wb") as fh:
+        fh.write(addon(True, b"custom"))
+
+    catalog = parse_wiki(fixture("wiki-Mods.md"))
+    routes = {
+        WIKI_URL: fixture("wiki-Mods.md"),
+        RHI_MANIFEST_URL: fixture("rhi-manifest.json"),
+        RHI_DB_URL: fixture("RenoDXdb.json"),
+        RESHADE_HOME: '<a href="/downloads/ReShade_Setup_6.6.2_Addon.exe">',
+        DOWNLOAD_URL.format(version="6.6.2"): reshade_installer(),
+        catalog.find_mod("ELDEN RING").url64: addon(True, b"elden"),
+        catalog.find_mod("Alice: Madness Returns").url32: addon(False, b"alice"),
+        catalog.generics["ue-extended"].url64: addon(True, b"ue-ext"),
+    }
+    http_client = SlowHttp(routes, delay)
+    plugin = importlib.import_module("main").Plugin()
+    for obj in (plugin, plugin.reshade, plugin.catalog, plugin.installer):
+        obj.http = http_client
+    return plugin, decky, home
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--delay", type=float, default=0.0, help="seconds each fake download takes")
+    args = parser.parse_args()
+
+    tmp = tempfile.TemporaryDirectory(prefix="hdrdeck-dev-")
+    plugin, decky, home = build_world(tmp.name, args.delay)
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    asyncio.run_coroutine_threadsafe(plugin._main(), loop).result()
+
+    static = {
+        "/": (os.path.join(HERE, "index.html"), "text/html"),
+        "/bundle.js": (os.path.join(HERE, "out", "bundle.js"), "text/javascript"),
+    }
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _send(self, status: int, body: bytes, content_type: str = "application/json") -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):  # noqa: N802
+            url = urllib.parse.urlparse(self.path)
+            if url.path == "/events":
+                since = int(urllib.parse.parse_qs(url.query).get("since", ["0"])[0])
+                events = decky.events[since:]
+                self._send(200, json.dumps({"events": events, "next": since + len(events)}).encode())
+            elif url.path == "/state":  # for tests: where the fake home is
+                self._send(200, json.dumps({"home": home, "installs": plugin.installer.state}).encode())
+            elif url.path in static:
+                path, content_type = static[url.path]
+                with open(path, "rb") as fh:
+                    self._send(200, fh.read(), content_type)
+            else:
+                self._send(404, b"{}")
+
+        def do_POST(self):  # noqa: N802
+            request = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+            method = request.get("method", "")
+            try:
+                if method.startswith("_") or not hasattr(plugin, method):
+                    raise AttributeError(f"no backend method '{method}'")
+                future = asyncio.run_coroutine_threadsafe(getattr(plugin, method)(*request.get("args", [])), loop)
+                body = {"ok": True, "result": future.result()}
+            except Exception as err:  # reported to the frontend like Decky does
+                body = {"ok": False, "error": f"{type(err).__name__}: {err}"}
+            self._send(200, json.dumps(body).encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"HDRDeck UI harness: http://127.0.0.1:{args.port}/  (fake home: {home})", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        tmp.cleanup()
+
+
+if __name__ == "__main__":
+    main()

@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import time
 import zipfile
 from typing import Awaitable, Callable, List, Optional, Tuple
 
@@ -25,6 +26,8 @@ GITHUB_TAGS = "https://api.github.com/repos/crosire/reshade/tags?per_page=30"
 _LINK_RE = re.compile(r"/downloads/ReShade_Setup_(\d+(?:\.\d+){1,3})_Addon\.exe", re.IGNORECASE)
 _INSTALLER_RE = re.compile(r"^ReShade_Setup_(\d+(?:\.\d+){1,3})_Addon\.exe$", re.IGNORECASE)
 _VERSION_RE = re.compile(r"^\d+(?:\.\d+){1,3}$")
+
+LATEST_TTL = 600  # seconds a looked-up "latest version" stays valid
 
 DLL64 = "ReShade64.dll"
 DLL32 = "ReShade32.dll"
@@ -73,6 +76,7 @@ class ReShadeManager:
         self.http = http
         self.search_dirs = search_dirs or []
         self.log = logger
+        self._latest: Optional[Tuple[str, str, float]] = None
         os.makedirs(cache_dir, exist_ok=True)
 
     # -- cache ---------------------------------------------------------------
@@ -109,12 +113,23 @@ class ReShadeManager:
             json.dump(meta, fh, indent=2)
 
     # -- discovery -----------------------------------------------------------
-    async def latest(self) -> Tuple[str, str]:
-        """(version, download url) of the newest ReShade add-on build."""
+    async def latest(self, max_age: float = 0) -> Tuple[str, str]:
+        """(version, download url) of the newest ReShade add-on build.
+
+        A result younger than `max_age` seconds is reused, so "update all"
+        does not ask reshade.me once per game.
+        """
+        if self._latest and time.time() - self._latest[2] < max_age:
+            return self._latest[0], self._latest[1]
+        version, url = await self._lookup_latest()
+        self._latest = (version, url, time.time())
+        return version, url
+
+    async def _lookup_latest(self) -> Tuple[str, str]:
         errors = []
         try:
             # reshade.me sometimes answers 5xx while still rendering the page.
-            _, html = await self.http.get_text(RESHADE_HOME, accept_error_body=True)
+            _, html = await self.http.get_text(RESHADE_HOME, accept_error_body=True, timeout=20)
             versions = sorted({m.group(1) for m in _LINK_RE.finditer(html)}, key=version_key, reverse=True)
             if versions:
                 return versions[0], DOWNLOAD_URL.format(version=versions[0])
@@ -122,7 +137,7 @@ class ReShadeManager:
         except Exception as err:  # network errors of any kind
             errors.append(f"reshade.me: {err}")
         try:
-            _, body = await self.http.get_text(GITHUB_TAGS, headers={"Accept": "application/vnd.github+json"})
+            _, body = await self.http.get_text(GITHUB_TAGS, headers={"Accept": "application/vnd.github+json"}, timeout=20)
             tags = [t.get("name", "") for t in json.loads(body)]
             versions = sorted({t.lstrip("v") for t in tags if re.match(r"^v?\d+(\.\d+){1,3}$", t)}, key=version_key, reverse=True)
             if versions:
@@ -164,7 +179,7 @@ class ReShadeManager:
         self.import_local()
         if version is None:
             try:
-                version, _ = await self.latest()
+                version, _ = await self.latest(max_age=LATEST_TTL)
             except ReShadeError:
                 cached = self.newest_cached()
                 if cached:

@@ -63,29 +63,45 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         await self.plugin._main()
 
     async def asyncTearDown(self):
+        await self.plugin._unload()
         self.tmp.cleanup()
+
+    def game_dir(self):
+        return os.path.join(self.elden, "Game")
 
     async def test_list_games(self):
         games = {g["name"]: g for g in await self.plugin.list_games()}
         self.assertEqual(sorted(games), ["Alice: Madness Returns", "ELDEN RING", "Lies of P"])
         self.assertEqual(games["ELDEN RING"]["mod_kind"], "named")
-        self.assertEqual(games["Lies of P"]["mod_title"], "Generic: Unreal Engine Extended")
-        self.assertEqual(games["Alice: Madness Returns"]["api"], "DX9")
+        self.assertEqual(games["Lies of P"]["mod_kind"], "generic")
+        self.assertFalse(games["ELDEN RING"]["installed"])
+        lies = await self.plugin.get_game(1627720)
+        self.assertEqual(lies["match"]["title"], "Generic: Unreal Engine Extended")
+        self.assertEqual((await self.plugin.get_game(19680))["scan"]["api_label"], "DX9")
         await self.plugin.set_settings({"show_all_games": True})
         names = [g["name"] for g in await self.plugin.list_games()]
         self.assertIn("Hades", names)
         self.assertNotIn("3DMark", names)
+        # Turning RHI's fixes off drops its blacklist immediately.
+        await self.plugin.set_settings({"use_rhi_manifest": False})
+        self.assertIn("3DMark", [g["name"] for g in await self.plugin.list_games()])
+
+    async def test_get_game_loads_catalog_on_first_use(self):
+        detail = await self.plugin.get_game(1245620)  # no list_games() before
+        self.assertEqual(detail["match"]["mod_name"], "ELDEN RING")
+        self.assertEqual(self.plugin.catalog.summary()["source"], "wiki")
 
     async def test_install_update_uninstall_named_mod(self):
         detail = await self.plugin.get_game(1245620)
         self.assertEqual(detail["dll_name"], "dxgi.dll")
         self.assertEqual(detail["foreign_proxies"], {"dxgi.dll": "unknown"})
         self.assertTrue(any("Anti-cheat" in w for w in detail["warnings"]))
+        self.assertEqual(detail["launch_hint"], "")
 
         result = await self.plugin.install(1245620)
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["launch_dll"], "dxgi")
-        game_dir = os.path.join(self.elden, "Game")
+        game_dir = self.game_dir()
         files = sorted(os.listdir(game_dir))
         addon_name = os.path.basename(self.elden_url)
         self.assertIn(addon_name, files)
@@ -96,13 +112,18 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         with open(os.path.join(game_dir, "ReShade.ini")) as fh:
             self.assertIn("TutorialProgress=4", fh.read())
 
-        status = (await self.plugin.get_game(1245620))["status"]
+        detail = await self.plugin.get_game(1245620)
+        status = detail["status"]
         self.assertEqual((status["reshade_version"], status["dll_name"], status["addon_file"]), ("6.6.2", "dxgi.dll", addon_name))
-        self.assertEqual((await self.plugin.get_game(1245620))["foreign_proxies"], {})
+        self.assertEqual(detail["foreign_proxies"], {})
+        self.assertEqual(detail["launch_hint"], 'WINEDLLOVERRIDES="dxgi=n,b" %command%')
+        self.assertTrue((await self.plugin.list_games())[1]["installed"])
 
-        opts = await self.plugin.launch_options_add("-skipintro", "dxgi")
-        self.assertEqual(opts, 'WINEDLLOVERRIDES="dxgi=n,b" %command% -skipintro')
-        self.assertTrue(await self.plugin.launch_options_check(opts, "dxgi"))
+        self.assertFalse(await self.plugin.launch_options_ok(1245620, "-skipintro"))
+        applied = await self.plugin.launch_options_apply(1245620, "-skipintro")
+        self.assertEqual(applied, {"options": 'WINEDLLOVERRIDES="dxgi=n,b" %command% -skipintro', "changed": True})
+        self.assertTrue(await self.plugin.launch_options_ok(1245620, applied["options"]))
+        self.assertFalse((await self.plugin.launch_options_apply(1245620, applied["options"]))["changed"])
 
         # Update keeps things in place and is idempotent.
         self.assertTrue((await self.plugin.update(1245620))["ok"])
@@ -111,11 +132,59 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         result = await self.plugin.uninstall(1245620)
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["restored"], ["dxgi.dll"])
+        self.assertEqual((result["launch_dll"], result["launch_env"]), ("dxgi", []))
         self.assertEqual(sorted(os.listdir(game_dir)), ["dxgi.dll", "eldenring.exe", "start_protected_game.exe"])
         with open(os.path.join(game_dir, "dxgi.dll"), "rb") as fh:
             self.assertIn(b"some other mod", fh.read())
-        self.assertEqual(await self.plugin.launch_options_remove(opts, "dxgi"), "-skipintro")
+        self.assertEqual(await self.plugin.launch_options_clear(applied["options"], "dxgi", []), "-skipintro")
         self.assertFalse((await self.plugin.uninstall(1245620))["ok"])
+
+    async def test_failed_mod_download_leaves_game_untouched(self):
+        before = sorted(os.listdir(self.game_dir()))
+        del self.http.routes[self.elden_url]
+        result = await self.plugin.install(1245620)
+        self.assertFalse(result["ok"])
+        self.assertIn("RenoDX", result["error"])
+        self.assertEqual(sorted(os.listdir(self.game_dir())), before)
+        with open(os.path.join(self.game_dir(), "dxgi.dll"), "rb") as fh:
+            self.assertIn(b"some other mod", fh.read())
+        self.assertNotIn("1245620", self.plugin.installer.state)
+        self.assertFalse(os.path.isdir(os.path.join(self.plugin.runtime_dir, "backups")))
+        self.assertIsNone((await self.plugin.get_overview())["busy"])
+
+    async def test_update_backs_up_a_replaced_dll(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        dll = os.path.join(self.game_dir(), "dxgi.dll")
+        write(dll, build_pe(True, dll=True, marker=b"OptiScaler from a later mod"))
+        self.assertEqual((await self.plugin.get_game(1245620, True))["foreign_proxies"], {})  # same name as ours
+        self.assertTrue((await self.plugin.update(1245620))["ok"])
+        self.assertEqual(len(self.plugin.installer.state["1245620"]["backups"]), 2)
+        result = await self.plugin.uninstall(1245620)
+        self.assertEqual(result["restored"], ["dxgi.dll"])
+        with open(dll, "rb") as fh:
+            self.assertIn(b"OptiScaler from a later mod", fh.read())  # newest backup wins
+
+    async def test_launch_options_track_hdr(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        await self.plugin.set_settings({"dxvk_hdr": True})
+        self.assertFalse(await self.plugin.launch_options_ok(1245620, 'WINEDLLOVERRIDES="dxgi=n,b" %command%'))
+        applied = await self.plugin.launch_options_apply(1245620, "mangohud %command%")
+        self.assertEqual(applied["options"], 'DXVK_HDR=1 WINEDLLOVERRIDES="dxgi=n,b" mangohud %command%')
+        self.assertEqual(self.plugin.installer.status(1245620)["launch_env"], ["DXVK_HDR"])
+        self.assertEqual((await self.plugin.get_game(1245620))["launch_hint"], 'DXVK_HDR=1 WINEDLLOVERRIDES="dxgi=n,b" %command%')
+        # Turning the setting off removes only what the plugin added.
+        await self.plugin.set_settings({"dxvk_hdr": False})
+        applied = await self.plugin.launch_options_apply(1245620, applied["options"])
+        self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="dxgi=n,b" mangohud %command%')
+        self.assertEqual(self.plugin.installer.status(1245620)["launch_env"], [])
+        # A DXVK_HDR the user set themselves is never claimed or removed.
+        await self.plugin.set_settings({"dxvk_hdr": True})
+        own = "DXVK_HDR=0 %command%"
+        applied = await self.plugin.launch_options_apply(1245620, own)
+        self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="dxgi=n,b" DXVK_HDR=0 %command%')
+        result = await self.plugin.uninstall(1245620)
+        self.assertEqual(result["launch_env"], [])
+        self.assertEqual(await self.plugin.launch_options_clear(applied["options"], result["launch_dll"], result["launch_env"]), own)
 
     async def test_generic_unreal_into_binaries(self):
         result = await self.plugin.install(1627720)
@@ -136,6 +205,12 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(os.path.isfile(os.path.join(target, "renodx-ue-extended.addon64")))
         self.assertFalse(os.path.exists(os.path.join(self.lies, "renodx-ue-extended.addon64")))
 
+    async def test_addon_only_needs_reshade(self):
+        result = await self.plugin.install_addon_only(1245620)
+        self.assertFalse(result["ok"])
+        self.assertIn("not installed", result["error"])
+        self.assertFalse(any(f.endswith(".addon64") for f in os.listdir(self.game_dir())))
+
     async def test_32bit_dx9_game(self):
         result = await self.plugin.install(19680)
         self.assertTrue(result["ok"], result)
@@ -150,7 +225,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(detail["dll_name"], "d3d12.dll")
         result = await self.plugin.install(1245620, False)
         self.assertTrue(result["ok"], result)
-        game_dir = os.path.join(self.elden, "Game")
+        game_dir = self.game_dir()
         self.assertTrue(os.path.isfile(os.path.join(game_dir, "d3d12.dll")))
         self.assertFalse(any(f.endswith(".addon64") for f in os.listdir(game_dir)))
         # Switching the DLL name cleanly replaces the previous install.
@@ -159,27 +234,123 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["previous_launch_dll"], "d3d12")
         self.assertFalse(os.path.exists(os.path.join(game_dir, "d3d12.dll")))
+        applied = await self.plugin.launch_options_apply(1245620, 'WINEDLLOVERRIDES="d3d12=n,b" %command%', "d3d12")
+        self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="dxgi=n,b" %command%')
 
     async def test_local_addon_and_wrong_bitness(self):
         downloads = os.path.join(self.home, "Downloads")
-        write(os.path.join(downloads, "renodx-custom.addon64"), addon(True, b"custom"))
-        write(os.path.join(downloads, "renodx-old.addon32"), addon(False, b"old"))
-        custom = os.path.join(downloads, "renodx-custom.addon64")
-        old_addon = os.path.join(downloads, "renodx-old.addon32")
+        custom = write(os.path.join(downloads, "renodx-custom.addon64"), addon(True, b"custom"))
+        old_addon = write(os.path.join(downloads, "renodx-old.addon32"), addon(False, b"old"))
+        before = sorted(os.listdir(self.game_dir()))
         bad = await self.plugin.install(1245620, True, old_addon)
         self.assertFalse(bad["ok"])
         self.assertIn("32-bit", bad["error"])
+        self.assertEqual(sorted(os.listdir(self.game_dir())), before)  # nothing half-installed
         good = await self.plugin.install(1245620, True, custom)
         self.assertTrue(good["ok"], good)
         self.assertEqual(good["status"]["addon_kind"], "local")
-        self.assertTrue(os.path.isfile(os.path.join(downloads, "renodx-custom.addon64")))  # source kept
+        self.assertTrue(os.path.isfile(custom))  # source kept
+        # "Update" refreshes ReShade but keeps a hand-picked addon.
+        self.assertTrue((await self.plugin.update(1245620))["ok"])
+        self.assertEqual(self.plugin.installer.status(1245620)["addon_file"], "renodx-custom.addon64")
 
     async def test_offline_install_fails_cleanly(self):
         self.http.routes.clear()
+        before = sorted(os.listdir(self.game_dir()))
         result = await self.plugin.install(1245620)
         self.assertFalse(result["ok"])
         self.assertIn("ReShade", result["error"])
         self.assertNotIn("1245620", self.plugin.installer.state)
+        self.assertEqual(sorted(os.listdir(self.game_dir())), before)
+
+    async def test_write_errors_do_not_break_the_game(self):
+        import errno
+        from unittest import mock
+
+        before = sorted(os.listdir(self.game_dir()))
+        # Disk full while copying: nothing has been replaced yet.
+        with mock.patch("hdrdeck.installer.shutil.copyfile", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+            result = await self.plugin.install(1245620)
+        self.assertFalse(result["ok"])
+        self.assertIn("No space left", result["error"])
+        self.assertEqual(sorted(os.listdir(self.game_dir())), before)
+        # Failure at the very last step: the other tool's dxgi.dll is put back.
+        real_replace = os.replace
+
+        def failing_replace(src, dst):
+            if dst.endswith("dxgi.dll"):
+                raise OSError(errno.EIO, "Input/output error")
+            return real_replace(src, dst)
+
+        with mock.patch("hdrdeck.installer.os.replace", side_effect=failing_replace):
+            result = await self.plugin.install(1245620)
+        self.assertFalse(result["ok"])
+        self.assertEqual(sorted(os.listdir(self.game_dir())), before)
+        with open(os.path.join(self.game_dir(), "dxgi.dll"), "rb") as fh:
+            self.assertIn(b"some other mod", fh.read())
+        self.assertNotIn("1245620", self.plugin.installer.state)
+        self.assertTrue((await self.plugin.install(1245620))["ok"])  # and it still works afterwards
+
+    async def test_hand_picked_addon_survives_a_dll_rename(self):
+        custom = write(os.path.join(self.home, "Downloads", "renodx-custom.addon64"), addon(True, b"custom"))
+        self.assertTrue((await self.plugin.install(1245620, True, custom))["ok"])
+        os.unlink(custom)  # the user has cleaned up their Downloads folder
+        await self.plugin.set_game_prefs(1245620, {"dll_name": "d3d12.dll"})
+        result = await self.plugin.update(1245620)
+        self.assertTrue(result["ok"], result)
+        files = sorted(os.listdir(self.game_dir()))
+        self.assertIn("d3d12.dll", files)
+        self.assertIn("renodx-custom.addon64", files)
+        self.assertFalse(any(f.endswith("-tmp") for f in files))
+        status = self.plugin.installer.status(1245620)
+        self.assertEqual((status["addon_file"], status["addon_kind"]), ("renodx-custom.addon64", "local"))
+        with open(os.path.join(self.game_dir(), "dxgi.dll"), "rb") as fh:
+            self.assertIn(b"some other mod", fh.read())  # original restored when ReShade moved to d3d12.dll
+
+    async def test_update_all_skips_games_that_are_gone(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        self.assertTrue((await self.plugin.install(19680))["ok"])
+        os.unlink(os.path.join(os.path.dirname(os.path.dirname(self.alice)), "appmanifest_19680.acf"))
+        result = await self.plugin.update_all()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual([r["name"] for r in result["results"]], ["ELDEN RING"])
+
+    async def test_stale_catalog_refreshes_in_background(self):
+        await self.plugin.list_games()
+        requests = len(self.http.requests)
+        await self.plugin.list_games()
+        self.assertEqual(len(self.http.requests), requests)  # fresh: no network
+        self.plugin.catalog.catalog.fetched_at = 1.0
+        self.plugin.catalog.last_attempt = 0.0
+        self.decky.events.clear()
+        games = await self.plugin.list_games()
+        self.assertEqual(len(games), 3)  # served from cache without waiting
+        await self.plugin._refresh_task
+        self.assertIn("hdrdeck_catalog", [name for name, _ in self.decky.events])
+        self.assertGreater(self.plugin.catalog.catalog.fetched_at, 1.0)
+        # A failed refresh is not retried on every call.
+        self.http.routes.clear()
+        self.plugin.catalog.catalog.fetched_at = 1.0
+        self.plugin.catalog.last_attempt = 0.0
+        await self.plugin.list_games()
+        await self.plugin._refresh_task
+        requests = len(self.http.requests)
+        await self.plugin.list_games()
+        self.assertEqual(len(self.http.requests), requests)
+        self.assertTrue(self.plugin.catalog.summary()["error"])
+
+    async def test_reshade_check_is_cached(self):
+        first = await self.plugin.check_reshade()
+        self.assertEqual(first["latest"], "6.6.2")
+        requests = len(self.http.requests)
+        await self.plugin.check_reshade()
+        self.assertEqual(len(self.http.requests), requests)
+        await self.plugin.check_reshade(True)
+        self.assertGreater(len(self.http.requests), requests)
+        self.assertTrue((await self.plugin.install(1245620, False))["ok"])
+        self.assertFalse((await self.plugin.get_game(1245620))["reshade_update"])
+        self.plugin.latest_reshade = "6.7.0"
+        self.assertTrue((await self.plugin.get_game(1245620))["reshade_update"])
 
 
 class LaunchOptionHdrTests(unittest.TestCase):
