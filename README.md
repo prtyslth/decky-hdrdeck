@@ -25,10 +25,15 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 ## Install
 
 1. Install [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) and turn on **Developer mode** in Decky's settings.
-2. Build the zip (see below) or take a prebuilt `decky-hdrdeck.zip`.
-3. Decky → Settings → Developer → **Install Plugin from ZIP**, then pick the zip.
+2. Decky → Settings → Developer → **Install Plugin from URL**, and enter:
 
-Alternatively, copy the unpacked `decky-hdrdeck` folder to `~/homebrew/plugins/` and restart Decky.
+   ```
+   https://github.com/prtyslth/decky-hdrdeck/releases/latest/download/decky-hdrdeck.zip
+   ```
+
+To update, do the same again: the URL always points to the newest build. Decky remembers the last URL, and your settings and per-game installs are kept.
+
+Every push to `main` builds, tests and publishes a new release automatically (`.github/workflows/build.yml`). The URL only works while the repository is public; Decky cannot sign in to GitHub. Without that, download `decky-hdrdeck.zip` from a release (or build it, see below) and use **Install Plugin from ZIP** instead.
 
 ## Use
 
