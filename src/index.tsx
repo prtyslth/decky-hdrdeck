@@ -1,12 +1,12 @@
 import {
   ButtonItem,
   DropdownItem,
+  DropdownOption,
   Field,
   PanelSection,
   PanelSectionRow,
   ProgressBarWithInfo,
   Router,
-  Spinner,
   ToggleField,
   staticClasses,
 } from "@decky/ui";
@@ -28,7 +28,6 @@ import {
 import { GameDetail, invalidateModChoices } from "./GameDetail";
 
 const TITLE = "HDRDeck";
-const small: React.CSSProperties = { fontSize: "12px", lineHeight: "16px", whiteSpace: "pre-wrap" };
 
 // The QAM panel is re-mounted every time it opens; keep a little state around
 // so it does not start from scratch each time.
@@ -57,10 +56,17 @@ function ago(ts: number): string {
   return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
 }
 
-function gameLabel(g: GameSummary): string {
-  const mark = g.installed ? (g.addon_installed ? "● " : "◐ ") : "";
-  const mod = g.mod_kind === "named" ? " ★" : g.mod_kind === "generic" ? " ☆" : "";
-  return `${mark}${g.name}${mod}`;
+/** Steam-style grouped game list: installed first, then games with a mod, then the rest. */
+function gameOptions(games: GameSummary[]): DropdownOption[] {
+  const option = (g: GameSummary) => ({ data: g.appid, label: g.name });
+  const groups: [string, GameSummary[]][] = [
+    ["Installed", games.filter((g) => g.installed)],
+    ["RenoDX mod available", games.filter((g) => !g.installed && g.mod_kind !== "none")],
+    ["Other games", games.filter((g) => !g.installed && g.mod_kind === "none")],
+  ];
+  const used = groups.filter(([, list]) => list.length);
+  if (used.length === 1) return used[0][1].map(option);
+  return used.map(([label, list]) => ({ label, options: list.map(option) }));
 }
 
 /** App id of the game that is running right now, if any. */
@@ -216,14 +222,14 @@ function Content() {
       <PanelSection title="Game">
         {games === null ? (
           <PanelSectionRow>
-            <Spinner style={{ height: "32px" }} />
+            <ProgressBarWithInfo indeterminate sOperationText="Looking for games…" />
           </PanelSectionRow>
         ) : games.length === 0 ? (
           <PanelSectionRow>
-            <div style={small}>
-              No Windows games found in your Steam libraries. Games that run natively on Linux cannot use ReShade; force Proton in
-              their compatibility settings.
-            </div>
+            <Field
+              label="No Windows games found"
+              description="Games that run natively on Linux cannot use ReShade. Force Proton in their compatibility settings."
+            />
           </PanelSectionRow>
         ) : (
           <>
@@ -232,7 +238,7 @@ function Content() {
                 label={`${visible.length} game${visible.length === 1 ? "" : "s"}`}
                 menuLabel="Select a game"
                 strDefaultLabel="Select a game"
-                rgOptions={visible.map((g) => ({ data: g.appid, label: gameLabel(g) }))}
+                rgOptions={gameOptions(visible)}
                 selectedOption={selected}
                 onChange={(o) => select(o.data)}
               />
@@ -240,7 +246,6 @@ function Content() {
             <PanelSectionRow>
               <ToggleField
                 label="Only games with a RenoDX mod"
-                description="★ dedicated mod · ☆ generic engine mod · ● installed"
                 checked={filterMods}
                 onChange={(v) => {
                   onlyWithMods = v;
@@ -314,12 +319,8 @@ function Content() {
           </>
         )}
         <PanelSectionRow>
-          <Field
-            label="ReShade"
-            bottomSeparator="none"
-            description={<span style={small}>{latestReshade ? `Latest: ${latestReshade}` : "Latest: unknown"}</span>}
-          >
-            <span style={small}>{cachedReshade ? `Downloaded: ${cachedReshade}` : "Not downloaded yet"}</span>
+          <Field label="ReShade" description={latestReshade ? `Latest version: ${latestReshade}` : undefined}>
+            {cachedReshade ?? "Not downloaded"}
           </Field>
         </PanelSectionRow>
         {(!cachedReshade || (latestReshade !== null && latestReshade !== cachedReshade)) && (
@@ -362,19 +363,15 @@ function Content() {
           </PanelSectionRow>
         )}
         <PanelSectionRow>
-          <Field
-            label="RenoDX mod list"
-            bottomSeparator="none"
-            description={
-              <span style={small}>
-                {overview ? `Updated ${ago(overview.catalog.fetched_at)} (${overview.catalog.source})` : ""}
-                {overview?.catalog.error ? `\n⚠ ${overview.catalog.error}` : ""}
-              </span>
-            }
-          >
-            <span style={small}>{overview ? `${overview.catalog.mods} mods` : "…"}</span>
+          <Field label="RenoDX mod list" description={overview ? `Updated ${ago(overview.catalog.fetched_at)}` : undefined}>
+            {overview ? `${overview.catalog.mods} mods` : ""}
           </Field>
         </PanelSectionRow>
+        {overview?.catalog.error && (
+          <PanelSectionRow>
+            <Field label="Mod list update failed" description={overview.catalog.error} />
+          </PanelSectionRow>
+        )}
         <PanelSectionRow>
           <ButtonItem
             layout="below"
@@ -395,12 +392,23 @@ function Content() {
             Refresh mod list and rescan games
           </ButtonItem>
         </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="Help">
         <PanelSectionRow>
-          <div style={small}>
-            Open the ReShade/RenoDX menu in-game with the Home key (bind it to a back button in Steam Input). Single-player only.
-            {overview ? `\nHDRDeck ${overview.version}` : ""}
-          </div>
+          <Field
+            label="In-game menu"
+            description="Press Home to open ReShade and RenoDX. Bind Home to a back button in the game's controller layout."
+          />
         </PanelSectionRow>
+        <PanelSectionRow>
+          <Field label="Online games" description="ReShade add-ons can trigger anti-cheat. Use them in single-player only." />
+        </PanelSectionRow>
+        {overview && (
+          <PanelSectionRow>
+            <Field label="Version">{overview.version}</Field>
+          </PanelSectionRow>
+        )}
       </PanelSection>
     </>
   );

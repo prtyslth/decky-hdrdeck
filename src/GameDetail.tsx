@@ -6,7 +6,7 @@ import {
   Navigation,
   PanelSection,
   PanelSectionRow,
-  Spinner,
+  ProgressBarWithInfo,
   ToggleField,
   showModal,
 } from "@decky/ui";
@@ -34,9 +34,6 @@ let cachedModChoices: { data: string; label: string }[] | null = null;
 export function invalidateModChoices() {
   cachedModChoices = null;
 }
-
-const small: React.CSSProperties = { fontSize: "12px", lineHeight: "16px", whiteSpace: "pre-wrap", wordBreak: "break-word" };
-const warnStyle: React.CSSProperties = { ...small, color: "#ffc82c" };
 
 function truncate(text: string, max = 280): string {
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
@@ -122,7 +119,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     return (
       <PanelSection title="Game">
         <PanelSectionRow>
-          <div style={warnStyle}>{error}</div>
+          <Field label="Could not read this game" description={error} />
         </PanelSectionRow>
         <PanelSectionRow>
           <ButtonItem layout="below" onClick={() => load()}>
@@ -136,7 +133,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     return (
       <PanelSection title="Game">
         <PanelSectionRow>
-          <Spinner style={{ height: "32px" }} />
+          <ProgressBarWithInfo indeterminate sOperationText="Reading game files…" />
         </PanelSectionRow>
       </PanelSection>
     );
@@ -256,77 +253,86 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     load();
   };
 
-  const modLine = match.kind === "none" ? "No RenoDX mod found" : `${match.title}${match.status === "wip" ? " 🚧" : " ✅"}`;
-  const bits = scan.is64 === null ? "?" : scan.is64 ? "64" : "32";
-  const modDescription = [
-    match.maintainer ? `by ${match.maintainer}` : "",
-    match.reason ? `matched: ${match.reason}` : "",
-    match.status === "wip" ? "work in progress" : "",
-    match.notes ? truncate(match.notes) : "",
-  ]
+  const bits = scan.is64 === null ? "unknown bitness" : scan.is64 ? "64-bit" : "32-bit";
+  const modByline = [match.maintainer && `By ${match.maintainer}`, match.status === "wip" && "Work in progress", match.reason && `Matched by ${match.reason}`]
     .filter(Boolean)
-    .join("\n");
+    .join(". ");
   const externalPage = match.nexus ?? match.page ?? match.discord;
-  const installedLines = [
-    `RenoDX: ${status.addon_file ?? "not installed"}`,
-    detail.reshade_update ? "A newer ReShade is available" : "",
-    launchOk === false ? `⚠ Launch options need:\n${detail.launch_hint}` : "",
-    status.missing_files?.length ? `⚠ Missing: ${status.missing_files.join(", ")} (game update?). Use Update to restore.` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const reshadeAs = detail.dll_name
+    ? `${status.installed ? "Installed" : "Will be installed"} as ${status.installed ? status.dll_name : detail.dll_name}` +
+      (detail.loader ? `, loaded by ${detail.loader.label}` : "")
+    : "Not supported for this game";
 
   return (
     <>
       <PanelSection title={truncate(detail.name, 40)}>
         <PanelSectionRow>
-          <Field label="RenoDX" description={<span style={small}>{modDescription}</span>} bottomSeparator="none">
-            <span style={small}>{modLine}</span>
+          <Field label="RenoDX mod" description={modByline || undefined}>
+            {match.kind === "none" ? "None found" : match.title}
           </Field>
         </PanelSectionRow>
-        <PanelSectionRow>
-          <Field
-            label="Detected"
-            description={
-              <span style={small}>
-                {`Folder: ${scan.target_rel}\nReShade as: ${detail.dll_name ?? "not supported"}${
-                  detail.loader ? `, loaded by ${detail.loader.label}` : ""
-                }${detail.pinned_reshade ? `\nReShade pinned to ${detail.pinned_reshade}` : ""}`}
-              </span>
-            }
-            bottomSeparator="none"
-          >
-            <span style={small}>{[scan.engine === "unknown" ? "" : scan.engine_label, scan.api_label, `${bits}-bit`].filter(Boolean).join(" · ")}</span>
-          </Field>
-        </PanelSectionRow>
-        <PanelSectionRow>
-          <Field
-            label="Installed"
-            bottomSeparator="none"
-            description={status.installed ? <span style={small}>{installedLines}</span> : undefined}
-          >
-            <span style={small}>{status.installed ? `ReShade ${status.reshade_version} (${status.dll_name})` : "No"}</span>
-          </Field>
-        </PanelSectionRow>
-        {detail.loader && (
+        {match.notes && (
           <PanelSectionRow>
-            <div style={small}>
-              {`${detail.loader.label} is installed in this game (${detail.loader.dll}). ReShade is loaded by it, so both work together. ` +
-                `Open ${detail.loader.label}'s menu with Insert and ReShade's with Home.`}
-            </div>
+            <Field label="Mod notes" description={truncate(match.notes)} />
           </PanelSectionRow>
         )}
+        <PanelSectionRow>
+          <Field label="Graphics" description={scan.engine === "unknown" ? undefined : scan.engine_label}>
+            {`${scan.api_label}, ${bits}`}
+          </Field>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <Field label="ReShade" description={reshadeAs}>
+            {status.installed ? status.reshade_version : "Not installed"}
+          </Field>
+        </PanelSectionRow>
+        {status.installed && (
+          <PanelSectionRow>
+            <Field label="RenoDX addon" description={detail.reshade_update ? "A newer ReShade is available. Use Update." : undefined}>
+              {status.addon_file ? "Installed" : "Not installed"}
+            </Field>
+          </PanelSectionRow>
+        )}
+        {detail.loader && (
+          <PanelSectionRow>
+            <Field
+              label={detail.loader.label}
+              description={`Installed in this game and loads ReShade, so both work together. Insert opens its menu, Home opens ReShade.`}
+            />
+          </PanelSectionRow>
+        )}
+        {launchOk === false && (
+          <PanelSectionRow>
+            <Field label="Launch options missing" description={detail.launch_hint} />
+          </PanelSectionRow>
+        )}
+        {status.missing_files?.length ? (
+          <PanelSectionRow>
+            <Field
+              label="Files missing"
+              description={`${status.missing_files.join(", ")} (removed by a game update?). Use Update to restore them.`}
+            />
+          </PanelSectionRow>
+        ) : null}
         {detail.warnings.concat(detail.notes).map((w, i) => (
           <PanelSectionRow key={`w${i}`}>
-            <div style={warnStyle}>⚠ {truncate(w, 400)}</div>
+            <Field label="Note" description={truncate(w, 400)} />
           </PanelSectionRow>
         ))}
+        {match.kind !== "none" && !match.downloadable && (
+          <PanelSectionRow>
+            <Field
+              label="Manual download"
+              description='This mod has no direct download. Get the .addon64 or .addon32 file from its page, then use "Install addon from file" under Advanced options.'
+            />
+          </PanelSectionRow>
+        )}
 
         {!status.installed && (
           <>
             <PanelSectionRow>
               <ButtonItem layout="below" disabled={locked || !detail.dll_name || !match.downloadable} onClick={() => doInstall(true)}>
-                Install ReShade + RenoDX
+                Install ReShade and RenoDX
               </ButtonItem>
             </PanelSectionRow>
             <PanelSectionRow>
@@ -340,7 +346,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           <>
             <PanelSectionRow>
               <ButtonItem layout="below" disabled={locked} onClick={() => run("Update", () => update(appid))}>
-                Update ReShade{status.addon_file && status.addon_kind !== "local" ? " + RenoDX" : ""}
+                Update
               </ButtonItem>
             </PanelSectionRow>
             {!status.addon_file && match.downloadable && (
@@ -370,14 +376,6 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               </ButtonItem>
             </PanelSectionRow>
           </>
-        )}
-        {match.kind !== "none" && !match.downloadable && (
-          <PanelSectionRow>
-            <div style={small}>
-              This mod has no direct download. Download the .addon64/.addon32 from its page, then use "Install addon from file" under
-              Advanced options.
-            </div>
-          </PanelSectionRow>
         )}
         {externalPage && (
           <PanelSectionRow>
@@ -417,9 +415,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             <DropdownItem
               label="ReShade DLL name"
               menuLabel="ReShade DLL name"
-              description={
-                detail.loader ? `Not used: ${detail.loader.label} loads ReShade as ReShade64.dll` : "Applies on the next install/update"
-              }
+              description={detail.loader ? `${detail.loader.label} loads ReShade as ReShade64.dll` : "Applies on the next install or update"}
               disabled={locked || !!detail.loader}
               rgOptions={[
                 { data: "auto", label: `Automatic (${scan.dll_name ?? "none"})` },
@@ -433,11 +429,11 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             <DropdownItem
               label="Install folder"
               menuLabel="Install folder"
-              description="Must be the folder of the game's main .exe"
+              description="Must be the folder of the game's main executable"
               disabled={locked}
               rgOptions={[
-                { data: "auto", label: "Automatic" },
-                ...detail.dir_choices.map((d) => ({ data: d, label: d === "." ? "(game root)" : d })),
+                { data: "auto", label: `Automatic (${scan.target_rel === "." ? "game folder" : scan.target_rel})` },
+                ...detail.dir_choices.map((d) => ({ data: d, label: d === "." ? "Game folder" : d })),
               ]}
               selectedOption={detail.prefs.subpath ?? "auto"}
               onChange={(o) => changePref({ subpath: o.data })}
@@ -445,7 +441,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           </PanelSectionRow>
           <PanelSectionRow>
             <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={doLocalAddon}>
-              Install addon from file…
+              Install addon from file
             </ButtonItem>
           </PanelSectionRow>
           <PanelSectionRow>
@@ -454,7 +450,10 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             </ButtonItem>
           </PanelSectionRow>
           <PanelSectionRow>
-            <div style={small}>{`Game: ${detail.install_path}\nExe: ${scan.exe ?? "?"}`}</div>
+            <Field label="Game folder" description={detail.install_path} />
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <Field label="Executable" description={scan.exe ?? "Not found"} />
           </PanelSectionRow>
         </PanelSection>
       )}

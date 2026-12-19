@@ -33,8 +33,8 @@ Alternatively, copy the unpacked `decky-hdrdeck` folder to `~/homebrew/plugins/`
 ## Use
 
 1. Open the Quick Access Menu (`…` button) → **HDRDeck**.
-2. Pick a game. A game that's running is selected automatically. ★ means a dedicated RenoDX mod, ☆ a generic engine mod, ● already installed.
-3. Press **Install ReShade + RenoDX**, then start the game.
+2. Pick a game. A game that's running is selected automatically. The list is grouped into *Installed*, *RenoDX mod available* and *Other games*.
+3. Press **Install ReShade and RenoDX**, then start the game.
 4. Open the overlay with the **Home** key. Bind Home to a back button in the game's Steam Input layout (Keyboard → Home). RenoDX's settings are in the *Add-ons* tab.
 
 On a Steam Deck OLED, or an external HDR display with HDR turned on in Steam's display settings, turn on **Enable HDR output (DXVK_HDR=1)**. That lets the game and RenoDX output HDR. Games that are already installed then show a **Fix launch options** button.
@@ -46,7 +46,7 @@ The **Advanced options** toggle lets you:
 - pick a different RenoDX mod (any wiki mod, a generic engine mod, or none),
 - force the ReShade DLL name (`dxgi.dll`, `d3d11.dll`, `d3d12.dll`, `d3d9.dll`, `opengl32.dll`, `dinput8.dll`, …),
 - choose a different install folder from the executables that were found,
-- install an `.addon64`/`.addon32` you downloaded yourself. This is for mods that are only on Nexus or Discord: download the file to `~/Downloads` and use **Install addon from file…**.
+- install an `.addon64`/`.addon32` you downloaded yourself. This is for mods that are only on Nexus or Discord: download the file to `~/Downloads` and use **Install addon from file**.
 
 If reshade.me can't be reached, put `ReShade_Setup_X.Y.Z_Addon.exe` into `~/Downloads`. The plugin uses it automatically.
 
@@ -77,6 +77,10 @@ HelixSR's FSR drop-in mode (it only replaces the game's FSR 3.1 file) doesn't ov
 - **Engine.ini tweaks** that the wiki suggests for some Unreal games aren't applied automatically. The wiki notes are shown in the plugin.
 - Only **Steam** games are detected. Heroic and Lutris aren't supported yet.
 - A game update can delete or replace the installed files. The plugin shows when files are missing, and **Update** puts them back.
+
+## UI
+
+The panel only uses the Steam components that Decky exposes (`PanelSection`, `Field`, `ButtonItem`, `ToggleField`, `DropdownItem`, `ProgressBarWithInfo`, `ConfirmModal`), with no custom styles, colours or symbols, so it looks and behaves like the rest of the Quick Access Menu.
 
 ## Develop
 
