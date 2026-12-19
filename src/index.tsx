@@ -235,6 +235,7 @@ function Content() {
           <>
             <PanelSectionRow>
               <DropdownItem
+                layout="below"
                 label={`${visible.length} game${visible.length === 1 ? "" : "s"}`}
                 menuLabel="Select a game"
                 strDefaultLabel="Select a game"

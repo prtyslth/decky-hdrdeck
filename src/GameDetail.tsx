@@ -29,6 +29,10 @@ import { applyLaunchOptions, clearLaunchOptions, launchOptionsUpToDate } from ".
 
 const TITLE = "HDRDeck";
 let cachedModChoices: { data: string; label: string }[] | null = null;
+// Steam re-creates the Quick Access panel when a dropdown menu opens or the
+// menu is reopened; keep what the user sees outside the component.
+let advancedOpen = false;
+const cachedDetails = new Map<number, Detail>();
 
 /** Called when the mod list was refreshed, so the "RenoDX mod" dropdown is rebuilt. */
 export function invalidateModChoices() {
@@ -70,9 +74,17 @@ interface Props {
 }
 
 export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, refresh, onChanged }: Props) {
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [detail, setDetailState] = useState<Detail | null>(cachedDetails.get(appid) ?? null);
   const [error, setError] = useState<string | null>(null);
-  const [advanced, setAdvanced] = useState(false);
+  const [advanced, setAdvancedState] = useState(advancedOpen);
+  const setAdvanced = (open: boolean) => {
+    advancedOpen = open;
+    setAdvancedState(open);
+  };
+  const setDetail = (d: Detail) => {
+    cachedDetails.set(appid, d);
+    setDetailState(d);
+  };
   const [modChoices, setModChoices] = useState(cachedModChoices);
   const [launchOk, setLaunchOk] = useState<boolean | null>(null);
   const alive = useRef(true);
@@ -412,6 +424,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         <PanelSection title="Advanced">
           <PanelSectionRow>
             <DropdownItem
+              layout="below"
               label="RenoDX mod"
               menuLabel="RenoDX mod"
               disabled={locked}
@@ -426,6 +439,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           </PanelSectionRow>
           <PanelSectionRow>
             <DropdownItem
+              layout="below"
               label="ReShade DLL name"
               menuLabel="ReShade DLL name"
               description={detail.loader ? `${detail.loader.label} loads ReShade as ReShade64.dll` : "Applies on the next install or update"}
@@ -440,6 +454,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           </PanelSectionRow>
           <PanelSectionRow>
             <DropdownItem
+              layout="below"
               label="Install folder"
               menuLabel="Install folder"
               description="Must be the folder of the game's main executable"

@@ -113,6 +113,12 @@ try {
 
   step = "advanced";
   await setToggle("Advanced options", true);
+  // Steam re-creates the panel when a dropdown menu opens; simulate that by closing and reopening it.
+  await page.locator("#toggle-qam").click();
+  await qam.waitFor({ state: "detached" });
+  await page.locator("#toggle-qam").click();
+  await section("Advanced").waitFor();
+  check(true, "advanced options stay open when the panel is re-created");
   const modSelect = qam.locator('[data-dropdown="RenoDX mod"] select');
   await modSelect.locator("option", { hasText: "Cyberpunk 2077" }).waitFor({ state: "attached" });
   check((await modSelect.locator("option").count()) > 20, "mod list is offered for manual choice");
