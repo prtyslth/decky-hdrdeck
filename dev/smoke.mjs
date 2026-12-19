@@ -65,6 +65,14 @@ const confirmModal = async (title, okText) => {
   await modal.waitFor();
   await modal.getByRole("button", { name: okText, exact: true }).click();
 };
+// Collapsible sections: a focusable Field with the section's label.
+const expander = (label) => qam.locator(`[data-field="${label}"][role="button"]`);
+const setOpen = async (label, open) => {
+  const visible = { "Advanced options": '[data-dropdown="RenoDX mod"]', Details: '[data-field="Game folder"]', Settings: ".toggle >> text=Set Steam launch options", Updates: "text=Refresh mod list and rescan games", Advanced: "text=Reset all games", Help: '[data-field="In-game menu"]' }[label];
+  const isOpen = (await qam.locator(visible).count()) > 0;
+  if (isOpen !== open) await expander(label).click();
+  await qam.locator(visible).first().waitFor({ state: open ? "visible" : "detached" });
+};
 const state = async () => (await fetch(`${base}/state`)).json();
 const shot = (name) => page.screenshot({ path: path.join(shots, `${name}.png`), fullPage: true });
 
@@ -77,9 +85,12 @@ try {
   check(labels.every((l) => !/[★☆●◐✅🚧⚠]/u.test(l)), "game names are plain, no symbols");
   const groupOf = (name) => page.evaluate((n) => [...document.querySelectorAll("#qam optgroup")].find((g) => [...g.children].some((o) => o.textContent === n))?.label, name);
   check((await groupOf("ELDEN RING")) === "RenoDX mod available" && (await groupOf("DOOM Eternal")) === "Other games", "games are grouped by mod availability");
+  check((await groupOf("Cyberpunk 2077")) === "Other mods installed", "games with other mods get their own group");
   check(!labels.some((l) => /Hades|Proton/.test(l)), "native Linux games and Proton are hidden");
-  await section("Settings").getByText("mods").first().waitFor();
-  check((await section("Settings").innerText()).includes("Latest version: 6.6.2"), "latest ReShade version is shown");
+  check(!(await qam.locator('[data-field="Set Steam launch options"], .toggle', { hasText: "Set Steam launch options" }).count()), "settings start collapsed");
+  await section("HDRDeck").getByText("RenoDX mods").first().waitFor();
+  await setOpen("Updates", true);
+  check((await section("HDRDeck").innerText()).includes("Latest version: 6.6.2"), "latest ReShade version is shown");
   await shot("1-open");
 
   step = "details";
@@ -87,37 +98,43 @@ try {
   await button("Install ReShade and RenoDX").waitFor();
   let text = await section("ELDEN RING").innerText();
   check(text.includes("RenoDX mod") && text.includes("ELDEN RING") && !/[✅🚧⚠★]/u.test(text), "matched mod is shown, without symbols");
-  check(text.includes("DX12, 64-bit") && text.includes("Will be installed as dxgi.dll"), "detected API, bitness and DLL name are shown");
+  check(text.includes("Will be installed as dxgi.dll") && !text.includes("DX12, 64-bit"), "DLL name is shown, details are collapsed");
+  await setOpen("Details", true);
+  check((await section("ELDEN RING").innerText()).includes("DX12, 64-bit"), "detected API and bitness are in Details");
+  await setOpen("Details", false);
   check(text.includes("Anti-cheat detected"), "anti-cheat warning is shown");
 
   step = "install";
   await button("Install ReShade and RenoDX").click();
-  await confirmModal("Existing files found", "Continue");
+  await confirmModal("Existing files found", "Move to backup");
   await confirmModal("Anti-cheat detected", "Install anyway");
   await qam.locator(".progress").waitFor();
   check(await button("Install ReShade only").isDisabled(), "buttons are locked while installing");
+  check(await qam.locator('.progress[data-layout="below"]').count() === await qam.locator(".progress").count(), "progress bars span the full width");
   await shot("2-installing");
   await waitToast("ELDEN RING: ReShade 6.6.2 as dxgi.dll + renodx-");
   await button("Uninstall").waitFor();
-  check((await launchOptions())[ELDEN] === 'WINEDLLOVERRIDES="dxgi=n,b" %command%', "launch options were set");
+  check(((await launchOptions())[ELDEN] ?? "") === "", "no launch options for dxgi.dll: Proton loads it by itself");
   text = await section("ELDEN RING").innerText();
   check(text.includes("6.6.2") && text.includes("Installed as dxgi.dll") && !text.includes("Launch options missing"), "installed state is shown");
-  await page.waitForFunction(() => [...document.querySelectorAll("#qam optgroup")].some((g) => g.label === "Installed" && [...g.children].some((o) => o.textContent === "ELDEN RING")));
+  await page.waitForFunction(() => [...document.querySelectorAll("#qam optgroup")].some((g) => g.label === "Installed by HDRDeck" && [...g.children].some((o) => o.textContent === "ELDEN RING")));
   check(true, "game list puts the game under Installed");
   const gameDir = path.join((await state()).home, ".local/share/Steam/steamapps/common/ELDEN RING/Game");
   check(existsSync(path.join(gameDir, "ReShade.ini")), "files are in the game folder");
   await shot("3-installed");
 
   step = "settings";
-  check(!(await section("Settings").innerText()).includes("HDR"), "there is no HDR toggle: Steam sets DXVK_HDR itself");
+  await setOpen("Settings", true);
+  check(!(await section("HDRDeck").innerText()).includes("DXVK_HDR"), "there is no HDR toggle: Steam sets DXVK_HDR itself");
+  await setOpen("Settings", false);
 
   step = "advanced";
-  await setToggle("Advanced options", true);
+  await setOpen("Advanced options", true);
   // Steam re-creates the panel when a dropdown menu opens; simulate that by closing and reopening it.
   await page.locator("#toggle-qam").click();
   await qam.waitFor({ state: "detached" });
   await page.locator("#toggle-qam").click();
-  await section("Advanced").waitFor();
+  await qam.locator('[data-dropdown="RenoDX mod"]').waitFor();
   check(true, "advanced options stay open when the panel is re-created");
   const modSelect = qam.locator('[data-dropdown="RenoDX mod"] select');
   await modSelect.locator("option", { hasText: "Cyberpunk 2077" }).waitFor({ state: "attached" });
@@ -126,12 +143,12 @@ try {
   await section("ELDEN RING").getByText("None found").waitFor();
   check(true, "manual mod choice is applied");
   await modSelect.selectOption({ label: "Automatic" });
-  await section("ELDEN RING").getByText("Matched by exact name").waitFor();
+  await section("ELDEN RING").getByText("Found by the game's name").waitFor();
   await page.evaluate((file) => (window.__pickFile = file), path.join((await state()).home, "Downloads/renodx-custom.addon64"));
   await button("Install addon from file").click();
   await waitToast("renodx-custom.addon64");
   check(existsSync(path.join(gameDir, "renodx-custom.addon64")), "addon from a file was installed");
-  await setToggle("Advanced options", false);
+  await setOpen("Advanced options", false);
 
   step = "reopen while busy";
   await selectGame("Lies of P");
@@ -146,10 +163,17 @@ try {
   await shot("4-reopened");
   await waitToast("Lies of P: ReShade 6.6.2 as dxgi.dll + renodx-ue-extended.addon64");
   await button("Uninstall").waitFor();
-  check((await launchOptions())[LIES] === 'WINEDLLOVERRIDES="dxgi=n,b" %command%', "launch options were set although the menu was closed");
+  check(!(await section("Lies of P").innerText()).includes("Launch options missing"), "install finished although the menu was closed");
   check(!(await button("Uninstall").isDisabled()), "buttons unlock when the install is done");
   text = await section("Lies of P").innerText();
-  check(text.includes("In-game HDR") && text.includes("HDR must be off in the game's settings"), "the in-game HDR setting the mod needs is shown");
+  check(text.includes("Turn HDR off in the game's display settings"), "the in-game HDR setting the mod needs is shown");
+  const hdrSelect = qam.locator('[data-dropdown="In-game HDR"] select');
+  check((await hdrSelect.locator("option:checked").textContent()) === "Automatic (Off)", "Automatic HDR setting says what it means");
+  await hdrSelect.selectOption({ label: "On: RenoDX improves the game's HDR" });
+  await section("Lies of P").getByText("Turn HDR on in the game's display settings").waitFor();
+  const liesIni = readFileSync(path.join((await state()).installs[LIES].target_dir, "ReShade.ini"), "utf8");
+  check(/Set_Path\s*=\s*0/.test(liesIni), "choosing On writes the mod's setting right away");
+  await hdrSelect.selectOption({ label: "Automatic (On)" }).catch(() => hdrSelect.selectOption({ index: 0 }));
 
   step = "helixsr";
   const CP = 1091500;
@@ -157,7 +181,10 @@ try {
   await section("Cyberpunk 2077").getByText("loaded by HelixSR Scaler", { exact: false }).first().waitFor();
   text = await section("Cyberpunk 2077").innerText();
   check(text.includes("Will be installed as ReShade64.dll, loaded by HelixSR Scaler"), "HelixSR Scaler is detected and will load ReShade");
-  check(text.includes("Insert opens its menu, Home opens ReShade"), "hotkeys of both menus are explained");
+  check(text.includes("Other mods in this game") && text.includes("HelixSR"), "other mods are listed");
+  await setOpen("Details", true);
+  check((await section("Cyberpunk 2077").innerText()).includes("Insert opens its menu, Home opens ReShade"), "hotkeys of both menus are explained");
+  await setOpen("Details", false);
   await button("Install ReShade and RenoDX").click(); // no "existing DLL" dialog: HelixSR's dxgi.dll stays
   await waitToast("Cyberpunk 2077: ReShade 6.6.2 as ReShade64.dll + renodx-");
   await button("Uninstall").waitFor();
@@ -173,12 +200,27 @@ try {
   check(readFileSync(path.join(cpDir, "OptiScaler.ini"), "utf8").includes("LoadReshade=auto"), "uninstall puts OptiScaler.ini back");
   check(existsSync(path.join(cpDir, "dxgi.dll")) && existsSync(path.join(cpDir, "HelixSR/helixsr.dll")), "HelixSR is still installed");
 
+  step = "reset game";
+  await button("Reset game to original state").click();
+  await confirmModal("Reset game to original state", "Reset");
+  await waitToast("Steam is verifying the game files");
+  check(!existsSync(path.join(cpDir, "dxgi.dll")) && !existsSync(path.join(cpDir, "HelixSR")) && !existsSync(path.join(cpDir, "OptiScaler.ini")), "reset removed HelixSR Scaler");
+  check((await page.evaluate(() => window.__verified ?? [])).includes(CP), "Steam was asked to verify the game");
+  await section("Cyberpunk 2077").getByText("Other mods in this game").waitFor({ state: "detached" });
+  await setOpen("Advanced options", true);
+  await button("Delete backups").click();
+  await confirmModal("Delete backups", "Delete");
+  await waitToast("Deleted");
+  await button("Delete backups").waitFor({ state: "detached" });
+  check(true, "backups of a game can be deleted");
+  await setOpen("Advanced options", false);
+
   step = "unsupported";
   await selectGame("DOOM Eternal");
   await section("DOOM Eternal").getByText("Vulkan only").waitFor();
   check(await button("Install ReShade only").isDisabled(), "Vulkan-only game cannot be installed to");
   await selectGame("Baldur's Gate 3");
-  await section("Baldur's Gate 3").getByText("DX11 + Vulkan").waitFor();
+  await section("Baldur's Gate 3").getByText("Will be installed as", { exact: false }).first().waitFor();
   check(!(await button("Install ReShade only").isDisabled()), "game with a DirectX and a Vulkan exe is supported");
 
   step = "uninstall";
@@ -196,6 +238,15 @@ try {
   await button("Update all installed games").click();
   await waitToast("Updated 1 game");
   check(true, "update all works");
+
+  step = "reset all";
+  await setOpen("Advanced", true);
+  await button("Reset all games").click();
+  await confirmModal("Reset all games", "Reset all");
+  await waitToast("Reset ");
+  check(readFileSync(path.join(gameDir, "dxgi.dll")).includes("some other mod"), "reset all leaves files of unknown origin alone");
+  check(Object.keys((await state()).installs).length === 0, "reset all removed every HDRDeck install");
+  await shot("7-reset-all");
 
   step = "errors";
   check(problems.length === 0, `no browser errors (${problems.join("; ") || "none"})`);

@@ -10,14 +10,14 @@ from typing import Any, Dict, List, Optional
 
 import decky
 
-from hdrdeck import gameinfo, ini, launchopts, steam
+from hdrdeck import cleanup, gameinfo, ini, launchopts, steam
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
 from hdrdeck.renodx import CatalogStore, match_game
 from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
 from hdrdeck.util import find_case_insensitive, load_json, save_json
 
-SCAN_VERSION = 5
+SCAN_VERSION = 6
 RESHADE_CHECK_TTL = 6 * 3600
 # Earlier versions could add DXVK_HDR=1; Steam sets it itself when HDR is on.
 LEGACY_ENV = ("DXVK_HDR",)
@@ -27,6 +27,11 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "show_all_games": False,
 }
 # Names ReShade exports entry points for (there is no d3d8 proxy).
+# Proton installs these as native DLLs (DXVK, VKD3D-Proton), and Windows load
+# order finds the game folder's copy first: ReShade under these names loads
+# without a WINEDLLOVERRIDES entry. Other names (dinput8, opengl32, winmm, ...)
+# are Wine built-ins and need "=n,b". So does everything under WineD3D.
+PROTON_NATIVE_DLLS = {"dxgi", "d3d8", "d3d9", "d3d10core", "d3d11", "d3d12", "d3d12core"}
 DLL_CHOICES = ["dxgi.dll", "d3d11.dll", "d3d12.dll", "d3d10.dll", "d3d9.dll", "opengl32.dll", "dinput8.dll"]
 
 
@@ -176,14 +181,39 @@ class Plugin:
                 return _scan_from_dict(cached["scan"])
             except (TypeError, KeyError):
                 pass
-        scan = await self._run(
-            lambda: gameinfo.scan_game(
+        def work() -> gameinfo.GameScan:
+            result = gameinfo.scan_game(
                 app.install_path, app.name, app.installdir, inputs["subpath"], inputs["api"], inputs["bits"]
             )
-        )
+            result.mods = [f.to_dict() for f in cleanup.find_mods(app.install_path, self._mod_dirs(app, result))]
+            return result
+
+        scan = await self._run(work)
         self.scan_cache[str(app.appid)] = {"key": key, "scan": scan.to_dict(), "mtime": _mtime(scan.target_dir)}
         self._scan_dirty = True
         return scan
+
+    @staticmethod
+    def _mod_dirs(app: steam.SteamApp, scan: gameinfo.GameScan) -> List[str]:
+        """Folders mod tools are looked for in: the install folder and those of the game's executables."""
+        dirs = [scan.target_dir] if scan.target_dir else []
+        dirs += [os.path.join(app.install_path, os.path.dirname(c.rel)) for c in scan.candidates]
+        return dirs
+
+    def _other_mods(self, app: steam.SteamApp, scan: gameinfo.GameScan) -> List[Dict[str, Any]]:
+        """Mod files in the game that HDRDeck did not install."""
+        rec = self.installer.record(app.appid) or {}
+        ours = set()
+        if rec.get("target_dir"):
+            def rel(name: str) -> str:
+                return os.path.relpath(os.path.join(rec["target_dir"], name), app.install_path).replace(os.sep, "/").lower()
+
+            for name in cleanup.NAMED_FILES["ReShade"]:
+                ours.add(rel(name))
+            for name in ((rec.get("reshade") or {}).get("file"), (rec.get("addon") or {}).get("file"), (rec.get("ini") or {}).get("file")):
+                if name:
+                    ours.add(rel(name))
+        return [m for m in scan.mods if m["rel"].lower() not in ours]
 
     def _context(self, app: steam.SteamApp, scan: gameinfo.GameScan) -> GameContext:
         ov = self.catalog.overrides
@@ -220,6 +250,7 @@ class Plugin:
             "mod_downloadable": ctx.match.downloadable,
             "installed": bool(rec),
             "addon_installed": bool(rec.get("addon")),
+            "other_mods": cleanup.tools(cleanup.ModFile(**m) for m in self._other_mods(app, scan)),
         }
 
     # ------------------------------------------------------------ lifecycle
@@ -245,6 +276,7 @@ class Plugin:
             "reshade": {"cached": self.reshade.cached_versions(), "latest": self.latest_reshade},
             "downloads_dir": self.downloads_dir,
             "installed_count": len(self.installer.state),
+            "backups": self.installer.backup_info(),
             "busy": (self.busy or "Working…") if self.lock.locked() else None,
         }
 
@@ -308,6 +340,8 @@ class Plugin:
         if dll_name:
             moves_reshade |= {name for name in foreign if name.lower() == dll_name.lower()}
         moves_addons = gameinfo.renodx_addons(scan.target_dir, [status["addon_file"]] if status.get("addon_file") else [])
+        if self._prefs(app.appid).get("mod_choice") == "keep":
+            moves_addons = []  # the user keeps their own RenoDX mod
         latest = self.latest_reshade
         return {
             "appid": app.appid,
@@ -333,7 +367,11 @@ class Plugin:
             "will_move": {"reshade": sorted(moves_reshade), "addons": moves_addons},
             "dir_choices": sorted({os.path.dirname(c.rel) or "." for c in scan.candidates}),
             "launch_hint": self._launch_options(app.appid, "", None, commit=False)["options"] if status.get("installed") else "",
-            "hdr": self._hdr_info(app, ctx),
+            "hdr": self._sync_hdr_path(app, ctx),
+            # Files of other mod tools, and everything "Reset game" would remove.
+            "other_mods": self._other_mods(app, scan),
+            "reset_files": scan.mods,
+            "backups": self.installer.backup_info(app.appid),
         }
 
     async def set_game_prefs(self, appid: int, prefs: Dict[str, Any]) -> Dict[str, Any]:
@@ -395,19 +433,32 @@ class Plugin:
                 self._save_scan_cache()
                 self.busy = None
 
-    async def install(self, appid: int, renodx: bool = True, local_addon: Optional[str] = None) -> Dict[str, Any]:
-        opts = InstallOptions(reshade=True, renodx=bool(renodx or local_addon), local_addon=local_addon or None)
+    async def install(
+        self, appid: int, renodx: bool = True, local_addon: Optional[str] = None, discard: bool = False
+    ) -> Dict[str, Any]:
+        opts = InstallOptions(
+            reshade=True, renodx=bool(renodx or local_addon), local_addon=local_addon or None, discard_conflicts=bool(discard)
+        )
         return await self._do_install(int(appid), opts)
 
-    async def install_addon_only(self, appid: int, local_addon: Optional[str] = None) -> Dict[str, Any]:
-        return await self._do_install(int(appid), InstallOptions(reshade=False, renodx=True, local_addon=local_addon or None))
+    async def install_addon_only(self, appid: int, local_addon: Optional[str] = None, discard: bool = False) -> Dict[str, Any]:
+        opts = InstallOptions(reshade=False, renodx=True, local_addon=local_addon or None, discard_conflicts=bool(discard))
+        return await self._do_install(int(appid), opts)
 
-    async def update(self, appid: int) -> Dict[str, Any]:
+    async def update(self, appid: int, discard: bool = False) -> Dict[str, Any]:
         status = self.installer.status(int(appid))
         if not status.get("installed"):
             return {"ok": False, "error": "Not installed"}
         keep_addon = bool(status.get("addon_file")) and status.get("addon_kind") != "local"
-        return await self._do_install(int(appid), InstallOptions(reshade=True, renodx=keep_addon))
+        return await self._do_install(int(appid), InstallOptions(reshade=True, renodx=keep_addon, discard_conflicts=bool(discard)))
+
+    async def delete_backups(self, appid: Optional[int] = None) -> Dict[str, Any]:
+        """Deletes backed-up files of other installs and files removed by "Reset game"."""
+        if self.lock.locked():
+            return {"ok": False, "error": "Busy, try again in a moment"}
+        async with self.lock:
+            info = await self._run(self.installer.delete_backups, None if appid is None else int(appid))
+            return {"ok": True, **info}
 
     async def update_all(self) -> Dict[str, Any]:
         """Updates ReShade and the downloaded addon of every game that is still installed."""
@@ -440,6 +491,72 @@ class Plugin:
             except Exception as err:
                 decky.logger.exception("Uninstall failed")
                 return {"ok": False, "error": f"Unexpected error: {err}"}
+
+    async def reset_game(self, appid: int) -> Dict[str, Any]:
+        """Removes HDRDeck's install and every other mod tool found in the game.
+
+        Files are moved to <data>/reset/<appid>/<time>/, not deleted. The
+        frontend cleans the launch options and asks Steam to verify the game
+        files, which puts back anything a tool replaced.
+        """
+        if self.lock.locked():
+            return {"ok": False, "error": "Busy, try again in a moment"}
+        async with self.lock:
+            self.busy = "Resetting game…"
+            try:
+                app = await self._app(appid)
+                launch_dlls: List[str] = []
+                launch_env: List[str] = []
+                removed: List[str] = []
+                restored: List[str] = []
+                if self.installer.record(app.appid):
+                    res = await self.installer.uninstall(app.appid)
+                    removed += res.get("removed") or []
+                    restored += res.get("restored") or []
+                    if res.get("launch_dll"):
+                        launch_dlls.append(res["launch_dll"])
+                    launch_env += res.get("launch_env") or []
+                scan = await self._scan(app, force=True)
+                files = [cleanup.ModFile(**m) for m in scan.mods]
+                result = await self._run(
+                    cleanup.reset, app.install_path, files, os.path.join(self.runtime_dir, "reset", str(app.appid))
+                )
+                removed += result["removed"]
+                restored += result["restored"]
+                launch_dlls += cleanup.dll_stems(result["removed"])
+                await self._scan(app, force=True)
+                return {
+                    "ok": not result["failed"],
+                    "error": ("Could not remove " + ", ".join(result["failed"])) if result["failed"] else None,
+                    "removed": removed,
+                    "restored": restored,
+                    "launch_dlls": sorted({d.lower() for d in launch_dlls}),
+                    "launch_env": launch_env,
+                    "quarantine": result["quarantine"] if result["removed"] else None,
+                }
+            except InstallError as err:
+                return {"ok": False, "error": str(err)}
+            except Exception as err:
+                decky.logger.exception("Reset failed")
+                return {"ok": False, "error": f"Unexpected error: {err}"}
+            finally:
+                self._save_scan_cache()
+                self.busy = None
+
+    async def reset_candidates(self) -> List[Dict[str, Any]]:
+        """Games "Reset all games" would change: HDRDeck installs and games with other mod files."""
+        apps = await self._load_apps()
+        result = []
+        for app in apps:
+            try:
+                scan = await self._scan(app)
+            except Exception as err:
+                decky.logger.warning("Scan of %s failed: %s", app.name, err)
+                continue
+            if scan.mods or self.installer.record(app.appid):
+                result.append({"appid": app.appid, "name": app.name, "files": len(scan.mods)})
+        self._save_scan_cache()
+        return result
 
     async def refresh_catalog(self) -> Dict[str, Any]:
         if self._refreshing():
@@ -478,17 +595,23 @@ class Plugin:
         return ctx.match.generic_id == "ue-extended"
 
     def _hdr_plan(self, app: steam.SteamApp, use_choice: bool = True) -> Dict[str, Any]:
-        """Which "Upgrade Path" the Unreal Engine Extended mod should use, and why."""
+        """Which "Upgrade Path" the Unreal Engine Extended mod should use, and why.
+
+        Automatic is always the mod's own SDR to HDR path (in-game HDR off): a
+        game's own HDR output goes through Proton and gamescope, and RHI's
+        "native HDR" advice is made for Windows (Hogwarts Legacy looks washed
+        out on the Deck that way). RHI's advice is still reported as "rhi".
+        """
         choice = self._prefs(app.appid).get("hdr_path") if use_choice else None
         setup = self.catalog.overrides.ue_extended_setup(app.name)
-        if choice in ("game", "sdr"):
-            settings = {"Set_Path": "0" if choice == "game" else "1"}
-            if setup and setup["path"] == choice:
-                settings = dict(setup["settings"])  # keep RHI's per-game upgrades for the same path
-            return {"path": choice, "source": "you", "settings": settings, "comment": (setup or {}).get("comment", "")}
-        if setup:
-            return {"path": setup["path"], "source": "RHI database", "settings": setup["settings"], "comment": setup["comment"]}
-        return {"path": "sdr", "source": "mod default", "settings": {"Set_Path": "1"}, "comment": ""}
+        rhi = setup["path"] if setup else None
+        comment = (setup or {}).get("comment", "")
+        path = choice if choice in ("game", "sdr") else "sdr"
+        settings = {"Set_Path": "0" if path == "game" else "1"}
+        if setup and setup["path"] == path:
+            settings = dict(setup["settings"])  # keep RHI's per-game upgrades for the same path
+        source = "you" if choice in ("game", "sdr") else ("RHI database" if rhi == "sdr" else "mod default")
+        return {"path": path, "source": source, "settings": settings, "comment": comment, "rhi": rhi}
 
     def _reshade_ini(self, app: steam.SteamApp) -> Optional[str]:
         rec = self.installer.record(app.appid) or {}
@@ -520,6 +643,16 @@ class Plugin:
             return
         self.installer.set_extra(app.appid, "hdr_path_managed", True)
 
+    def _sync_hdr_path(self, app: steam.SteamApp, ctx: GameContext) -> Optional[Dict[str, Any]]:
+        """_hdr_info(), after bringing a managed ReShade.ini in line with the plan
+        (e.g. when what "Automatic" means has changed since the install)."""
+        info = self._hdr_info(app, ctx)
+        rec = self.installer.record(app.appid) or {}
+        if info and rec.get("hdr_path_managed") and info["path"] != info["planned"]:
+            self._apply_hdr_path(app, ctx, fresh=False)
+            info = self._hdr_info(app, ctx)
+        return info
+
     def _hdr_info(self, app: steam.SteamApp, ctx: GameContext) -> Optional[Dict[str, Any]]:
         if not self._uses_ue_extended(app, ctx):
             return None
@@ -538,6 +671,7 @@ class Plugin:
             "comment": plan["comment"],
             "choice": self._prefs(app.appid).get("hdr_path") or "auto",
             "auto": {k: v for k, v in self._hdr_plan(app, use_choice=False).items() if k in ("path", "source")},
+            "rhi": plan["rhi"],
         }
 
     # ---------------------------------------------------- launch options
@@ -554,15 +688,22 @@ class Plugin:
         if not rec:
             return {"options": current, "changed": False}
         launch = rec.get("launch") or {}
+        wined3d = launchopts.has_env(current, "PROTON_USE_WINED3D")
+
+        def needs_override(stem: str) -> bool:
+            return wined3d or stem.lower() not in PROTON_NATIVE_DLLS
+
         if commit and launch.get("dll") and "preexisting" not in launch:
-            self.installer.note_launch_preexisting(int(appid), launchopts.has_override(current, launch["dll"]))
-        need: List[str] = [launch["dll"]] if launch.get("dll") else []
-        keep = {d.lower() for d in need}
+            # An override HDRDeck does not add (because Proton needs none) is not removed on uninstall either.
+            keep_on_uninstall = launchopts.has_override(current, launch["dll"]) or not needs_override(launch["dll"])
+            self.installer.note_launch_preexisting(int(appid), keep_on_uninstall)
+        need: List[str] = [launch["dll"]] if launch.get("dll") and needs_override(launch["dll"]) else []
+        keep = {launch["dll"].lower()} if launch.get("dll") else set()
         loader = rec.get("loader") if rec.get("mode") == "optiscaler" else None
         if loader and loader.get("dll"):
             stem = os.path.splitext(loader["dll"])[0]
             keep.add(stem.lower())
-            if stem.lower() != "dxgi":  # Proton loads a game-folder dxgi.dll without an override
+            if needs_override(stem):
                 need.append(stem)
         opts = current
         if previous_dll and previous_dll.lower() not in keep:
@@ -585,5 +726,6 @@ class Plugin:
     async def launch_options_ok(self, appid: int, current: str) -> bool:
         return not self._launch_options(appid, current, None, commit=False)["changed"]
 
-    async def launch_options_clear(self, current: str, dll: str, env: Optional[List[str]] = None) -> str:
-        return launchopts.remove_overrides(current or "", [dll] if dll else [], env or [])
+    async def launch_options_clear(self, current: str, dll: Any, env: Optional[List[str]] = None) -> str:
+        dlls = [d for d in (dll if isinstance(dll, list) else [dll]) if d]
+        return launchopts.remove_overrides(current or "", dlls, env or [])

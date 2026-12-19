@@ -117,14 +117,16 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         status = detail["status"]
         self.assertEqual((status["reshade_version"], status["dll_name"], status["addon_file"]), ("6.6.2", "dxgi.dll", addon_name))
         self.assertEqual(detail["foreign_proxies"], {})
-        self.assertEqual(detail["launch_hint"], 'WINEDLLOVERRIDES="dxgi=n,b" %command%')
+        self.assertEqual(detail["launch_hint"], "")  # Proton loads a game-folder dxgi.dll by itself
         self.assertTrue((await self.plugin.list_games())[1]["installed"])
 
-        self.assertFalse(await self.plugin.launch_options_ok(1245620, "-skipintro"))
+        self.assertTrue(await self.plugin.launch_options_ok(1245620, "-skipintro"))
         applied = await self.plugin.launch_options_apply(1245620, "-skipintro")
-        self.assertEqual(applied, {"options": 'WINEDLLOVERRIDES="dxgi=n,b" %command% -skipintro', "changed": True})
-        self.assertTrue(await self.plugin.launch_options_ok(1245620, applied["options"]))
-        self.assertFalse((await self.plugin.launch_options_apply(1245620, applied["options"]))["changed"])
+        self.assertEqual(applied, {"options": "-skipintro", "changed": False})
+        # Under WineD3D, dxgi is Wine's built-in and the override is needed.
+        wined3d = await self.plugin.launch_options_apply(1245620, "PROTON_USE_WINED3D=1 %command%")
+        self.assertTrue(launchopts.has_override(wined3d["options"], "dxgi"), wined3d)
+        self.assertFalse(await self.plugin.launch_options_ok(1245620, "PROTON_USE_WINED3D=1 %command%"))
 
         # Update keeps things in place and is idempotent.
         self.assertTrue((await self.plugin.update(1245620))["ok"])
@@ -133,11 +135,11 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         result = await self.plugin.uninstall(1245620)
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["restored"], ["dxgi.dll"])
-        self.assertEqual((result["launch_dll"], result["launch_env"]), ("dxgi", []))
+        self.assertEqual((result["launch_dll"], result["launch_env"]), (None, []))  # HDRDeck added no override
         self.assertEqual(sorted(os.listdir(game_dir)), ["dxgi.dll", "eldenring.exe", "start_protected_game.exe"])
         with open(os.path.join(game_dir, "dxgi.dll"), "rb") as fh:
             self.assertIn(b"some other mod", fh.read())
-        self.assertEqual(await self.plugin.launch_options_clear(applied["options"], "dxgi", []), "-skipintro")
+        self.assertEqual(await self.plugin.launch_options_clear('WINEDLLOVERRIDES="dxgi=n,b" %command% -skipintro', "dxgi", []), "-skipintro")
         self.assertFalse((await self.plugin.uninstall(1245620))["ok"])
 
     async def test_failed_mod_download_leaves_game_untouched(self):
@@ -228,8 +230,10 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(result["previous_launch_dll"], "d3d12")
         self.assertFalse(os.path.exists(os.path.join(game_dir, "d3d12.dll")))
-        applied = await self.plugin.launch_options_apply(1245620, 'WINEDLLOVERRIDES="d3d12=n,b" %command%', "d3d12")
-        self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="dxgi=n,b" %command%')
+        applied = await self.plugin.launch_options_apply(1245620, 'WINEDLLOVERRIDES="d3d12=n,b" %command% -x', "d3d12")
+        self.assertFalse(launchopts.has_override(applied["options"], "d3d12"), applied)  # the old entry goes
+        self.assertFalse(launchopts.has_override(applied["options"], "dxgi"), applied)  # and none is needed
+        self.assertIn("-x", applied["options"])
 
     # -- existing manual installs -----------------------------------------------
     async def test_manual_reshade_under_another_name_is_moved_aside(self):
@@ -281,6 +285,59 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"older nexus build", self.read(os.path.join(game, "renodx-eldenring-nexus.addon64")))
         self.assertIn(b"tool", self.read(os.path.join(game, "renodx-fpslimiter.addon64")))
 
+    async def test_other_mods_and_reset_game(self):
+        game = self.game_dir()
+        os.unlink(os.path.join(game, "dxgi.dll"))
+        write(os.path.join(game, "d3d11.dll"), build_pe(True, dll=True, marker=b"crosire manual"))
+        write(os.path.join(game, "renodx-eldenring-nexus.addon64"), addon(True, b"own"))
+        write(os.path.join(game, "dxvk.conf"), "dxgi.enableHDR = True\n")
+        summary = {g["name"]: g for g in await self.plugin.list_games(True)}["ELDEN RING"]
+        self.assertEqual(summary["other_mods"], ["DXVK", "ReShade", "RenoDX"])
+        detail = await self.plugin.get_game(1245620)
+        self.assertEqual({m["rel"] for m in detail["other_mods"]}, {"Game/d3d11.dll", "Game/renodx-eldenring-nexus.addon64", "Game/dxvk.conf"})
+
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        detail = await self.plugin.get_game(1245620)
+        self.assertEqual([m["rel"] for m in detail["other_mods"]], ["Game/dxvk.conf"])  # HDRDeck's own files are not "other"
+        self.assertGreater(detail["backups"]["files"], 0)
+
+        result = await self.plugin.reset_game(1245620)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["launch_dlls"], ["d3d11", "dxgi"])
+        self.assertIn("d3d11.dll", result["restored"])  # uninstalled first, then removed as a mod
+        self.assertEqual(sorted(os.listdir(game)), ["eldenring.exe", "start_protected_game.exe"])
+        self.assertIsNone(self.plugin.installer.record(1245620))
+        detail = await self.plugin.get_game(1245620)
+        self.assertEqual((detail["other_mods"], detail["reset_files"]), ([], []))
+        self.assertTrue(os.path.isfile(os.path.join(result["quarantine"], "Game", "d3d11.dll")))
+        self.assertEqual([c["name"] for c in await self.plugin.reset_candidates()], [])
+
+        deleted = await self.plugin.delete_backups(1245620)
+        self.assertTrue(deleted["ok"] and deleted["files"] >= 3, deleted)
+        self.assertEqual((await self.plugin.get_game(1245620))["backups"], {"files": 0, "bytes": 0})
+
+    async def test_keep_own_renodx_mod(self):
+        game = self.game_dir()
+        write(os.path.join(game, "renodx-eldenring-nexus.addon64"), addon(True, b"own"))
+        detail = await self.plugin.set_game_prefs(1245620, {"mod_choice": "keep"})
+        self.assertEqual((detail["match"]["kind"], detail["match"]["reason"]), ("none", "keeping your own"))
+        self.assertEqual(detail["will_move"]["addons"], [])
+        self.assertTrue((await self.plugin.install(1245620, False))["ok"])
+        self.assertTrue((await self.plugin.update(1245620))["ok"])
+        self.assertIn(b"own", self.read(os.path.join(game, "renodx-eldenring-nexus.addon64")))
+
+    async def test_conflicting_files_can_be_deleted(self):
+        game = self.game_dir()
+        write(os.path.join(game, "renodx-eldenring-nexus.addon64"), addon(True, b"own"))
+        self.assertTrue((await self.plugin.install(1245620, True, None, True))["ok"])
+        rec = self.plugin.installer.state["1245620"]
+        self.assertEqual((rec["backups"], rec["moved_aside"]), ([], []))
+        self.assertNotIn("renodx-eldenring-nexus.addon64", os.listdir(game))
+        self.assertEqual((await self.plugin.get_overview())["backups"], {"files": 0, "bytes": 0})
+        result = await self.plugin.uninstall(1245620)
+        self.assertEqual(result["restored"], [])
+        self.assertNotIn("dxgi.dll", os.listdir(game))  # "some other mod" was deleted, not backed up
+
     async def test_launch_override_that_existed_before_is_kept(self):
         own = 'WINEDLLOVERRIDES="dxgi=n,b" %command% -windowed'
         self.assertTrue((await self.plugin.install(1245620))["ok"])
@@ -291,13 +348,15 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result["launch_dll"])  # the frontend leaves the launch options alone
 
         # Without a prior override the plugin's own entry is removed again
+        # (dinput8 is a Wine built-in, so ReShade under that name needs one).
+        await self.plugin.set_game_prefs(1245620, {"dll_name": "dinput8.dll"})
         self.assertTrue((await self.plugin.install(1245620))["ok"])
         applied = await self.plugin.launch_options_apply(1245620, "-windowed")
-        self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="dxgi=n,b" %command% -windowed')
+        self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="dinput8=n,b" %command% -windowed')
         self.assertTrue((await self.plugin.update(1245620))["ok"])
         result = await self.plugin.uninstall(1245620)
-        self.assertEqual(result["launch_dll"], "dxgi")
-        self.assertEqual(await self.plugin.launch_options_clear(applied["options"], "dxgi", []), "-windowed")
+        self.assertEqual(result["launch_dll"], "dinput8")
+        self.assertEqual(await self.plugin.launch_options_clear(applied["options"], "dinput8", []), "-windowed")
 
     # -- Unreal Engine Extended: HDR path ------------------------------------------
     def add_hogwarts(self):
@@ -318,20 +377,34 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         target = os.path.join(root, "Phoenix", "Binaries", "Win64")
         detail = await self.plugin.get_game(990080)
         self.assertEqual(detail["match"]["generic_id"], "ue-extended")
-        self.assertEqual((detail["hdr"]["path"], detail["hdr"]["source"]), ("game", "RHI database"))
+        # RHI says "native HDR" (made for Windows); on the Deck Automatic is the SDR to HDR path.
+        hdr = detail["hdr"]
+        self.assertEqual((hdr["path"], hdr["source"], hdr["rhi"]), ("sdr", "mod default", "game"))
         self.assertTrue((await self.plugin.install(990080))["ok"])
-        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "0")  # in-game HDR on
+        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "1")  # in-game HDR off
         hdr = (await self.plugin.get_game(990080))["hdr"]
-        self.assertEqual((hdr["path"], hdr["comment"]), ("game", "Native HDR must be on."))
+        self.assertEqual((hdr["path"], hdr["comment"]), ("sdr", "Native HDR must be on."))
 
-        # The user switches to SDR to HDR: written right away, kept on update
-        detail = await self.plugin.set_game_prefs(990080, {"hdr_path": "sdr"})
-        self.assertEqual((detail["hdr"]["path"], detail["hdr"]["choice"]), ("sdr", "sdr"))
-        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "1")
-        self.assertTrue((await self.plugin.update(990080))["ok"])
-        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "1")
-        await self.plugin.set_game_prefs(990080, {"hdr_path": "auto"})
+        # The user switches to the game's HDR: written right away, kept on update
+        detail = await self.plugin.set_game_prefs(990080, {"hdr_path": "game"})
+        self.assertEqual((detail["hdr"]["path"], detail["hdr"]["choice"]), ("game", "game"))
         self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "0")
+        self.assertTrue((await self.plugin.update(990080))["ok"])
+        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "0")
+        await self.plugin.set_game_prefs(990080, {"hdr_path": "auto"})
+        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "1")
+
+    async def test_managed_hdr_path_follows_a_changed_automatic(self):
+        """Installs made while Automatic followed RHI's "native" advice are switched on the next look."""
+        root = self.add_hogwarts()
+        target = os.path.join(root, "Phoenix", "Binaries", "Win64")
+        self.assertTrue((await self.plugin.install(990080))["ok"])
+        from hdrdeck import ini as ini_mod
+
+        ini_mod.update_file(os.path.join(target, "ReShade.ini"), {"renodx": {"Set_Path": "0"}}, overwrite=True)
+        hdr = (await self.plugin.get_game(990080))["hdr"]
+        self.assertEqual(hdr["path"], "sdr")
+        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "1")
 
     async def test_existing_ue_extended_setup_is_not_changed_on_update(self):
         """An install from before this feature, which the user got working, stays as it is."""
@@ -340,12 +413,12 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await self.plugin.install(990080))["ok"])
         # simulate the older version: nothing written, nothing managed
         self.plugin.installer.state["990080"].pop("hdr_path_managed")
-        write(os.path.join(target, "ReShade.ini"), "[OVERLAY]\nTutorialProgress=4\n")
+        write(os.path.join(target, "ReShade.ini"), "[OVERLAY]\nTutorialProgress=4\n\n[renodx]\nSet_Path=0\n")
         hdr = (await self.plugin.get_game(990080))["hdr"]
-        self.assertEqual((hdr["path"], hdr["source"]), ("sdr", "ReShade.ini"))  # the mod's default, as configured now
+        self.assertEqual((hdr["path"], hdr["source"]), ("game", "ReShade.ini"))  # as the user set it up
         self.assertTrue((await self.plugin.update(990080))["ok"])
-        self.assertIsNone(self.renodx_ini(target).get("renodx", "Set_Path"))
-        self.assertEqual((await self.plugin.get_game(990080))["hdr"]["path"], "sdr")
+        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "0")
+        self.assertEqual((await self.plugin.get_game(990080))["hdr"]["path"], "game")
 
     async def test_no_hdr_row_for_dedicated_mods(self):
         self.assertIsNone((await self.plugin.get_game(1245620))["hdr"])

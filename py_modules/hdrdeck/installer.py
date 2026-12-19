@@ -68,6 +68,8 @@ class InstallOptions:
     renodx: bool = True
     dll_name: Optional[str] = None
     local_addon: Optional[str] = None
+    # Delete files of other installs instead of keeping them as backups.
+    discard_conflicts: bool = False
 
 
 class Installer:
@@ -334,6 +336,7 @@ class Installer:
             rec: Dict[str, Any] = dict(old) if old else {"backups": [], "installed_at": time.time()}
             rec.update({"appid": game.appid, "name": game.name, "root": game.root, "target_dir": target})
             rec["target_rel"] = os.path.relpath(target, game.root) if target != game.root else "."
+            backups_before = len(rec.get("backups") or [])
 
             if opts.reshade and version:
                 dest = os.path.join(target, dll_name)
@@ -426,6 +429,14 @@ class Installer:
         except OSError as err:
             raise InstallError(f"Could not write to the game folder ({err.strerror or err}). Is the disk full or read-only?") from err
         rec["updated_at"] = time.time()
+        if opts.discard_conflicts:
+            # Backed up above so a failed install could put them back; now they can go.
+            fresh = (rec.get("backups") or [])[backups_before:]
+            for entry in fresh:
+                self._remove(entry.get("backup"))
+            rec["backups"] = (rec.get("backups") or [])[:backups_before]
+            gone = {e.get("original") for e in fresh}
+            rec["moved_aside"] = [n for n in rec.get("moved_aside") or [] if n not in gone]
         self.state[str(game.appid)] = rec
         self._save()
         if progress:
@@ -453,6 +464,42 @@ class Installer:
             self.state[str(appid)] = rec
             self._save()
         return moved
+
+    def _backup_dirs(self, appid: Optional[int]) -> List[str]:
+        """Folders with backups of replaced files and files removed by a game reset."""
+        dirs = []
+        for kind in ("backups", "reset"):
+            base = os.path.join(self.data_dir, kind)
+            if appid is None:
+                dirs.append(base)
+            else:
+                dirs.append(os.path.join(base, str(appid)))
+        return [d for d in dirs if os.path.isdir(d)]
+
+    def backup_info(self, appid: Optional[int] = None) -> Dict[str, int]:
+        """{"files": count, "bytes": size} of the backups of one game (or all games)."""
+        files = size = 0
+        for directory in self._backup_dirs(appid):
+            for base, _dirs, names in os.walk(directory):
+                for name in names:
+                    files += 1
+                    try:
+                        size += os.lstat(os.path.join(base, name)).st_size
+                    except OSError:
+                        pass
+        return {"files": files, "bytes": size}
+
+    def delete_backups(self, appid: Optional[int] = None) -> Dict[str, int]:
+        """Deletes the backups of one game (or all games). Uninstall then has nothing to restore."""
+        info = self.backup_info(appid)
+        for directory in self._backup_dirs(appid):
+            shutil.rmtree(directory, ignore_errors=True)
+        for key, rec in self.state.items():
+            if appid is None or key == str(appid):
+                rec["backups"] = []
+                rec["moved_aside"] = []
+        self._save()
+        return info
 
     def set_launch_env(self, appid: int, env: List[str]) -> None:
         """Remembers which environment variables the plugin added to the launch options."""

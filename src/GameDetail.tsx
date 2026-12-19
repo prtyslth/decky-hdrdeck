@@ -7,13 +7,13 @@ import {
   PanelSection,
   PanelSectionRow,
   ProgressBarWithInfo,
-  ToggleField,
   showModal,
 } from "@decky/ui";
 import { openFilePicker, toaster } from "@decky/api";
 import { useEffect, useRef, useState } from "react";
 import {
   ActionResult,
+  deleteBackups,
   GameDetail as Detail,
   Settings,
   getGame,
@@ -26,13 +26,19 @@ import {
   update,
 } from "./backend";
 import { applyLaunchOptions, clearLaunchOptions, launchOptionsUpToDate } from "./launchOptions";
+import { Collapsible } from "./Collapsible";
+import { resetAndVerify } from "./reset";
 
 const TITLE = "HDRDeck";
 let cachedModChoices: { data: string; label: string }[] | null = null;
 // Steam re-creates the Quick Access panel when a dropdown menu opens or the
 // menu is reopened; keep what the user sees outside the component.
-let advancedOpen = false;
 const cachedDetails = new Map<number, Detail>();
+
+/** Forgets the remembered game details, e.g. after every game was reset. */
+export function invalidateDetails() {
+  cachedDetails.clear();
+}
 
 /** Called when the mod list was refreshed, so the "RenoDX mod" dropdown is rebuilt. */
 export function invalidateModChoices() {
@@ -43,8 +49,54 @@ function truncate(text: string, max = 280): string {
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
 }
 
+/** The match reasons the backend reports, as sentences. */
+const MATCH_REASONS: Record<string, string> = {
+  "exact name": "Found by the game's name",
+  "name variant": "Found by the game's name",
+  "edition variant": "Found by the game's name (other edition)",
+  "listed on the wiki": "Listed for this game on the RenoDX wiki",
+  "engine detected": "Generic mod for the game's engine",
+  "RHI name mapping": "Found through RHI's game list",
+  "chosen by you": "Chosen by you",
+  "disabled by you": "Turned off by you",
+  "keeping your own": "You keep the RenoDX mod you installed yourself",
+};
+
 function notify(body: string) {
   toaster.toast({ title: TITLE, body });
+}
+
+export function formatSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(bytes < 100 * 1024 * 1024 ? 1 : 0)} MB`;
+}
+
+/** What to do with files of another install: keep a backup, delete them, or cancel (null). */
+type Conflicts = "backup" | "delete" | null;
+
+function askConflicts(description: string): Promise<Conflicts> {
+  return new Promise((resolve) => {
+    let answered = false;
+    const answer = (value: Conflicts) => {
+      if (answered) return;
+      answered = true;
+      resolve(value);
+    };
+    const modal = showModal(
+      <ConfirmModal
+        strTitle="Existing files found"
+        strDescription={description}
+        strOKButtonText="Move to backup"
+        strMiddleButtonText="Delete them"
+        onOK={() => answer("backup")}
+        onMiddleButton={() => {
+          answer("delete");
+          setTimeout(() => modal?.Close?.(), 0);
+        }}
+        onCancel={() => answer(null)}
+      />,
+    );
+  });
 }
 
 function confirm(title: string, description: string, ok: string): Promise<boolean> {
@@ -76,11 +128,6 @@ interface Props {
 export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, refresh, onChanged }: Props) {
   const [detail, setDetailState] = useState<Detail | null>(cachedDetails.get(appid) ?? null);
   const [error, setError] = useState<string | null>(null);
-  const [advanced, setAdvancedState] = useState(advancedOpen);
-  const setAdvanced = (open: boolean) => {
-    advancedOpen = open;
-    setAdvancedState(open);
-  };
   const setDetail = (d: Detail) => {
     cachedDetails.set(appid, d);
     setDetailState(d);
@@ -114,7 +161,6 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   }, [appid, refresh]);
 
   useEffect(() => {
-    if (!advanced) return;
     if (cachedModChoices) {
       setModChoices(cachedModChoices);
       return;
@@ -125,7 +171,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         if (alive.current) setModChoices(cachedModChoices);
       })
       .catch((e) => console.error("[HDRDeck] get_mod_choices failed", e));
-  }, [advanced, refresh]);
+  }, [refresh]);
 
   if (error) {
     return (
@@ -145,7 +191,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     return (
       <PanelSection title="Game">
         <PanelSectionRow>
-          <ProgressBarWithInfo indeterminate sOperationText="Reading game files…" />
+          <ProgressBarWithInfo layout="below" label="Reading game files…" indeterminate />
         </PanelSectionRow>
       </PanelSection>
     );
@@ -181,25 +227,24 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     }
   };
 
-  /** Asks before files of another install are moved aside. false = the user cancelled. */
-  const confirmMoves = async (includeAddons: boolean): Promise<boolean> => {
+  /** Asks what happens to files of another install. null = the user cancelled. */
+  const confirmMoves = async (includeAddons: boolean): Promise<Conflicts> => {
     const files = [...detail.will_move.reshade, ...(includeAddons ? detail.will_move.addons : [])];
-    if (!files.length) return true;
+    if (!files.length) return "backup";
     const owners = files.map((f) => {
       const kind = detail.foreign_proxies[f];
       if (detail.will_move.addons.includes(f)) return `${f} (another RenoDX mod)`;
       return kind && kind !== "unknown" ? `${f} (${kind})` : f;
     });
-    return confirm(
-      "Existing files found",
+    return askConflicts(
       `${owners.join(", ")} ${files.length === 1 ? "is" : "are"} already in the game folder and would load next to HDRDeck's install. ` +
-        "They will be moved to a backup and put back when you uninstall.",
-      "Continue",
+        "Move them to a backup that is put back when you uninstall, or delete them.",
     );
   };
 
   const doInstall = async (renodx: boolean) => {
-    if (!(await confirmMoves(renodx))) return;
+    const conflicts = await confirmMoves(renodx);
+    if (!conflicts) return;
     if (scan.anticheat.length) {
       const ok = await confirm(
         "Anti-cheat detected",
@@ -208,12 +253,13 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       );
       if (!ok) return;
     }
-    await run("Install", () => install(appid, renodx, null));
+    await run("Install", () => install(appid, renodx, null, conflicts === "delete"));
   };
 
   const doUpdate = async () => {
-    if (!(await confirmMoves(!!status.addon_file && status.addon_kind !== "local"))) return;
-    await run("Update", () => update(appid));
+    const conflicts = await confirmMoves(!!status.addon_file && status.addon_kind !== "local");
+    if (!conflicts) return;
+    await run("Update", () => update(appid, conflicts === "delete"));
   };
 
   const doLocalAddon = async () => {
@@ -224,9 +270,13 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       return; // picker closed
     }
     if (!path) return;
-    if (!(await confirmMoves(true))) return;
+    const conflicts = await confirmMoves(true);
+    if (!conflicts) return;
     const picked = path;
-    await run("Install", () => (status.installed ? installAddonOnly(appid, picked) : install(appid, true, picked)));
+    const discard = conflicts === "delete";
+    await run("Install", () =>
+      status.installed ? installAddonOnly(appid, picked, discard) : install(appid, true, picked, discard),
+    );
   };
 
   const doUninstall = async () => {
@@ -259,6 +309,51 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     }
   };
 
+  const doReset = async () => {
+    const files = detail.reset_files;
+    const ours = status.installed ? ["HDRDeck's ReShade install"] : [];
+    const tools = [...new Set(files.map((f) => f.tool))];
+    const list = [...ours, ...tools].join(", ") || "nothing found";
+    const ok = await confirm(
+      "Reset game to original state",
+      `Removes every mod from ${detail.name}: ${list}. ` +
+        "Removed files are moved to HDRDeck's data folder, not deleted. Then Steam verifies the game files, " +
+        "which puts back game files a mod replaced. Settings you made in those mods are lost.",
+      "Reset",
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const outcome = await resetAndVerify(appid, settings.manage_launch_options);
+      notify(`${detail.name}: ${outcome.message}`);
+    } catch (e) {
+      notify(`Reset failed: ${e}`);
+    } finally {
+      setBusy(false);
+      await load(true);
+      onChanged();
+    }
+  };
+
+  const doDeleteBackups = async () => {
+    const ok = await confirm(
+      "Delete backups",
+      `Deletes ${detail.backups.files} backed-up file${detail.backups.files === 1 ? "" : "s"} (${formatSize(detail.backups.bytes)}) of ${detail.name}: ` +
+        "files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall can then no longer put them back.",
+      "Delete",
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      const res = await deleteBackups(appid);
+      notify(res.ok ? `Deleted ${res.files} backed-up file${res.files === 1 ? "" : "s"}` : res.error ?? "Could not delete the backups");
+    } finally {
+      setBusy(false);
+      await load();
+      onChanged();
+    }
+  };
+
   const changePref = async (prefs: Record<string, string | null>) => {
     setBusy(true);
     try {
@@ -279,21 +374,195 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   };
 
   const bits = scan.is64 === null ? "unknown bitness" : scan.is64 ? "64-bit" : "32-bit";
-  const modByline = [match.maintainer && `By ${match.maintainer}`, match.status === "wip" && "Work in progress", match.reason && `Matched by ${match.reason}`]
+  const keepOwn = detail.prefs.mod_choice === "keep";
+  const reason = MATCH_REASONS[match.reason] ?? "";
+  const modByline = [match.maintainer && `By ${match.maintainer}`, match.status === "wip" && "Work in progress", reason]
     .filter(Boolean)
     .join(". ");
   const externalPage = match.nexus ?? match.page ?? match.discord;
   const reshadeAs = detail.dll_name
     ? `${status.installed ? "Installed" : "Will be installed"} as ${status.installed ? status.dll_name : detail.dll_name}` +
-      (detail.loader ? `, loaded by ${detail.loader.label}` : "")
+      (detail.loader ? `, loaded by ${detail.loader.label}` : "") +
+      (status.installed ? (status.addon_file ? ` with ${status.addon_file}` : ", without a RenoDX mod") : "")
     : "Not supported for this game";
+  const otherTools = [...new Set(detail.other_mods.map((f) => f.tool))];
+  const otherRenodx = detail.other_mods.filter((f) => f.tool === "RenoDX").map((f) => f.rel.split("/").pop());
+  const canReset = status.installed || detail.reset_files.length > 0;
+  const hdr = detail.hdr;
+  const hdrWord = (path: "game" | "sdr") => (path === "game" ? "On" : "Off");
+  const hdrHelp = hdr
+    ? [
+        hdr.path === "game"
+          ? "Turn HDR on in the game's display settings. RenoDX improves the game's own HDR."
+          : "Turn HDR off in the game's display settings. RenoDX turns the picture into HDR.",
+        hdr.rhi === "game" &&
+          "RHI recommends On for this game on Windows. On the Deck the game's own HDR can look washed out, so Automatic uses Off.",
+        hdr.source === "ReShade.ini" && "Your ReShade.ini says otherwise right now; pick an option to change it.",
+        hdr.comment,
+        "Restart the game after switching.",
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : "";
+  const resetButton = (
+    <PanelSectionRow>
+      <ButtonItem layout="below" disabled={locked || !canReset} onClick={doReset}>
+        Reset game to original state
+      </ButtonItem>
+    </PanelSectionRow>
+  );
 
   return (
-    <>
-      <PanelSection title={truncate(detail.name, 40)}>
+    <PanelSection title={truncate(detail.name, 40)}>
+      <PanelSectionRow>
+        <Field label="RenoDX mod" description={modByline || undefined}>
+          {keepOwn ? "Your own" : match.kind === "none" ? "None found" : match.title}
+        </Field>
+      </PanelSectionRow>
+      <PanelSectionRow>
+        <Field
+          label="ReShade"
+          description={reshadeAs + (detail.reshade_update ? ". A newer ReShade is available, use Update." : "")}
+        >
+          {status.installed ? status.reshade_version : "Not installed"}
+        </Field>
+      </PanelSectionRow>
+      {hdr && (
         <PanelSectionRow>
-          <Field label="RenoDX mod" description={modByline || undefined}>
-            {match.kind === "none" ? "None found" : match.title}
+          <DropdownItem
+            layout="below"
+            label="In-game HDR"
+            menuLabel="In-game HDR setting"
+            description={hdrHelp}
+            disabled={locked}
+            rgOptions={[
+              { data: "auto", label: `Automatic (${hdrWord(hdr.auto.path)})` },
+              { data: "game", label: "On: RenoDX improves the game's HDR" },
+              { data: "sdr", label: "Off: RenoDX makes the HDR" },
+            ]}
+            selectedOption={hdr.choice}
+            onChange={(o) => changePref({ hdr_path: o.data })}
+          />
+        </PanelSectionRow>
+      )}
+      {otherTools.length > 0 && (
+        <PanelSectionRow>
+          <Field
+            label="Other mods in this game"
+            description={
+              `${otherTools.join(", ")}. ` +
+              (otherRenodx.length && !keepOwn
+                ? "Installing a RenoDX mod moves the other one to a backup. To keep using yours, pick \"Keep my own RenoDX mod\" under Advanced options. "
+                : "") +
+              "Reset game removes them."
+            }
+          >
+            {`${detail.other_mods.length} file${detail.other_mods.length === 1 ? "" : "s"}`}
+          </Field>
+        </PanelSectionRow>
+      )}
+      {launchOk === false && (
+        <PanelSectionRow>
+          <Field label="Launch options missing" description={detail.launch_hint} />
+        </PanelSectionRow>
+      )}
+      {status.missing_files?.length ? (
+        <PanelSectionRow>
+          <Field
+            label="Files missing"
+            description={`${status.missing_files.join(", ")} (removed by a game update?). Use Update to restore them.`}
+          />
+        </PanelSectionRow>
+      ) : null}
+      {detail.warnings.map((w, i) => (
+        <PanelSectionRow key={`w${i}`}>
+          <Field label="Note" description={truncate(w, 400)} />
+        </PanelSectionRow>
+      ))}
+      {match.kind !== "none" && !match.downloadable && (
+        <PanelSectionRow>
+          <Field
+            label="Manual download"
+            description='This mod has no direct download. Get the .addon64 or .addon32 file from its page, then use "Install addon from file" under Advanced options.'
+          />
+        </PanelSectionRow>
+      )}
+
+      {!status.installed && (
+        <>
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={locked || !detail.dll_name || !match.downloadable} onClick={() => doInstall(true)}>
+              Install ReShade and RenoDX
+            </ButtonItem>
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={() => doInstall(false)}>
+              Install ReShade only
+            </ButtonItem>
+          </PanelSectionRow>
+        </>
+      )}
+      {status.installed && (
+        <>
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={locked} onClick={doUpdate}>
+              Update
+            </ButtonItem>
+          </PanelSectionRow>
+          {!status.addon_file && match.downloadable && (
+            <PanelSectionRow>
+              <ButtonItem
+                layout="below"
+                disabled={locked}
+                onClick={async () => {
+                  const conflicts = await confirmMoves(true);
+                  if (conflicts) await run("Install", () => installAddonOnly(appid, null, conflicts === "delete"));
+                }}
+              >
+                Add RenoDX mod
+              </ButtonItem>
+            </PanelSectionRow>
+          )}
+          {status.addon_file && (
+            <PanelSectionRow>
+              <ButtonItem layout="below" disabled={locked} onClick={() => run("Remove", () => removeAddon(appid))}>
+                Remove RenoDX mod
+              </ButtonItem>
+            </PanelSectionRow>
+          )}
+          {launchOk === false && (
+            <PanelSectionRow>
+              <ButtonItem layout="below" disabled={locked} onClick={fixLaunchOptions}>
+                Fix launch options
+              </ButtonItem>
+            </PanelSectionRow>
+          )}
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={locked} onClick={doUninstall}>
+              Uninstall
+            </ButtonItem>
+          </PanelSectionRow>
+        </>
+      )}
+      {otherTools.length > 0 && resetButton}
+      {externalPage && (
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            onClick={() => {
+              Navigation.CloseSideMenus();
+              Navigation.NavigateToExternalWeb(externalPage);
+            }}
+          >
+            Open mod page
+          </ButtonItem>
+        </PanelSectionRow>
+      )}
+
+      <Collapsible id="game-details" label="Details">
+        <PanelSectionRow>
+          <Field label="Graphics" description={scan.engine === "unknown" ? undefined : scan.engine_label}>
+            {`${scan.api_label}, ${bits}`}
           </Field>
         </PanelSectionRow>
         {match.notes && (
@@ -301,227 +570,106 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             <Field label="Mod notes" description={truncate(match.notes)} />
           </PanelSectionRow>
         )}
-        <PanelSectionRow>
-          <Field label="Graphics" description={scan.engine === "unknown" ? undefined : scan.engine_label}>
-            {`${scan.api_label}, ${bits}`}
-          </Field>
-        </PanelSectionRow>
-        <PanelSectionRow>
-          <Field label="ReShade" description={reshadeAs}>
-            {status.installed ? status.reshade_version : "Not installed"}
-          </Field>
-        </PanelSectionRow>
-        {status.installed && (
-          <PanelSectionRow>
-            <Field label="RenoDX addon" description={detail.reshade_update ? "A newer ReShade is available. Use Update." : undefined}>
-              {status.addon_file ? "Installed" : "Not installed"}
-            </Field>
-          </PanelSectionRow>
-        )}
-        {detail.hdr && (
-          <PanelSectionRow>
-            <Field
-              label="In-game HDR"
-              description={
-                (detail.hdr.path === "game"
-                  ? "RenoDX uses the game's own HDR output, so HDR must be on in the game's settings."
-                  : "RenoDX turns the game's SDR picture into HDR, so HDR must be off in the game's settings.") +
-                " Restart the game after changing it; switching while playing can crash the game." +
-                (detail.hdr.comment ? ` ${detail.hdr.comment}` : "")
-              }
-            >
-              {detail.hdr.path === "game" ? "On" : "Off"}
-            </Field>
-          </PanelSectionRow>
-        )}
         {detail.loader && (
           <PanelSectionRow>
             <Field
               label={detail.loader.label}
-              description={`Installed in this game and loads ReShade, so both work together. Insert opens its menu, Home opens ReShade.`}
+              description="Installed in this game and loads ReShade, so both work together. Insert opens its menu, Home opens ReShade."
             />
           </PanelSectionRow>
         )}
-        {launchOk === false && (
-          <PanelSectionRow>
-            <Field label="Launch options missing" description={detail.launch_hint} />
-          </PanelSectionRow>
-        )}
-        {status.missing_files?.length ? (
+        {detail.other_mods.length > 0 && (
           <PanelSectionRow>
             <Field
-              label="Files missing"
-              description={`${status.missing_files.join(", ")} (removed by a game update?). Use Update to restore them.`}
+              label="Other mod files"
+              description={truncate(detail.other_mods.map((f) => `${f.rel}${f.is_dir ? "/" : ""} (${f.tool})`).join(", "), 600)}
             />
           </PanelSectionRow>
-        ) : null}
-        {detail.warnings.concat(detail.notes).map((w, i) => (
-          <PanelSectionRow key={`w${i}`}>
-            <Field label="Note" description={truncate(w, 400)} />
+        )}
+        {detail.notes.map((n, i) => (
+          <PanelSectionRow key={`n${i}`}>
+            <Field label="Note" description={truncate(n, 400)} />
           </PanelSectionRow>
         ))}
-        {match.kind !== "none" && !match.downloadable && (
-          <PanelSectionRow>
-            <Field
-              label="Manual download"
-              description='This mod has no direct download. Get the .addon64 or .addon32 file from its page, then use "Install addon from file" under Advanced options.'
-            />
-          </PanelSectionRow>
-        )}
+        <PanelSectionRow>
+          <Field label="Game folder" description={detail.install_path} />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <Field label="Executable" description={scan.exe ?? "Not found"} />
+        </PanelSectionRow>
+      </Collapsible>
 
-        {!status.installed && (
-          <>
-            <PanelSectionRow>
-              <ButtonItem layout="below" disabled={locked || !detail.dll_name || !match.downloadable} onClick={() => doInstall(true)}>
-                Install ReShade and RenoDX
-              </ButtonItem>
-            </PanelSectionRow>
-            <PanelSectionRow>
-              <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={() => doInstall(false)}>
-                Install ReShade only
-              </ButtonItem>
-            </PanelSectionRow>
-          </>
-        )}
-        {status.installed && (
-          <>
-            <PanelSectionRow>
-              <ButtonItem layout="below" disabled={locked} onClick={doUpdate}>
-                Update
-              </ButtonItem>
-            </PanelSectionRow>
-            {!status.addon_file && match.downloadable && (
-              <PanelSectionRow>
-                <ButtonItem layout="below" disabled={locked} onClick={() => run("Install", () => installAddonOnly(appid, null))}>
-                  Add RenoDX mod
-                </ButtonItem>
-              </PanelSectionRow>
-            )}
-            {status.addon_file && (
-              <PanelSectionRow>
-                <ButtonItem layout="below" disabled={locked} onClick={() => run("Remove", () => removeAddon(appid))}>
-                  Remove RenoDX mod
-                </ButtonItem>
-              </PanelSectionRow>
-            )}
-            {launchOk === false && (
-              <PanelSectionRow>
-                <ButtonItem layout="below" disabled={locked} onClick={fixLaunchOptions}>
-                  Fix launch options
-                </ButtonItem>
-              </PanelSectionRow>
-            )}
-            <PanelSectionRow>
-              <ButtonItem layout="below" disabled={locked} onClick={doUninstall}>
-                Uninstall
-              </ButtonItem>
-            </PanelSectionRow>
-          </>
-        )}
-        {externalPage && (
+      <Collapsible id="game-advanced" label="Advanced options">
+        <PanelSectionRow>
+          <DropdownItem
+            layout="below"
+            label="RenoDX mod"
+            menuLabel="RenoDX mod"
+            disabled={locked}
+            rgOptions={[
+              { data: "auto", label: "Automatic" },
+              { data: "none", label: "None (ReShade only)" },
+              ...(otherRenodx.length || keepOwn ? [{ data: "keep", label: "Keep my own RenoDX mod" }] : []),
+              ...(modChoices ?? []),
+            ]}
+            selectedOption={detail.prefs.mod_choice ?? "auto"}
+            onChange={(o) => changePref({ mod_choice: o.data })}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <DropdownItem
+            layout="below"
+            label="ReShade DLL name"
+            menuLabel="ReShade DLL name"
+            description={detail.loader ? `${detail.loader.label} loads ReShade as ReShade64.dll` : "Applies on the next install or update"}
+            disabled={locked || !!detail.loader}
+            rgOptions={[
+              { data: "auto", label: `Automatic (${scan.dll_name ?? "none"})` },
+              ...detail.dll_choices.map((d) => ({ data: d, label: d })),
+            ]}
+            selectedOption={detail.prefs.dll_name ?? "auto"}
+            onChange={(o) => changePref({ dll_name: o.data })}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <DropdownItem
+            layout="below"
+            label="Install folder"
+            menuLabel="Install folder"
+            description="Must be the folder of the game's main executable"
+            disabled={locked}
+            rgOptions={[
+              { data: "auto", label: `Automatic (${scan.target_rel === "." ? "game folder" : scan.target_rel})` },
+              ...detail.dir_choices.map((d) => ({ data: d, label: d === "." ? "Game folder" : d })),
+            ]}
+            selectedOption={detail.prefs.subpath ?? "auto"}
+            onChange={(o) => changePref({ subpath: o.data })}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={doLocalAddon}>
+            Install addon from file
+          </ButtonItem>
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem layout="below" disabled={locked} onClick={() => load(true)}>
+            Rescan game files
+          </ButtonItem>
+        </PanelSectionRow>
+        {otherTools.length === 0 && resetButton}
+        {detail.backups.files > 0 && (
           <PanelSectionRow>
             <ButtonItem
               layout="below"
-              onClick={() => {
-                Navigation.CloseSideMenus();
-                Navigation.NavigateToExternalWeb(externalPage);
-              }}
+              disabled={locked}
+              description={`${detail.backups.files} file${detail.backups.files === 1 ? "" : "s"}, ${formatSize(detail.backups.bytes)}`}
+              onClick={doDeleteBackups}
             >
-              Open mod page
+              Delete backups
             </ButtonItem>
           </PanelSectionRow>
         )}
-        <PanelSectionRow>
-          <ToggleField label="Advanced options" checked={advanced} onChange={setAdvanced} />
-        </PanelSectionRow>
-      </PanelSection>
-
-      {advanced && (
-        <PanelSection title="Advanced">
-          <PanelSectionRow>
-            <DropdownItem
-              layout="below"
-              label="RenoDX mod"
-              menuLabel="RenoDX mod"
-              disabled={locked}
-              rgOptions={[
-                { data: "auto", label: "Automatic" },
-                { data: "none", label: "None (ReShade only)" },
-                ...(modChoices ?? []),
-              ]}
-              selectedOption={detail.prefs.mod_choice ?? "auto"}
-              onChange={(o) => changePref({ mod_choice: o.data })}
-            />
-          </PanelSectionRow>
-          {detail.hdr && (
-            <PanelSectionRow>
-              <DropdownItem
-                layout="below"
-                label="HDR path"
-                menuLabel="HDR path"
-                description="Unreal Engine Extended's Upgrade Path. Applies the next time the game starts."
-                disabled={locked}
-                rgOptions={[
-                  {
-                    data: "auto",
-                    label: `Automatic: ${detail.hdr.auto.path === "game" ? "game's HDR" : "SDR to HDR"} (${detail.hdr.auto.source})`,
-                  },
-                  { data: "game", label: "Game's HDR (in-game HDR on)" },
-                  { data: "sdr", label: "SDR to HDR (in-game HDR off)" },
-                ]}
-                selectedOption={detail.hdr.choice}
-                onChange={(o) => changePref({ hdr_path: o.data })}
-              />
-            </PanelSectionRow>
-          )}
-          <PanelSectionRow>
-            <DropdownItem
-              layout="below"
-              label="ReShade DLL name"
-              menuLabel="ReShade DLL name"
-              description={detail.loader ? `${detail.loader.label} loads ReShade as ReShade64.dll` : "Applies on the next install or update"}
-              disabled={locked || !!detail.loader}
-              rgOptions={[
-                { data: "auto", label: `Automatic (${scan.dll_name ?? "none"})` },
-                ...detail.dll_choices.map((d) => ({ data: d, label: d })),
-              ]}
-              selectedOption={detail.prefs.dll_name ?? "auto"}
-              onChange={(o) => changePref({ dll_name: o.data })}
-            />
-          </PanelSectionRow>
-          <PanelSectionRow>
-            <DropdownItem
-              layout="below"
-              label="Install folder"
-              menuLabel="Install folder"
-              description="Must be the folder of the game's main executable"
-              disabled={locked}
-              rgOptions={[
-                { data: "auto", label: `Automatic (${scan.target_rel === "." ? "game folder" : scan.target_rel})` },
-                ...detail.dir_choices.map((d) => ({ data: d, label: d === "." ? "Game folder" : d })),
-              ]}
-              selectedOption={detail.prefs.subpath ?? "auto"}
-              onChange={(o) => changePref({ subpath: o.data })}
-            />
-          </PanelSectionRow>
-          <PanelSectionRow>
-            <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={doLocalAddon}>
-              Install addon from file
-            </ButtonItem>
-          </PanelSectionRow>
-          <PanelSectionRow>
-            <ButtonItem layout="below" disabled={locked} onClick={() => load(true)}>
-              Rescan game files
-            </ButtonItem>
-          </PanelSectionRow>
-          <PanelSectionRow>
-            <Field label="Game folder" description={detail.install_path} />
-          </PanelSectionRow>
-          <PanelSectionRow>
-            <Field label="Executable" description={scan.exe ?? "Not found"} />
-          </PanelSectionRow>
-        </PanelSection>
-      )}
-    </>
+      </Collapsible>
+    </PanelSection>
   );
 }

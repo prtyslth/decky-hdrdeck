@@ -57,11 +57,11 @@ export async function applyLaunchOptions(appid: number, previousDll?: string | n
   return { ok: true, after: result.options };
 }
 
-/** Removes the plugin's entries again after an uninstall. */
-export async function clearLaunchOptions(appid: number, dll: string, env: string[]): Promise<LaunchOptionChange> {
+/** Removes DLL overrides (and environment variables) again, e.g. after an uninstall. */
+export async function clearLaunchOptions(appid: number, dlls: string | string[], env: string[]): Promise<LaunchOptionChange> {
   const before = await readLaunchOptions(appid);
   if (before === null) return { ok: false, after: null };
-  const next = await launchOptionsClear(before, dll, env);
+  const next = await launchOptionsClear(before, dlls, env);
   if (next !== before && !writeLaunchOptions(appid, next)) return { ok: false, after: null };
   return { ok: true, after: next };
 }
