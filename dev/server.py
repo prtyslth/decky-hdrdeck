@@ -27,7 +27,7 @@ sys.path.insert(0, ROOT)
 
 from helpers import FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer  # noqa: E402
 
-from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, WIKI_URL, parse_wiki  # noqa: E402
+from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL, parse_wiki  # noqa: E402
 from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME  # noqa: E402
 
 MB = 1024 * 1024
@@ -92,6 +92,7 @@ def build_world(base: str, delay: float):
     routes = {
         WIKI_URL: fixture("wiki-Mods.md"),
         RHI_MANIFEST_URL: fixture("rhi-manifest.json"),
+        RHI_UNREAL_URL: fixture("RenoDXdb-unreal.json"),
         RHI_DB_URL: fixture("RenoDXdb.json"),
         RESHADE_HOME: '<a href="/downloads/ReShade_Setup_6.6.2_Addon.exe">',
         DOWNLOAD_URL.format(version="6.6.2"): reshade_installer(),

@@ -109,6 +109,16 @@ export interface GameDetail {
   /** Files of other installs an install/update would move to the backups (restored on uninstall). */
   will_move: { reshade: string[]; addons: string[] };
   dir_choices: string[];
+  /** Unreal Engine Extended only: which HDR setting the game needs. */
+  hdr: {
+    path: "game" | "sdr";
+    planned: "game" | "sdr";
+    source: string;
+    comment: string;
+    choice: "auto" | "game" | "sdr";
+    /** What "Automatic" means for this game. */
+    auto: { path: "game" | "sdr"; source: string };
+  } | null;
   /** Launch options a fresh game would need (shown when they cannot be set automatically). */
   launch_hint: string;
 }

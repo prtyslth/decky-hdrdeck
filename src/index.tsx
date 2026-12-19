@@ -36,6 +36,7 @@ let lastAutoSelected: number | null = null;
 let onlyWithMods = false;
 let cachedGames: GameSummary[] | null = null;
 let cachedOverview: Overview | null = null;
+let actionRunning = false;
 
 interface ProgressEvent {
   appid: number;
@@ -84,9 +85,15 @@ function Content() {
   const [selected, setSelected] = useState<number | null>(lastSelected);
   const [filterMods, setFilterMods] = useState(onlyWithMods);
   /** An action started from this panel is running. */
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyState] = useState(false);
+  // Remembered outside the component: an action keeps running when the panel is
+  // closed or re-created, and the new panel must not offer the buttons meanwhile.
+  const setBusy = (value: boolean) => {
+    actionRunning = value;
+    if (alive.current) setBusyState(value);
+  };
   /** The backend is still busy with an action started before the panel was (re)opened. */
-  const [remoteBusy, setRemoteBusy] = useState(false);
+  const [remoteBusy, setRemoteBusy] = useState(actionRunning);
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [latestReshade, setLatestReshade] = useState<string | null>(cachedOverview?.reshade.latest ?? null);
@@ -170,7 +177,7 @@ function Content() {
     if (!remoteBusy) return;
     const timer = setInterval(async () => {
       const o = await loadOverview();
-      if (o && !o.busy && alive.current) {
+      if (o && !o.busy && !actionRunning && alive.current) {
         setRemoteBusy(false);
         reloadAll();
       }

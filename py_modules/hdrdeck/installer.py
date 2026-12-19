@@ -325,7 +325,12 @@ class Installer:
                 same_folder = os.path.realpath(old["target_dir"]) == os.path.realpath(target)
                 kept_ini = old.get("ini") if same_folder else None
                 await self.uninstall(game.appid, keep_config=same_folder)
-                old = {"backups": [], "installed_at": old.get("installed_at") or time.time(), "ini": kept_ini} if kept_ini else None
+                old = {
+                    "backups": [],
+                    "installed_at": old.get("installed_at") or time.time(),
+                    "ini": kept_ini,
+                    "hdr_path_managed": old.get("hdr_path_managed", False),
+                } if kept_ini else None
             rec: Dict[str, Any] = dict(old) if old else {"backups": [], "installed_at": time.time()}
             rec.update({"appid": game.appid, "name": game.name, "root": game.root, "target_dir": target})
             rec["target_rel"] = os.path.relpath(target, game.root) if target != game.root else "."
@@ -457,6 +462,13 @@ class Installer:
         launch = rec.setdefault("launch", {})
         if sorted(launch.get("env") or []) != sorted(env):
             launch["env"] = sorted(env)
+            self._save()
+
+    def set_extra(self, appid: int, key: str, value: Any) -> None:
+        """Stores a plugin-level flag in the game's record."""
+        rec = self.record(appid)
+        if rec is not None and rec.get(key) != value:
+            rec[key] = value
             self._save()
 
     def note_launch_preexisting(self, appid: int, preexisting: bool) -> None:

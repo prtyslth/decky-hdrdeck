@@ -50,6 +50,15 @@ The **Advanced options** toggle lets you:
 
 If reshade.me can't be reached, put `ReShade_Setup_X.Y.Z_Addon.exe` into `~/Downloads`. The plugin uses it automatically.
 
+### Unreal Engine games (generic RenoDX mod)
+
+Unreal games without their own RenoDX mod get **Unreal Engine Extended**. It works one of two ways, and the game's own HDR setting has to match:
+
+- **Game's HDR** (`Set_Path=0`): the game outputs HDR itself and RenoDX fixes it up. HDR must be **on** in the game.
+- **SDR to HDR** (`Set_Path=1`, the mod's default): RenoDX turns the game's SDR picture into HDR. HDR must be **off** in the game.
+
+HDRDeck picks the way per game from RHI's database (the same setup RHI uses on Windows) and writes it into `ReShade.ini` on install. The game's entry shows **In-game HDR: On/Off** accordingly. You can switch under Advanced options → **HDR path**; it applies the next time the game starts. Restart the game after changing its HDR setting: switching it while playing can crash the game with RenoDX loaded. Installs made before this version keep whatever they are set to now.
+
 ### Existing ReShade, RenoDX or OptiScaler installs
 
 - **ReShade you installed yourself:** a ReShade DLL under any name (`dxgi.dll`, `d3d11.dll`, `dinput8.dll`, …) would otherwise load a second time, so it is moved to a backup after you confirm. Your `ReShade.ini` stays: only missing keys are added, and since HDRDeck didn't create it, uninstall leaves it. Presets and `reshade-shaders` are not touched.

@@ -9,7 +9,7 @@ import unittest
 from helpers import ROOT, FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer, write
 
 from hdrdeck import launchopts, pe
-from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, WIKI_URL
+from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL
 from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME
 
 MB = 1024 * 1024
@@ -47,6 +47,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.http = FakeHttp({
             WIKI_URL: fixture("wiki-Mods.md"),
             RHI_MANIFEST_URL: fixture("rhi-manifest.json"),
+            RHI_UNREAL_URL: fixture("RenoDXdb-unreal.json"),
             RHI_DB_URL: fixture("RenoDXdb.json"),
             RESHADE_HOME: '<a href="/downloads/ReShade_Setup_6.6.2_Addon.exe">',
             DOWNLOAD_URL.format(version="6.6.2"): reshade_installer(),
@@ -297,6 +298,57 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         result = await self.plugin.uninstall(1245620)
         self.assertEqual(result["launch_dll"], "dxgi")
         self.assertEqual(await self.plugin.launch_options_clear(applied["options"], "dxgi", []), "-windowed")
+
+    # -- Unreal Engine Extended: HDR path ------------------------------------------
+    def add_hogwarts(self):
+        libs = os.path.join(self.home, ".local", "share", "Steam")
+        return add_game(libs, 990080, "Hogwarts Legacy", "Hogwarts Legacy", {
+            "Phoenix/Binaries/Win64/HogwartsLegacy.exe": build_pe(True, padding=2 * MB),
+            "Phoenix/Content/Paks/": b"",
+        })
+
+    def renodx_ini(self, game_dir):
+        from hdrdeck import ini as ini_mod
+
+        with open(os.path.join(game_dir, "ReShade.ini"), newline="") as fh:
+            return ini_mod.IniFile(fh.read())
+
+    async def test_ue_extended_hdr_path_from_rhi_database(self):
+        root = self.add_hogwarts()
+        target = os.path.join(root, "Phoenix", "Binaries", "Win64")
+        detail = await self.plugin.get_game(990080)
+        self.assertEqual(detail["match"]["generic_id"], "ue-extended")
+        self.assertEqual((detail["hdr"]["path"], detail["hdr"]["source"]), ("game", "RHI database"))
+        self.assertTrue((await self.plugin.install(990080))["ok"])
+        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "0")  # in-game HDR on
+        hdr = (await self.plugin.get_game(990080))["hdr"]
+        self.assertEqual((hdr["path"], hdr["comment"]), ("game", "Native HDR must be on."))
+
+        # The user switches to SDR to HDR: written right away, kept on update
+        detail = await self.plugin.set_game_prefs(990080, {"hdr_path": "sdr"})
+        self.assertEqual((detail["hdr"]["path"], detail["hdr"]["choice"]), ("sdr", "sdr"))
+        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "1")
+        self.assertTrue((await self.plugin.update(990080))["ok"])
+        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "1")
+        await self.plugin.set_game_prefs(990080, {"hdr_path": "auto"})
+        self.assertEqual(self.renodx_ini(target).get("renodx", "Set_Path"), "0")
+
+    async def test_existing_ue_extended_setup_is_not_changed_on_update(self):
+        """An install from before this feature, which the user got working, stays as it is."""
+        root = self.add_hogwarts()
+        target = os.path.join(root, "Phoenix", "Binaries", "Win64")
+        self.assertTrue((await self.plugin.install(990080))["ok"])
+        # simulate the older version: nothing written, nothing managed
+        self.plugin.installer.state["990080"].pop("hdr_path_managed")
+        write(os.path.join(target, "ReShade.ini"), "[OVERLAY]\nTutorialProgress=4\n")
+        hdr = (await self.plugin.get_game(990080))["hdr"]
+        self.assertEqual((hdr["path"], hdr["source"]), ("sdr", "ReShade.ini"))  # the mod's default, as configured now
+        self.assertTrue((await self.plugin.update(990080))["ok"])
+        self.assertIsNone(self.renodx_ini(target).get("renodx", "Set_Path"))
+        self.assertEqual((await self.plugin.get_game(990080))["hdr"]["path"], "sdr")
+
+    async def test_no_hdr_row_for_dedicated_mods(self):
+        self.assertIsNone((await self.plugin.get_game(1245620))["hdr"])
 
     async def test_local_addon_and_wrong_bitness(self):
         downloads = os.path.join(self.home, "Downloads")

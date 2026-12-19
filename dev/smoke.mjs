@@ -148,6 +148,8 @@ try {
   await button("Uninstall").waitFor();
   check((await launchOptions())[LIES] === 'WINEDLLOVERRIDES="dxgi=n,b" %command%', "launch options were set although the menu was closed");
   check(!(await button("Uninstall").isDisabled()), "buttons unlock when the install is done");
+  text = await section("Lies of P").innerText();
+  check(text.includes("In-game HDR") && text.includes("HDR must be off in the game's settings"), "the in-game HDR setting the mod needs is shown");
 
   step = "helixsr";
   const CP = 1091500;

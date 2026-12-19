@@ -318,6 +318,22 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             </Field>
           </PanelSectionRow>
         )}
+        {detail.hdr && (
+          <PanelSectionRow>
+            <Field
+              label="In-game HDR"
+              description={
+                (detail.hdr.path === "game"
+                  ? "RenoDX uses the game's own HDR output, so HDR must be on in the game's settings."
+                  : "RenoDX turns the game's SDR picture into HDR, so HDR must be off in the game's settings.") +
+                " Restart the game after changing it; switching while playing can crash the game." +
+                (detail.hdr.comment ? ` ${detail.hdr.comment}` : "")
+              }
+            >
+              {detail.hdr.path === "game" ? "On" : "Off"}
+            </Field>
+          </PanelSectionRow>
+        )}
         {detail.loader && (
           <PanelSectionRow>
             <Field
@@ -437,6 +453,27 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               onChange={(o) => changePref({ mod_choice: o.data })}
             />
           </PanelSectionRow>
+          {detail.hdr && (
+            <PanelSectionRow>
+              <DropdownItem
+                layout="below"
+                label="HDR path"
+                menuLabel="HDR path"
+                description="Unreal Engine Extended's Upgrade Path. Applies the next time the game starts."
+                disabled={locked}
+                rgOptions={[
+                  {
+                    data: "auto",
+                    label: `Automatic: ${detail.hdr.auto.path === "game" ? "game's HDR" : "SDR to HDR"} (${detail.hdr.auto.source})`,
+                  },
+                  { data: "game", label: "Game's HDR (in-game HDR on)" },
+                  { data: "sdr", label: "SDR to HDR (in-game HDR off)" },
+                ]}
+                selectedOption={detail.hdr.choice}
+                onChange={(o) => changePref({ hdr_path: o.data })}
+              />
+            </PanelSectionRow>
+          )}
           <PanelSectionRow>
             <DropdownItem
               layout="below"

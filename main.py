@@ -10,12 +10,12 @@ from typing import Any, Dict, List, Optional
 
 import decky
 
-from hdrdeck import gameinfo, launchopts, steam
+from hdrdeck import gameinfo, ini, launchopts, steam
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
 from hdrdeck.renodx import CatalogStore, match_game
 from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
-from hdrdeck.util import load_json, save_json
+from hdrdeck.util import find_case_insensitive, load_json, save_json
 
 SCAN_VERSION = 5
 RESHADE_CHECK_TTL = 6 * 3600
@@ -35,6 +35,10 @@ def _mtime(path: Optional[str]) -> Optional[int]:
         return os.stat(path).st_mtime_ns if path else None
     except OSError:
         return None
+
+
+def _is_ue_extended_file(name: Optional[str]) -> bool:
+    return bool(name) and name.lower().startswith("renodx-ue-extended.")
 
 
 def _scan_from_dict(data: Dict[str, Any]) -> gameinfo.GameScan:
@@ -329,11 +333,12 @@ class Plugin:
             "will_move": {"reshade": sorted(moves_reshade), "addons": moves_addons},
             "dir_choices": sorted({os.path.dirname(c.rel) or "." for c in scan.candidates}),
             "launch_hint": self._launch_options(app.appid, "", None, commit=False)["options"] if status.get("installed") else "",
+            "hdr": self._hdr_info(app, ctx),
         }
 
     async def set_game_prefs(self, appid: int, prefs: Dict[str, Any]) -> Dict[str, Any]:
         current = self._prefs(appid)
-        for key in ("mod_choice", "dll_name", "subpath"):
+        for key in ("mod_choice", "dll_name", "subpath", "hdr_path"):
             if key in (prefs or {}):
                 value = prefs[key]
                 if value in (None, "", "auto"):
@@ -345,6 +350,10 @@ class Plugin:
         else:
             self.settings["games"].pop(str(appid), None)
         self._save_settings()
+        if "hdr_path" in (prefs or {}) and self.installer.record(int(appid)):
+            app = await self._app(appid)
+            scan = await self._scan(app)
+            self._apply_hdr_path(app, self._context(app, scan), fresh=True)  # takes effect on the next game start
         return await self.get_game(appid, rescan="subpath" in (prefs or {}))
 
     async def get_mod_choices(self) -> List[Dict[str, str]]:
@@ -367,7 +376,10 @@ class Plugin:
                 async def progress(message: str, fraction: Optional[float]) -> None:
                     await self._progress(app.appid, message, fraction)
 
+                before = self.installer.record(app.appid) or {}
+                had_ue_extended = _is_ue_extended_file((before.get("addon") or {}).get("file"))
                 result = await self.installer.install(ctx, opts, progress)
+                self._apply_hdr_path(app, ctx, fresh=not had_ue_extended)
                 status = result.get("status") or {}
                 parts = [f"ReShade {status.get('reshade_version')} as {status.get('dll_name')}"]
                 if status.get("addon_file"):
@@ -456,6 +468,77 @@ class Plugin:
                 return {"ok": False, "error": str(err)}
             finally:
                 self.busy = None
+
+    # ----------------------------------------------- Unreal Engine Extended
+    def _uses_ue_extended(self, app: steam.SteamApp, ctx: GameContext) -> bool:
+        rec = self.installer.record(app.appid) or {}
+        addon = rec.get("addon") or {}
+        if addon:
+            return _is_ue_extended_file(addon.get("file"))
+        return ctx.match.generic_id == "ue-extended"
+
+    def _hdr_plan(self, app: steam.SteamApp, use_choice: bool = True) -> Dict[str, Any]:
+        """Which "Upgrade Path" the Unreal Engine Extended mod should use, and why."""
+        choice = self._prefs(app.appid).get("hdr_path") if use_choice else None
+        setup = self.catalog.overrides.ue_extended_setup(app.name)
+        if choice in ("game", "sdr"):
+            settings = {"Set_Path": "0" if choice == "game" else "1"}
+            if setup and setup["path"] == choice:
+                settings = dict(setup["settings"])  # keep RHI's per-game upgrades for the same path
+            return {"path": choice, "source": "you", "settings": settings, "comment": (setup or {}).get("comment", "")}
+        if setup:
+            return {"path": setup["path"], "source": "RHI database", "settings": setup["settings"], "comment": setup["comment"]}
+        return {"path": "sdr", "source": "mod default", "settings": {"Set_Path": "1"}, "comment": ""}
+
+    def _reshade_ini(self, app: steam.SteamApp) -> Optional[str]:
+        rec = self.installer.record(app.appid) or {}
+        if not rec.get("target_dir"):
+            return None
+        name = (rec.get("ini") or {}).get("file") or "ReShade.ini"
+        return find_case_insensitive(rec["target_dir"], name) or os.path.join(rec["target_dir"], name)
+
+    def _apply_hdr_path(self, app: steam.SteamApp, ctx: GameContext, fresh: bool) -> None:
+        """Writes Set_Path (and RHI's upgrades) into [renodx] of ReShade.ini.
+
+        Done when the mod is newly installed, when the user picks a path, and on
+        updates once HDRDeck manages it. An older install that HDRDeck never
+        configured is left as it is, so a setup that works keeps working.
+        """
+        rec = self.installer.record(app.appid)
+        if not rec or not _is_ue_extended_file((rec.get("addon") or {}).get("file")):
+            return
+        if not (fresh or rec.get("hdr_path_managed")):
+            return
+        path = self._reshade_ini(app)
+        if not path:
+            return
+        plan = self._hdr_plan(app)
+        try:
+            ini.update_file(path, {"renodx": plan["settings"]}, overwrite=True)
+        except OSError as err:
+            decky.logger.warning("Could not write the HDR path for %s: %s", app.name, err)
+            return
+        self.installer.set_extra(app.appid, "hdr_path_managed", True)
+
+    def _hdr_info(self, app: steam.SteamApp, ctx: GameContext) -> Optional[Dict[str, Any]]:
+        if not self._uses_ue_extended(app, ctx):
+            return None
+        plan = self._hdr_plan(app)
+        current = None
+        path = self._reshade_ini(app)
+        if path and os.path.isfile(path):
+            with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+                value = ini.IniFile(fh.read()).get("renodx", "Set_Path")
+            # The mod's own default is "SDR to HDR" (1) when the key is not set.
+            current = "game" if (value or "1").strip().startswith("0") else "sdr"
+        return {
+            "path": current or plan["path"],
+            "planned": plan["path"],
+            "source": plan["source"] if current in (None, plan["path"]) else "ReShade.ini",
+            "comment": plan["comment"],
+            "choice": self._prefs(app.appid).get("hdr_path") or "auto",
+            "auto": {k: v for k, v in self._hdr_plan(app, use_choice=False).items() if k in ("path", "source")},
+        }
 
     # ---------------------------------------------------- launch options
     def _launch_options(self, appid: int, current: str, previous_dll: Optional[str], commit: bool) -> Dict[str, Any]:
