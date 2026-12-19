@@ -29,11 +29,12 @@ import { Collapsible } from "./Collapsible";
 import { Progress } from "./Progress";
 import { resetAndVerify } from "./reset";
 
-const TITLE = "HDRDeck";
 let cachedModChoices: { data: string; label: string }[] | null = null;
 // Steam re-creates the Quick Access panel when a dropdown menu opens or the
 // menu is reopened; keep what the user sees outside the component.
 const cachedDetails = new Map<number, Detail>();
+/** The full outcome of the last action per game; toasts only have room for a short line. */
+const lastActions = new Map<number, string>();
 
 /** Forgets the remembered game details, e.g. after every game was reset. */
 export function invalidateDetails() {
@@ -61,10 +62,6 @@ const MATCH_REASONS: Record<string, string> = {
   "disabled by you": "Turned off by you",
   "keeping your own": "You keep the RenoDX mod you installed yourself",
 };
-
-function notify(body: string) {
-  toaster.toast({ title: TITLE, body });
-}
 
 export function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -133,6 +130,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     setDetailState(d);
   };
   const [modChoices, setModChoices] = useState(cachedModChoices);
+  const [lastAction, setLastAction] = useState(lastActions.get(appid) ?? null);
   const [launchOk, setLaunchOk] = useState<boolean | null>(null);
   const alive = useRef(true);
 
@@ -150,6 +148,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       if (!alive.current) return;
       setError(null);
       setDetail(d);
+      // An action started from an earlier panel (closed meanwhile) reports here.
+      setLastAction(lastActions.get(appid) ?? null);
       setLaunchOk(ok);
     } catch (e) {
       if (alive.current) setError(String(e));
@@ -197,27 +197,43 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
 
   const { match, scan, status } = detail;
 
+  /** A short toast titled with the game, and the whole story in the "Last action" row. */
+  const report = (short: string, full?: string) => {
+    lastActions.set(appid, full ?? short);
+    if (alive.current) setLastAction(full ?? short);
+    toaster.toast({ title: truncate(detail.name, 32), body: short });
+  };
+
   /** Runs a backend action, then fixes up launch options and reports the outcome. */
   const run = async (verb: string, action: () => Promise<ActionResult>) => {
     setBusy(true);
     try {
       const res = await action();
       if (!res.ok) {
-        notify(res.error ?? `${verb} failed`);
+        report(`${verb} failed`, res.error ?? `${verb} failed`);
         return;
       }
-      let body = res.message ?? `${verb} complete`;
+      const parts = [res.message ?? `${verb} complete`];
+      let launchProblem = false;
       if (res.status?.installed) {
         if (!settings.manage_launch_options) {
-          if (res.launch_dll) body += ". Launch options were not changed (turned off in settings).";
+          if (res.launch_dll) parts.push("Launch options were not changed (turned off in settings).");
         } else if (!(await applyLaunchOptions(appid, res.previous_launch_dll)).ok) {
-          body += ". Could not set the launch options, see the game's entry for what to add.";
+          parts.push("Could not set the launch options; see below for what to add.");
+          launchProblem = true;
         }
       }
-      (res.warnings ?? []).forEach(notify);
-      notify(body);
+      parts.push(...(res.warnings ?? []));
+      const st = res.status;
+      const short =
+        verb === "Remove"
+          ? "RenoDX mod removed"
+          : st?.installed
+            ? `${verb === "Update" ? "Updated" : "Installed"}: ReShade ${st.reshade_version ?? ""}${st.addon_file ? " + RenoDX" : ""}`
+            : `${verb} complete`;
+      report(launchProblem || res.warnings?.length ? `${short} (see notes)` : short, parts.join(" "));
     } catch (e) {
-      notify(`${verb} failed: ${e}`);
+      report(`${verb} failed`, `${verb} failed: ${e}`);
     } finally {
       setBusy(false);
       await load();
@@ -288,18 +304,22 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     try {
       const res = await uninstall(appid);
       if (!res.ok) {
-        notify(res.error ?? "Uninstall failed");
+        report("Uninstall failed", res.error ?? "Uninstall failed");
         return;
       }
       let body = `Removed ${res.removed?.join(", ") || "files"}`;
       if (res.restored?.length) body += `, restored ${res.restored.join(", ")}`;
+      let short = "Uninstalled";
       if (settings.manage_launch_options && (res.launch_dll || res.launch_env?.length)) {
         const cleared = await clearLaunchOptions(appid, res.launch_dll ?? "", res.launch_env ?? []);
-        if (!cleared.ok) body += ". Could not clean up the launch options.";
+        if (!cleared.ok) {
+          body += ". Could not clean up the launch options.";
+          short = "Uninstalled (see notes)";
+        }
       }
-      notify(body);
+      report(short, body + ".");
     } catch (e) {
-      notify(`Uninstall failed: ${e}`);
+      report("Uninstall failed", `Uninstall failed: ${e}`);
     } finally {
       setBusy(false);
       await load();
@@ -323,9 +343,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     setBusy(true);
     try {
       const outcome = await resetAndVerify(appid, settings.manage_launch_options);
-      notify(`${detail.name}: ${outcome.message}`);
+      report(outcome.ok ? (outcome.verified ? "Reset, Steam verifies the files" : "Reset done") : "Reset incomplete (see notes)", outcome.message + ".");
     } catch (e) {
-      notify(`Reset failed: ${e}`);
+      report("Reset failed", `Reset failed: ${e}`);
     } finally {
       setBusy(false);
       await load(true);
@@ -344,7 +364,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     setBusy(true);
     try {
       const res = await deleteBackups(appid);
-      notify(res.ok ? `Deleted ${res.files} backed-up file${res.files === 1 ? "" : "s"}` : res.error ?? "Could not delete the backups");
+      if (res.ok) report("Backups deleted", `Deleted ${res.files} backed-up file${res.files === 1 ? "" : "s"}.`);
+      else report("Could not delete backups", res.error ?? "Could not delete the backups.");
     } finally {
       setBusy(false);
       await load();
@@ -358,7 +379,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       const next = await setGamePrefs(appid, prefs);
       if (alive.current) setDetail(next);
     } catch (e) {
-      notify(`Could not save: ${e}`);
+      report("Could not save the setting", `Could not save: ${e}`);
     } finally {
       setBusy(false);
       onChanged();
@@ -367,7 +388,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
 
   const fixLaunchOptions = async () => {
     const change = await applyLaunchOptions(appid);
-    notify(change.ok ? `Launch options: ${change.after}` : "Could not read or set the launch options");
+    if (change.ok) report("Launch options fixed", `Launch options are now: ${change.after}`);
+    else report("Could not fix launch options", "Could not read or set the launch options.");
     load();
   };
 
@@ -554,6 +576,12 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           >
             Open mod page
           </ButtonItem>
+        </PanelSectionRow>
+      )}
+
+      {lastAction && (
+        <PanelSectionRow>
+          <Field label="Last action" description={truncate(lastAction, 600)} />
         </PanelSectionRow>
       )}
 

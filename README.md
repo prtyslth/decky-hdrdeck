@@ -92,7 +92,7 @@ When an install finds such files, it asks: **Move to backup** (uninstall puts th
 - OptiScaler and HelixSR Scaler (files HelixSR replaced are put back from its backup), fakenvapi,
 - DXVK, VKD3D-Proton and dgVoodoo DLLs and configs, Special K, ENBSeries, Ultimate ASI Loader and its `.asi` plugins.
 
-A DLL only counts when its contents name the tool, so the game's own DLLs are never touched. Removed files are moved to `~/homebrew/data/decky-hdrdeck/reset/`, not deleted. HDRDeck then removes the launch-option overrides for those DLLs and has Steam verify the game files, which restores anything a mod replaced. **Reset all games** (HDRDeck → Advanced) does this for every game, after a warning. Choose **Mods only**, or **Reset everything** to also clear the launch options and the forced compatibility tool (Proton version) of every installed game, so they all run with Steam's defaults.
+A DLL only counts when its contents name the tool, so the game's own DLLs are never touched. Removed files are moved to `~/homebrew/data/decky-hdrdeck/reset/`, not deleted. HDRDeck then removes the launch-option overrides for those DLLs and has Steam verify the game files, which restores anything a mod replaced. **Reset all games** (HDRDeck → Advanced) opens a list of your games to pick from; games with mods are preselected. Turn on **Also reset Steam settings** to clear the launch options and the forced compatibility tool (Proton version) of the picked games too, so they run with Steam's defaults (the list then shows every installed game).
 
 ### Works with HelixSR and OptiScaler
 
