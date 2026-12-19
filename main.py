@@ -460,7 +460,11 @@ class Plugin:
         if self.lock.locked():
             return {"ok": False, "error": "Busy, try again in a moment"}
         async with self.lock:
-            info = await self._run(self.installer.delete_backups, None if appid is None else int(appid))
+            await self._progress(int(appid or 0), "Deleting backups…")
+            try:
+                info = await self._run(self.installer.delete_backups, None if appid is None else int(appid))
+            finally:
+                self.busy = None
             return {"ok": True, **info}
 
     async def update_all(self) -> Dict[str, Any]:
@@ -505,9 +509,9 @@ class Plugin:
         if self.lock.locked():
             return {"ok": False, "error": "Busy, try again in a moment"}
         async with self.lock:
-            self.busy = "Resetting game…"
             try:
                 app = await self._app(appid)
+                await self._progress(app.appid, f"Resetting {app.name}…")
                 launch_dlls: List[str] = []
                 launch_env: List[str] = []
                 removed: List[str] = []

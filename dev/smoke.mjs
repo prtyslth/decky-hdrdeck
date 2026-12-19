@@ -53,8 +53,15 @@ const setToggle = async (label, on) => {
 };
 const launchOptions = () => page.evaluate(() => window.__launchOptions);
 const toasts = () => page.evaluate(() => window.__toasts ?? []);
+// An outcome is a short toast plus, for details, the "Last action" row.
 const waitToast = async (text) => {
-  await page.waitForFunction((t) => (window.__toasts ?? []).some((b) => b.includes(t)), text, { timeout: 15000 });
+  await page.waitForFunction(
+    (t) =>
+      (window.__toasts ?? []).some((b) => b.includes(t)) ||
+      [...document.querySelectorAll('[data-field="Last action"]')].some((e) => e.textContent.includes(t)),
+    text,
+    { timeout: 15000 },
+  );
 };
 const selectGame = async (name) => {
   const value = await gameSelect.locator("option", { hasText: name }).first().getAttribute("value");
@@ -252,15 +259,44 @@ try {
 
   step = "reset all";
   await setOpen("Advanced", true);
-  await page.evaluate((id) => (window.__launchOptions[id] = "-skipintro"), ELDEN);
+  const resetDialog = page.locator(".modal", { hasText: "Also reset Steam settings" });
+  const dialogToggle = async (label, on) => {
+    const input = resetDialog.locator(".toggle", { hasText: label }).first().locator("input");
+    if ((await input.isChecked()) !== on) await input.click();
+  };
+  // Cancelling, even after Steam re-created the panel behind the dialog, must not leave the panel locked.
   await button("Reset all games").click();
-  await confirmModal("Reset all games", "Reset everything");
-  await waitToast("reset all compatibility tools");
-  check(((await launchOptions())[ELDEN] ?? "") === "", "reset everything clears launch options");
-  check((await page.evaluate(() => window.__compatTools ?? {}))[ELDEN] === "", "reset everything clears the forced compatibility tool");
+  await resetDialog.waitFor();
+  await page.evaluate(() => document.getElementById("toggle-qam").click()); // the dialog covers the page
+  await qam.waitFor({ state: "detached" });
+  await page.evaluate(() => document.getElementById("toggle-qam").click());
+  await resetDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await resetDialog.waitFor({ state: "detached" });
+  await page.waitForTimeout(1500);
+  check(!(await button("Reset all games").isDisabled()) && (await qam.locator(".progress").count()) === 0, "cancelling the dialog leaves nothing locked");
+
+  await page.evaluate((id) => (window.__launchOptions[id] = "-skipintro"), ELDEN);
+  await page.evaluate(() => (window.__launchOptions[19680] = "-dx9"));
+  await button("Reset all games").click();
+  await resetDialog.waitFor();
+  check((await resetDialog.locator(".toggle", { hasText: "Lies of P" }).locator("input").isChecked()), "games with mods are preselected");
+  check((await resetDialog.locator(".toggle", { hasText: "ELDEN RING" }).count()) === 0, "without Steam settings only games with mods are listed");
+  await dialogToggle("Also reset Steam settings", true);
+  await resetDialog.getByRole("button", { name: "Select none", exact: true }).click();
+  await dialogToggle("ELDEN RING", true);
+  await dialogToggle("Lies of P", true);
+  await resetDialog.getByRole("button", { name: "Reset 2 games", exact: true }).click();
+  await waitToast("compatibility tool of 2 games");
+  check(((await launchOptions())[ELDEN] ?? "") === "", "Steam settings reset clears launch options");
+  check((await page.evaluate(() => window.__compatTools ?? {}))[ELDEN] === "", "Steam settings reset clears the forced compatibility tool");
+  check((await launchOptions())[19680] === "-dx9" && (await page.evaluate(() => window.__compatTools ?? {}))[19680] === undefined, "games that were not picked are left alone");
   check(readFileSync(path.join(gameDir, "dxgi.dll")).includes("some other mod"), "reset all leaves files of unknown origin alone");
   check(Object.keys((await state()).installs).length === 0, "reset all removed every HDRDeck install");
   await shot("7-reset-all");
+
+  step = "toasts";
+  const long = (await toasts()).filter((t) => t.length > 42);
+  check(long.length === 0, `toasts fit on one line (${long.join(" | ") || "all short"})`);
 
   step = "errors";
   check(problems.length === 0, `no browser errors (${problems.join("; ") || "none"})`);

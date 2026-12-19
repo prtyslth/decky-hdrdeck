@@ -165,3 +165,29 @@ export const Router = {
     return (window as any).__runningApp;
   },
 };
+
+// Steam's dialog building blocks (used by custom modals).
+export const ModalRoot = ({ children, onCancel, closeModal }: any) => (
+  <div className="modal" role="dialog">
+    {children}
+    <button
+      data-modal="dismiss"
+      hidden
+      onClick={() => {
+        closeModal?.();
+        onCancel?.();
+      }}
+    />
+  </div>
+);
+export const DialogHeader = ({ children }: any) => <h3>{children}</h3>;
+export const DialogBody = ({ children }: any) => <div className="dialog-body">{children}</div>;
+export const DialogBodyText = ({ children }: any) => <p>{children}</p>;
+export const DialogFooter = ({ children }: any) => <div className="dialog-footer">{children}</div>;
+export const DialogButton = ({ children, onClick, disabled }: any) => (
+  <button disabled={!!disabled} onClick={onClick}>
+    {children}
+  </button>
+);
+export const DialogButtonPrimary = DialogButton;
+export const DialogButtonSecondary = DialogButton;

@@ -33,6 +33,7 @@ import { GameDetail, formatSize, invalidateDetails, invalidateModChoices } from 
 import { Collapsible } from "./Collapsible";
 import { Progress } from "./Progress";
 import { resetAndVerify } from "./reset";
+import { ResetAllModal, ResetChoice } from "./ResetAllModal";
 import { copyText } from "./clipboard";
 import { readLaunchOptions } from "./launchOptions";
 
@@ -53,34 +54,17 @@ interface ProgressEvent {
   fraction: number | null;
 }
 
-function notify(body: string) {
-  toaster.toast({ title: TITLE, body });
-}
+/** The full text of the last plugin-wide action whose toast was shortened. */
+let panelLastAction: string | null = null;
+let onPanelLastAction: ((text: string) => void) | null = null;
 
-/** A dialog with two actions; resolves to "ok", "middle" or null (cancelled). */
-function choose(title: string, description: string, ok: string, middle: string): Promise<"ok" | "middle" | null> {
-  return new Promise((resolve) => {
-    let answered = false;
-    const answer = (value: "ok" | "middle" | null) => {
-      if (answered) return;
-      answered = true;
-      resolve(value);
-    };
-    const modal = showModal(
-      <ConfirmModal
-        strTitle={title}
-        strDescription={description}
-        strOKButtonText={ok}
-        strMiddleButtonText={middle}
-        onOK={() => answer("ok")}
-        onMiddleButton={() => {
-          answer("middle");
-          setTimeout(() => modal?.Close?.(), 0);
-        }}
-        onCancel={() => answer(null)}
-      />,
-    );
-  });
+/** Steam shows one line of a toast's body: keep `body` short and pass the details as `full`. */
+function notify(body: string, full?: string) {
+  toaster.toast({ title: TITLE, body });
+  if (full) {
+    panelLastAction = full;
+    onPanelLastAction?.(full);
+  }
 }
 
 /** Back to Steam's defaults: no launch options, no forced compatibility tool. */
@@ -100,7 +84,8 @@ async function resetSteamSettings(appid: number): Promise<boolean> {
 }
 
 async function copyInstallUrl(url: string) {
-  notify((await copyText(url)) ? "Install URL copied" : `Could not copy. The URL is ${url}`);
+  if (await copyText(url)) notify("Install URL copied");
+  else notify("Could not copy the URL", `Could not copy. The install URL is ${url}`);
 }
 
 function confirm(title: string, description: string, ok: string): Promise<boolean> {
@@ -169,6 +154,7 @@ function Content() {
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [latestReshade, setLatestReshade] = useState<string | null>(cachedOverview?.reshade.latest ?? null);
   const [refresh, setRefresh] = useState(0);
+  const [lastAction, setLastAction] = useState(panelLastAction);
   const alive = useRef(true);
 
   const select = (appid: number | null) => {
@@ -222,6 +208,7 @@ function Content() {
 
   useEffect(() => {
     alive.current = true;
+    onPanelLastAction = setLastAction;
     const onProgress = addEventListener<[ProgressEvent]>("hdrdeck_progress", (event) => setProgress(event));
     // The backend refreshed the mod list in the background.
     const onCatalog = addEventListener<[unknown]>("hdrdeck_catalog", () => {
@@ -240,6 +227,7 @@ function Content() {
       .catch(() => undefined);
     return () => {
       alive.current = false;
+      if (onPanelLastAction === setLastAction) onPanelLastAction = null;
       removeEventListener("hdrdeck_progress", onProgress);
       removeEventListener("hdrdeck_catalog", onCatalog);
     };
@@ -278,7 +266,9 @@ function Content() {
     } catch (e) {
       notify(`Failed: ${e}`);
     } finally {
-      if (alive.current) setBusy(false);
+      // Always: the panel may have been re-created meanwhile (e.g. while a
+      // dialog was open), and the lock is shared through `actionRunning`.
+      setBusy(false);
     }
   };
 
@@ -294,48 +284,47 @@ function Content() {
     }
   };
 
-  const resetAll = () =>
-    guarded(async () => {
-      const games = await resetCandidates();
-      const modded = games.filter((g) => g.modded);
-      const plural = (n: number) => `${n} game${n === 1 ? "" : "s"}`;
-      const names = modded.map((g) => g.name);
-      const choice = await choose(
-        "Reset all games",
-        (modded.length
-          ? `Removes ReShade, RenoDX and every other mod (OptiScaler, HelixSR, Luma, DXVK, dgVoodoo, Special K, ENB, ASI loaders) ` +
-            `from ${plural(modded.length)}: ${names.slice(0, 8).join(", ")}${names.length > 8 ? ", …" : ""}. ` +
-            "Settings made in those mods are lost; removed files are moved to HDRDeck's data folder, and Steam verifies those games. "
-          : "No game has mods installed. ") +
-          `"Reset everything" also clears the launch options and the forced compatibility tool (Proton version) of all ${plural(games.length)} installed, ` +
-          "so they run with Steam's defaults. This cannot be undone.",
-        "Reset everything",
-        "Mods only",
-      );
-      if (!choice) return;
-      const everything = choice === "ok";
+  const resetAll = async () => {
+    let games;
+    try {
+      games = await resetCandidates();
+    } catch (e) {
+      notify(`Could not list the games: ${e}`);
+      return;
+    }
+    // Ask first; the panel is only locked once the user confirmed.
+    const choice = await new Promise<ResetChoice | null>((resolve) => {
+      showModal(<ResetAllModal games={games} onDone={resolve} />);
+    });
+    if (!choice) return;
+    const picked = games.filter((g) => choice.appids.includes(g.appid));
+    const plural = (n: number) => `${n} game${n === 1 ? "" : "s"}`;
+    await guarded(async () => {
       let failed = 0;
+      let modded = 0;
       let cleared = 0;
-      const todo = everything ? games : modded;
-      for (const [i, game] of todo.entries()) {
-        setProgress({ appid: game.appid, message: `Resetting ${game.name}`, fraction: i / Math.max(1, todo.length) });
+      for (const [i, game] of picked.entries()) {
+        setProgress({ appid: game.appid, message: `Resetting ${game.name}`, fraction: i / Math.max(1, picked.length) });
         if (game.modded) {
+          modded += 1;
           const outcome = await resetAndVerify(game.appid, !!settings?.manage_launch_options).catch(() => null);
           if (!outcome?.ok) failed += 1;
         }
-        if (everything && (await resetSteamSettings(game.appid).catch(() => false))) cleared += 1;
+        if (choice.steamSettings && (await resetSteamSettings(game.appid).catch(() => false))) cleared += 1;
       }
       notify(
+        failed ? `Reset ${plural(picked.length)}, ${failed} failed` : `Reset ${plural(picked.length)}`,
         [
-          failed ? `Removed mods from ${modded.length - failed} of ${plural(modded.length)}, ${failed} failed` : `Removed mods from ${plural(modded.length)}`,
-          everything && `cleared the launch options of ${plural(cleared)} and reset all compatibility tools`,
+          modded && (failed ? `Removed mods from ${modded - failed} of ${plural(modded)}, ${failed} failed` : `Removed mods from ${plural(modded)}`),
+          choice.steamSettings && `cleared the launch options of ${plural(cleared)} and reset the compatibility tool of ${plural(picked.length)}`,
         ]
           .filter(Boolean)
-          .join(", "),
+          .join(", ") + ".",
       );
       invalidateDetails();
       reloadAll();
     });
+  };
 
   const settings = overview?.settings;
   const pluginUpdate = overview?.plugin_update;
@@ -405,6 +394,11 @@ function Content() {
       )}
 
       <PanelSection title="HDRDeck">
+        {lastAction && (
+          <PanelSectionRow>
+            <Field label="Last action" description={lastAction} />
+          </PanelSectionRow>
+        )}
         {pluginUpdate?.update_available && (
           <>
             <PanelSectionRow>
@@ -462,11 +456,12 @@ function Content() {
                   guarded(async () => {
                     const res = await updateAll();
                     const failed = res.results.filter((r) => !r.ok);
-                    notify(
-                      failed.length
-                        ? `${failed.length} of ${res.results.length} updates failed. ${failed[0].name}: ${failed[0].error}`
-                        : `Updated ${res.results.length} game${res.results.length === 1 ? "" : "s"}`,
-                    );
+                    if (failed.length)
+                      notify(
+                        `${failed.length} of ${res.results.length} updates failed`,
+                        failed.map((f) => `${f.name}: ${f.error}`).join(" "),
+                      );
+                    else notify(`Updated ${res.results.length} game${res.results.length === 1 ? "" : "s"}`);
                     reloadAll();
                   })
                 }
@@ -599,21 +594,21 @@ function Content() {
                 layout="below"
                 disabled={locked}
                 description={`${overview!.backups.files} files, ${formatSize(overview!.backups.bytes)}`}
-                onClick={() =>
-                  guarded(async () => {
-                    const ok = await confirm(
-                      "Delete all backups",
-                      `Deletes ${overview!.backups.files} backed-up files (${formatSize(overview!.backups.bytes)}) of all games: ` +
-                        "files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall can then no longer put them back.",
-                      "Delete",
-                    );
-                    if (!ok) return;
+                onClick={async () => {
+                  const ok = await confirm(
+                    "Delete all backups",
+                    `Deletes ${overview!.backups.files} backed-up files (${formatSize(overview!.backups.bytes)}) of all games: ` +
+                      "files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall can then no longer put them back.",
+                    "Delete",
+                  );
+                  if (!ok) return;
+                  await guarded(async () => {
                     const res = await deleteBackups(null);
                     notify(res.ok ? `Deleted ${res.files} backed-up files` : res.error ?? "Could not delete the backups");
                     invalidateDetails();
                     reloadAll();
-                  })
-                }
+                  });
+                }}
               >
                 Delete all backups
               </ButtonItem>
