@@ -230,6 +230,74 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         applied = await self.plugin.launch_options_apply(1245620, 'WINEDLLOVERRIDES="d3d12=n,b" %command%', "d3d12")
         self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="dxgi=n,b" %command%')
 
+    # -- existing manual installs -----------------------------------------------
+    async def test_manual_reshade_under_another_name_is_moved_aside(self):
+        game = self.game_dir()
+        os.unlink(os.path.join(game, "dxgi.dll"))
+        write(os.path.join(game, "d3d11.dll"), build_pe(True, dll=True, marker=b"crosire manual 6.1"))
+        write(os.path.join(game, "ReShade.ini"), "[GENERAL]\nPresetPath=.\\MyPreset.ini\n")
+        detail = await self.plugin.get_game(1245620)
+        self.assertEqual(detail["will_move"], {"reshade": ["d3d11.dll"], "addons": []})
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        files = os.listdir(game)
+        self.assertIn("dxgi.dll", files)
+        self.assertNotIn("d3d11.dll", files)  # would otherwise load a second ReShade
+        with open(os.path.join(game, "ReShade.ini")) as fh:
+            self.assertIn("PresetPath=.\\MyPreset.ini", fh.read())  # user's settings kept
+        self.assertEqual((await self.plugin.get_game(1245620))["will_move"], {"reshade": [], "addons": []})
+        result = await self.plugin.uninstall(1245620)
+        self.assertEqual(result["restored"], ["d3d11.dll"])
+        self.assertIn(b"crosire manual 6.1", self.read(os.path.join(game, "d3d11.dll")))
+        self.assertTrue(os.path.isfile(os.path.join(game, "ReShade.ini")))  # not ours, so not deleted
+
+    async def test_other_renodx_mods_are_moved_aside_but_tools_stay(self):
+        game = self.game_dir()
+        name = os.path.basename(self.elden_url)
+        write(os.path.join(game, "renodx-eldenring-nexus.addon64"), addon(True, b"older nexus build"))
+        write(os.path.join(game, name), addon(True, b"user's own copy"))  # same name as the download
+        write(os.path.join(game, "renodx-fpslimiter.addon64"), addon(True, b"tool"))
+        detail = await self.plugin.get_game(1245620)
+        self.assertEqual(detail["will_move"]["addons"], sorted([name, "renodx-eldenring-nexus.addon64"]))
+        # ReShade only: addons are left alone
+        self.assertTrue((await self.plugin.install(1245620, False))["ok"])
+        self.assertTrue(os.path.isfile(os.path.join(game, "renodx-eldenring-nexus.addon64")))
+        await self.plugin.uninstall(1245620)
+
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        files = os.listdir(game)
+        self.assertNotIn("renodx-eldenring-nexus.addon64", files)
+        self.assertIn("renodx-fpslimiter.addon64", files)
+        self.assertIn(b"elden", self.read(os.path.join(game, name)))  # the downloaded mod
+        # Update: our own file is replaced in place, not backed up again
+        backups = len(self.plugin.installer.state["1245620"]["backups"])
+        self.assertTrue((await self.plugin.update(1245620))["ok"])
+        self.assertEqual(len(self.plugin.installer.state["1245620"]["backups"]), backups)
+
+        result = await self.plugin.uninstall(1245620)
+        self.assertIn("renodx-eldenring-nexus.addon64", result["restored"])
+        self.assertIn(name, result["restored"])
+        self.assertIn(b"user's own copy", self.read(os.path.join(game, name)))  # not lost
+        self.assertIn(b"older nexus build", self.read(os.path.join(game, "renodx-eldenring-nexus.addon64")))
+        self.assertIn(b"tool", self.read(os.path.join(game, "renodx-fpslimiter.addon64")))
+
+    async def test_launch_override_that_existed_before_is_kept(self):
+        own = 'WINEDLLOVERRIDES="dxgi=n,b" %command% -windowed'
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        applied = await self.plugin.launch_options_apply(1245620, own)
+        self.assertEqual(applied, {"options": own, "changed": False})
+        self.assertTrue((await self.plugin.update(1245620))["ok"])  # remembered across updates
+        result = await self.plugin.uninstall(1245620)
+        self.assertIsNone(result["launch_dll"])  # the frontend leaves the launch options alone
+
+        # Without a prior override the plugin's own entry is removed again
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        applied = await self.plugin.launch_options_apply(1245620, "-windowed")
+        self.assertEqual(applied["options"], 'WINEDLLOVERRIDES="dxgi=n,b" %command% -windowed')
+        self.assertTrue((await self.plugin.update(1245620))["ok"])
+        result = await self.plugin.uninstall(1245620)
+        self.assertEqual(result["launch_dll"], "dxgi")
+        self.assertEqual(await self.plugin.launch_options_clear(applied["options"], "dxgi", []), "-windowed")
+
     async def test_local_addon_and_wrong_bitness(self):
         downloads = os.path.join(self.home, "Downloads")
         custom = write(os.path.join(downloads, "renodx-custom.addon64"), addon(True, b"custom"))

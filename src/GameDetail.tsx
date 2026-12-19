@@ -169,18 +169,25 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     }
   };
 
+  /** Asks before files of another install are moved aside. false = the user cancelled. */
+  const confirmMoves = async (includeAddons: boolean): Promise<boolean> => {
+    const files = [...detail.will_move.reshade, ...(includeAddons ? detail.will_move.addons : [])];
+    if (!files.length) return true;
+    const owners = files.map((f) => {
+      const kind = detail.foreign_proxies[f];
+      if (detail.will_move.addons.includes(f)) return `${f} (another RenoDX mod)`;
+      return kind && kind !== "unknown" ? `${f} (${kind})` : f;
+    });
+    return confirm(
+      "Existing files found",
+      `${owners.join(", ")} ${files.length === 1 ? "is" : "are"} already in the game folder and would load next to HDRDeck's install. ` +
+        "They will be moved to a backup and put back when you uninstall.",
+      "Continue",
+    );
+  };
+
   const doInstall = async (renodx: boolean) => {
-    const target = (detail.dll_name ?? "").toLowerCase();
-    const clash = Object.entries(detail.foreign_proxies).find(([file]) => file.toLowerCase() === target);
-    if (clash) {
-      const owner = clash[1] === "unknown" ? "another tool or the game itself" : clash[1];
-      const ok = await confirm(
-        "Existing DLL found",
-        `${clash[0]} (${owner}) is already in the game folder. It will be moved to a backup and restored when you uninstall.`,
-        "Continue",
-      );
-      if (!ok) return;
-    }
+    if (!(await confirmMoves(renodx))) return;
     if (scan.anticheat.length) {
       const ok = await confirm(
         "Anti-cheat detected",
@@ -192,6 +199,11 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     await run("Install", () => install(appid, renodx, null));
   };
 
+  const doUpdate = async () => {
+    if (!(await confirmMoves(!!status.addon_file && status.addon_kind !== "local"))) return;
+    await run("Update", () => update(appid));
+  };
+
   const doLocalAddon = async () => {
     let path: string | undefined;
     try {
@@ -200,6 +212,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       return; // picker closed
     }
     if (!path) return;
+    if (!(await confirmMoves(true))) return;
     const picked = path;
     await run("Install", () => (status.installed ? installAddonOnly(appid, picked) : install(appid, true, picked)));
   };
@@ -345,7 +358,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         {status.installed && (
           <>
             <PanelSectionRow>
-              <ButtonItem layout="below" disabled={locked} onClick={() => run("Update", () => update(appid))}>
+              <ButtonItem layout="below" disabled={locked} onClick={doUpdate}>
                 Update
               </ButtonItem>
             </PanelSectionRow>

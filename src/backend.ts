@@ -106,6 +106,8 @@ export interface GameDetail {
   notes: string[];
   warnings: string[];
   foreign_proxies: Record<string, string>;
+  /** Files of other installs an install/update would move to the backups (restored on uninstall). */
+  will_move: { reshade: string[]; addons: string[] };
   dir_choices: string[];
   /** Launch options a fresh game would need (shown when they cannot be set automatically). */
   launch_hint: string;

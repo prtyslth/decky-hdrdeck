@@ -298,6 +298,12 @@ class Plugin:
             dll_name = gameinfo.RESHADE_VIA_OPTISCALER
             foreign.pop(loader["dll"], None)
         warnings.extend(status.get("problems") or [])
+        # Files of other installs that an install would move to the backups (restored on uninstall).
+        keep = [n for n in (status.get("dll_name"), loader["dll"] if loader else None) if n]
+        moves_reshade = set(gameinfo.foreign_reshade(scan.target_dir, keep))
+        if dll_name:
+            moves_reshade |= {name for name in foreign if name.lower() == dll_name.lower()}
+        moves_addons = gameinfo.renodx_addons(scan.target_dir, [status["addon_file"]] if status.get("addon_file") else [])
         latest = self.latest_reshade
         return {
             "appid": app.appid,
@@ -320,6 +326,7 @@ class Plugin:
             "notes": [f"ReShade: {reshade_note}"] if reshade_note else [],
             "warnings": warnings,
             "foreign_proxies": foreign,
+            "will_move": {"reshade": sorted(moves_reshade), "addons": moves_addons},
             "dir_choices": sorted({os.path.dirname(c.rel) or "." for c in scan.candidates}),
             "launch_hint": self._launch_options(app.appid, "", None, commit=False)["options"] if status.get("installed") else "",
         }
@@ -464,6 +471,8 @@ class Plugin:
         if not rec:
             return {"options": current, "changed": False}
         launch = rec.get("launch") or {}
+        if commit and launch.get("dll") and "preexisting" not in launch:
+            self.installer.note_launch_preexisting(int(appid), launchopts.has_override(current, launch["dll"]))
         need: List[str] = [launch["dll"]] if launch.get("dll") else []
         keep = {d.lower() for d in need}
         loader = rec.get("loader") if rec.get("mode") == "optiscaler" else None

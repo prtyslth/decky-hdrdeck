@@ -296,6 +296,43 @@ def identify_dll(path: str, limit: int = 96 * 1024 * 1024) -> str:
     return "unknown"
 
 
+# RenoDX add-ons that are tools, meant to run next to a game's RenoDX mod.
+RENODX_UTILITY_ADDONS = {"renodx-devkit", "renodx-dlssfix", "renodx-fpslimiter"}
+
+
+def foreign_reshade(directory: str, keep: Optional[List[str]] = None) -> List[str]:
+    """ReShade DLLs under any proxy name in `directory`, except the names in `keep`.
+
+    A second ReShade under another name (e.g. d3d11.dll next to our dxgi.dll)
+    would load twice, so these are moved aside on install.
+    """
+    skip = {k.lower() for k in keep or []}
+    found = []
+    for real in _existing_files(directory, KNOWN_PROXY_DLLS + (RESHADE_VIA_OPTISCALER,)).values():
+        if real.lower() not in skip and identify_dll(os.path.join(directory, real)) == "ReShade":
+            found.append(real)
+    return sorted(found)
+
+
+def renodx_addons(directory: str, keep: Optional[List[str]] = None) -> List[str]:
+    """RenoDX game mods (renodx-*.addon64/32) in `directory`, without tools and the names in `keep`."""
+    skip = {k.lower() for k in keep or []}
+    found = []
+    try:
+        entries = os.listdir(directory)
+    except OSError:
+        return []
+    for entry in entries:
+        stem, ext = os.path.splitext(entry)
+        if ext.lower() not in (".addon64", ".addon32") or not stem.lower().startswith("renodx-"):
+            continue
+        if stem.lower() in RENODX_UTILITY_ADDONS or entry.lower() in skip:
+            continue
+        if os.path.isfile(os.path.join(directory, entry)):
+            found.append(entry)
+    return sorted(found)
+
+
 def detect_optiscaler(directory: str) -> Optional[Dict[str, Any]]:
     """OptiScaler or HelixSR Scaler installed in `directory`, or None.
 

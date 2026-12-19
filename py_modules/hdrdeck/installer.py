@@ -302,8 +302,10 @@ class Installer:
         # ---- Phase 2: write to the game folder --------------------------------
         if progress:
             await progress("Installing…", None)
-        previous_launch_dll = ((old or {}).get("launch") or {}).get("dll")
-        previous_env = list(((old or {}).get("launch") or {}).get("env") or [])
+        old_launch = (old or {}).get("launch") or {}
+        # An override the user had before installing is theirs: never hand it out for removal.
+        previous_launch_dll = None if old_launch.get("preexisting") else old_launch.get("dll")
+        previous_env = list(old_launch.get("env") or [])
         carried_addon: Optional[Dict[str, Any]] = None
         try:
             if old and opts.reshade and (
@@ -364,10 +366,16 @@ class Installer:
                 else:
                     rec["mode"] = "proxy"
                     rec.pop("loader", None)
-                    rec["launch"] = {"dll": dll_name[:-4] if dll_name.lower().endswith(".dll") else dll_name, "env": previous_env}
+                    launch_dll = dll_name[:-4] if dll_name.lower().endswith(".dll") else dll_name
+                    rec["launch"] = {"dll": launch_dll, "env": previous_env}
+                    if old_launch.get("dll") == launch_dll and "preexisting" in old_launch:
+                        rec["launch"]["preexisting"] = old_launch["preexisting"]
                 rec["updated_at"] = time.time()
                 self.state[str(game.appid)] = rec
                 self._save()
+                # A second ReShade under another name (d3d11.dll, dinput8.dll, ...) would load twice.
+                keep = [dll_name] + ([loader["dll"]] if loader else [])
+                self._backup_all(game.appid, rec, target, gameinfo.foreign_reshade(target, keep))
 
                 ini_path = find_case_insensitive(target, INI_NAME) or os.path.join(target, INI_NAME)
                 created = not os.path.exists(ini_path)
@@ -382,13 +390,21 @@ class Installer:
                 name = os.path.basename(addon_source)
                 dest = os.path.join(target, name)
                 staged = self._stage(addon_source, dest)
-                existing = find_case_insensitive(target, name)
-                if existing and existing != dest:
-                    os.unlink(existing)  # same file name in different case
-                os.replace(staged, dest)
                 prev = rec.get("addon") or {}
+                existing = find_case_insensitive(target, name)
+                if existing:
+                    ours = (prev.get("file") or "").lower() == name.lower() and sha256_file(existing) == prev.get("sha256")
+                    if ours:
+                        if existing != dest:
+                            os.unlink(existing)  # same file name in different case
+                    else:
+                        # Same name, but not the file we put there: the user's copy, kept as a backup.
+                        self._backup_all(game.appid, rec, target, [os.path.basename(existing)])
+                os.replace(staged, dest)
                 if prev.get("file") and prev["file"].lower() != name.lower():
                     self._remove(find_case_insensitive(target, prev["file"]))
+                # Other RenoDX game mods would load next to this one; RenoDX tools stay.
+                self._backup_all(game.appid, rec, target, gameinfo.renodx_addons(target, [name]))
                 if addon_url or carried_addon:
                     self._remove(addon_source)
                 rec["addon"] = {
@@ -418,6 +434,21 @@ class Installer:
             "warnings": warnings,
         }
 
+    def _backup_all(self, appid: int, rec: Dict[str, Any], target: str, names: List[str]) -> List[str]:
+        """Moves files of other installs aside (restored on uninstall) and saves the record."""
+        moved = []
+        for name in names:
+            path = find_case_insensitive(target, name)
+            if path and os.path.isfile(path):
+                self._backup(appid, path, rec)
+                moved.append(os.path.basename(path))
+        if moved:
+            rec.setdefault("moved_aside", [])
+            rec["moved_aside"] = sorted(set(rec["moved_aside"]) | set(moved))
+            self.state[str(appid)] = rec
+            self._save()
+        return moved
+
     def set_launch_env(self, appid: int, env: List[str]) -> None:
         """Remembers which environment variables the plugin added to the launch options."""
         rec = self.record(appid)
@@ -427,6 +458,15 @@ class Installer:
         if sorted(launch.get("env") or []) != sorted(env):
             launch["env"] = sorted(env)
             self._save()
+
+    def note_launch_preexisting(self, appid: int, preexisting: bool) -> None:
+        """Remembers, once per DLL name, whether its override was in the launch options before us."""
+        rec = self.record(appid)
+        launch = (rec or {}).get("launch") or {}
+        if rec is None or not launch.get("dll") or "preexisting" in launch:
+            return
+        launch["preexisting"] = bool(preexisting)
+        self._save()
 
     async def remove_addon(self, appid: int) -> Dict[str, Any]:
         rec = self.record(appid)
@@ -485,7 +525,7 @@ class Installer:
             "ok": True,
             "removed": removed,
             "restored": restored,
-            "launch_dll": launch.get("dll"),
+            "launch_dll": None if launch.get("preexisting") else launch.get("dll"),
             "launch_env": list(launch.get("env") or []),
             "loader_dll": loader.get("dll") if rec.get("mode") == "optiscaler" else None,
         }

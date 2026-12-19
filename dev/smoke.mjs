@@ -92,7 +92,7 @@ try {
 
   step = "install";
   await button("Install ReShade and RenoDX").click();
-  await confirmModal("Existing DLL found", "Continue");
+  await confirmModal("Existing files found", "Continue");
   await confirmModal("Anti-cheat detected", "Install anyway");
   await qam.locator(".progress").waitFor();
   check(await button("Install ReShade only").isDisabled(), "buttons are locked while installing");

@@ -20,7 +20,7 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 | Installs ReShade | Downloads `ReShade_Setup_<latest>_Addon.exe` from reshade.me (version from the download page, or GitHub tags as a fallback). The installer is just an EXE with a ZIP appended, so `ReShade64.dll` / `ReShade32.dll` are extracted directly and cached. It copies the DLL under the right name and writes a minimal `ReShade.ini` with RHI's defaults (no tutorial; Generic Depth and Effect Runtime Sync turned off). It never overwrites ini values you already set. |
 | Installs RenoDX | Downloads the `.addon64` / `.addon32` that matches the game's bitness and places it next to ReShade. |
 | Sets launch options | Adds `WINEDLLOVERRIDES="dxgi=n,b" %command%` (or `d3d9`, …) to the game's Steam launch options so Proton loads ReShade. Your existing options are kept, and only the plugin's own entry is removed on uninstall. |
-| Installs safely | Downloads and checks finish before the game folder is touched, so a failed download leaves the game as it was. Every file is tracked. If a file was already there (for example another mod's `dxgi.dll`), it is moved to a backup and restored on uninstall. |
+| Installs safely | Downloads and checks finish before the game folder is touched, so a failed download leaves the game as it was. Every file is tracked. Files of an existing install that would clash are moved to a backup after you confirm, and put back on uninstall (see below). |
 
 ## Install
 
@@ -49,6 +49,15 @@ The **Advanced options** toggle lets you:
 - install an `.addon64`/`.addon32` you downloaded yourself. This is for mods that are only on Nexus or Discord: download the file to `~/Downloads` and use **Install addon from file**.
 
 If reshade.me can't be reached, put `ReShade_Setup_X.Y.Z_Addon.exe` into `~/Downloads`. The plugin uses it automatically.
+
+### Existing ReShade, RenoDX or OptiScaler installs
+
+- **ReShade you installed yourself:** a ReShade DLL under any name (`dxgi.dll`, `d3d11.dll`, `dinput8.dll`, …) would otherwise load a second time, so it is moved to a backup after you confirm. Your `ReShade.ini` stays: only missing keys are added, and since HDRDeck didn't create it, uninstall leaves it. Presets and `reshade-shaders` are not touched.
+- **RenoDX mods you installed yourself:** other `renodx-*.addon64/32` game mods, including a file with the same name as the one HDRDeck downloads, are moved to a backup when HDRDeck installs a RenoDX mod. RenoDX tools (`renodx-devkit`, `renodx-dlssfix`, `renodx-fpslimiter`) and other ReShade add-ons stay.
+- **Launch options:** if a game already had `WINEDLLOVERRIDES="dxgi=n,b"` (or the override HDRDeck needs) before the install, uninstall leaves it in place.
+- **OptiScaler / HelixSR Scaler:** see below.
+
+Uninstall puts every backed-up file back. Backups live in `~/homebrew/data/decky-hdrdeck/backups/`.
 
 ### Works with HelixSR and OptiScaler
 
