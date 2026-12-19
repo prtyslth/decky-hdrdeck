@@ -61,8 +61,14 @@ export const DropdownItem = ({ label, description, rgOptions, selectedOption, st
   );
 };
 
-export const Field = ({ label, description, children }: any) => (
-  <div className="item field" data-field={typeof label === "string" ? label : undefined}>
+export const Field = ({ label, description, children, focusable, onActivate }: any) => (
+  <div
+    className="item field"
+    data-field={typeof label === "string" ? label : undefined}
+    role={focusable ? "button" : undefined}
+    tabIndex={focusable ? 0 : undefined}
+    onClick={onActivate}
+  >
     <div className="field-head">
       <label>{label}</label>
       <span className="value">{children}</span>
@@ -73,14 +79,25 @@ export const Field = ({ label, description, children }: any) => (
 
 export const Spinner = () => <div className="spinner">loading…</div>;
 
-export const ProgressBarWithInfo = ({ nProgress, indeterminate, sOperationText }: any) => (
-  <div className="progress" data-progress={indeterminate ? "indeterminate" : Math.round(nProgress ?? 0)}>
+export const ProgressBarWithInfo = ({ label, layout, nProgress, indeterminate, sOperationText }: any) => (
+  <div className="progress" data-layout={layout ?? "inline"} data-progress={indeterminate ? "indeterminate" : Math.round(nProgress ?? 0)}>
+    {label && <label>{label}</label>}
     <progress max={100} value={indeterminate ? undefined : nProgress} />
     <div className="description">{sOperationText}</div>
   </div>
 );
 
-export const ConfirmModal = ({ strTitle, strDescription, strOKButtonText, strCancelButtonText, onOK, onCancel, closeModal }: any) => (
+export const ConfirmModal = ({
+  strTitle,
+  strDescription,
+  strOKButtonText,
+  strCancelButtonText,
+  strMiddleButtonText,
+  onOK,
+  onCancel,
+  onMiddleButton,
+  closeModal,
+}: any) => (
   <div className="modal" role="dialog">
     <h3>{strTitle}</h3>
     <p>{strDescription}</p>
@@ -93,6 +110,17 @@ export const ConfirmModal = ({ strTitle, strDescription, strOKButtonText, strCan
     >
       {strCancelButtonText ?? "Cancel"}
     </button>
+    {strMiddleButtonText && (
+      <button
+        data-modal="middle"
+        onClick={() => {
+          onMiddleButton?.();
+          closeModal?.();
+        }}
+      >
+        {strMiddleButtonText}
+      </button>
+    )}
     <button
       data-modal="ok"
       onClick={() => {

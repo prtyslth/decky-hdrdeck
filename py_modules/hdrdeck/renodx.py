@@ -607,6 +607,8 @@ def match_game(
     if choice and choice != "auto":
         if choice == "none":
             return Match(reason="disabled by you", manual=True)
+        if choice == "keep":  # the user's own RenoDX mod stays in place, HDRDeck installs none
+            return Match(reason="keeping your own", manual=True)
         if choice.startswith("generic:"):
             generic = catalog.generics.get(choice[8:])
             if generic:

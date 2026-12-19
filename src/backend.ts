@@ -6,6 +6,12 @@ export interface Settings {
   show_all_games: boolean;
 }
 
+/** Backed-up files of other installs and files removed by "Reset game". */
+export interface BackupInfo {
+  files: number;
+  bytes: number;
+}
+
 export interface CatalogInfo {
   mods: number;
   source: string;
@@ -21,6 +27,7 @@ export interface Overview {
   reshade: { cached: string[]; latest: string | null };
   downloads_dir: string;
   installed_count: number;
+  backups: BackupInfo;
   /** Message of an install/update that is running in the backend right now. */
   busy: string | null;
 }
@@ -33,6 +40,15 @@ export interface GameSummary {
   mod_downloadable: boolean;
   installed: boolean;
   addon_installed: boolean;
+  /** Mod tools found in the game that HDRDeck did not install (e.g. "OptiScaler", "RenoDX"). */
+  other_mods: string[];
+}
+
+/** A file or folder of a mod tool in the game, relative to the game folder. */
+export interface ModFile {
+  rel: string;
+  tool: string;
+  is_dir: boolean;
 }
 
 export interface Match {
@@ -118,7 +134,14 @@ export interface GameDetail {
     choice: "auto" | "game" | "sdr";
     /** What "Automatic" means for this game. */
     auto: { path: "game" | "sdr"; source: string };
+    /** RHI's advice for Windows, if the game is in its list. */
+    rhi: "game" | "sdr" | null;
   } | null;
+  /** Files of mod tools HDRDeck did not install. */
+  other_mods: ModFile[];
+  /** Everything "Reset game" removes (besides HDRDeck's own install). */
+  reset_files: ModFile[];
+  backups: BackupInfo;
   /** Launch options a fresh game would need (shown when they cannot be set automatically). */
   launch_hint: string;
 }
@@ -136,6 +159,16 @@ export interface ActionResult {
   restored?: string[];
 }
 
+export interface ResetResult {
+  ok: boolean;
+  error?: string | null;
+  removed?: string[];
+  restored?: string[];
+  launch_dlls?: string[];
+  launch_env?: string[];
+  quarantine?: string | null;
+}
+
 export interface UpdateAllResult {
   ok: boolean;
   results: { appid: number; name: string; ok: boolean; error?: string }[];
@@ -147,12 +180,20 @@ export const listGames = callable<[force: boolean], GameSummary[]>("list_games")
 export const getGame = callable<[appid: number, rescan: boolean], GameDetail>("get_game");
 export const setGamePrefs = callable<[appid: number, prefs: Record<string, string | null>], GameDetail>("set_game_prefs");
 export const getModChoices = callable<[], { id: string; label: string }[]>("get_mod_choices");
-export const install = callable<[appid: number, renodx: boolean, localAddon: string | null], ActionResult>("install");
-export const installAddonOnly = callable<[appid: number, localAddon: string | null], ActionResult>("install_addon_only");
-export const update = callable<[appid: number], ActionResult>("update");
+// discard: delete files of conflicting installs instead of keeping them as backups.
+export const install = callable<[appid: number, renodx: boolean, localAddon: string | null, discard: boolean], ActionResult>("install");
+export const installAddonOnly = callable<[appid: number, localAddon: string | null, discard: boolean], ActionResult>(
+  "install_addon_only",
+);
+export const update = callable<[appid: number, discard: boolean], ActionResult>("update");
+export const deleteBackups = callable<[appid: number | null], { ok: boolean; error?: string; files?: number; bytes?: number }>(
+  "delete_backups",
+);
 export const updateAll = callable<[], UpdateAllResult>("update_all");
 export const removeAddon = callable<[appid: number], ActionResult>("remove_addon");
 export const uninstall = callable<[appid: number], ActionResult>("uninstall");
+export const resetGame = callable<[appid: number], ResetResult>("reset_game");
+export const resetCandidates = callable<[], { appid: number; name: string; files: number }[]>("reset_candidates");
 export const refreshCatalog = callable<[], CatalogInfo>("refresh_catalog");
 export const checkReshade = callable<[force: boolean], { latest: string | null; cached: string[]; error: string }>("check_reshade");
 export const updateReshade = callable<[], { ok: boolean; version?: string; error?: string }>("update_reshade");
@@ -161,4 +202,4 @@ export const launchOptionsApply = callable<
   { options: string; changed: boolean }
 >("launch_options_apply");
 export const launchOptionsOk = callable<[appid: number, current: string], boolean>("launch_options_ok");
-export const launchOptionsClear = callable<[current: string, dll: string, env: string[]], string>("launch_options_clear");
+export const launchOptionsClear = callable<[current: string, dlls: string | string[], env: string[]], string>("launch_options_clear");

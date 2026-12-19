@@ -19,6 +19,10 @@ w.SteamClient = {
       launchOptions[appid] = options;
       showLaunchOptions();
     },
+    VerifyApp(appid: number) {
+      (w.__verified = w.__verified ?? []).push(appid);
+      return Promise.resolve({});
+    },
   },
 };
 

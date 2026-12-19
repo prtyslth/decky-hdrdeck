@@ -1,5 +1,6 @@
 import {
   ButtonItem,
+  ConfirmModal,
   DropdownItem,
   DropdownOption,
   Field,
@@ -8,6 +9,7 @@ import {
   ProgressBarWithInfo,
   Router,
   ToggleField,
+  showModal,
   staticClasses,
 } from "@decky/ui";
 import { addEventListener, definePlugin, removeEventListener, toaster } from "@decky/api";
@@ -20,12 +22,16 @@ import {
   checkReshade,
   getOverview,
   listGames,
+  deleteBackups,
   refreshCatalog,
+  resetCandidates,
   setSettings,
   updateAll,
   updateReshade,
 } from "./backend";
-import { GameDetail, invalidateModChoices } from "./GameDetail";
+import { GameDetail, formatSize, invalidateDetails, invalidateModChoices } from "./GameDetail";
+import { Collapsible } from "./Collapsible";
+import { resetAndVerify } from "./reset";
 
 const TITLE = "HDRDeck";
 
@@ -48,6 +54,20 @@ function notify(body: string) {
   toaster.toast({ title: TITLE, body });
 }
 
+function confirm(title: string, description: string, ok: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    showModal(
+      <ConfirmModal
+        strTitle={title}
+        strDescription={description}
+        strOKButtonText={ok}
+        onOK={() => resolve(true)}
+        onCancel={() => resolve(false)}
+      />,
+    );
+  });
+}
+
 function ago(ts: number): string {
   if (!ts) return "never";
   const minutes = Math.round((Date.now() / 1000 - ts) / 60);
@@ -57,13 +77,15 @@ function ago(ts: number): string {
   return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
 }
 
-/** Steam-style grouped game list: installed first, then games with a mod, then the rest. */
+/** Steam-style grouped game list: HDRDeck installs, other mods, games with a RenoDX mod, the rest. */
 function gameOptions(games: GameSummary[]): DropdownOption[] {
   const option = (g: GameSummary) => ({ data: g.appid, label: g.name });
+  const rest = games.filter((g) => !g.installed && !g.other_mods.length);
   const groups: [string, GameSummary[]][] = [
-    ["Installed", games.filter((g) => g.installed)],
-    ["RenoDX mod available", games.filter((g) => !g.installed && g.mod_kind !== "none")],
-    ["Other games", games.filter((g) => !g.installed && g.mod_kind === "none")],
+    ["Installed by HDRDeck", games.filter((g) => g.installed)],
+    ["Other mods installed", games.filter((g) => !g.installed && g.other_mods.length)],
+    ["RenoDX mod available", rest.filter((g) => g.mod_kind !== "none")],
+    ["Other games", rest.filter((g) => g.mod_kind === "none")],
   ];
   const used = groups.filter(([, list]) => list.length);
   if (used.length === 1) return used[0][1].map(option);
@@ -192,7 +214,7 @@ function Content() {
   }, [locked, scanning]);
 
   const visible = useMemo(
-    () => (games ?? []).filter((g) => !filterMods || g.mod_kind !== "none" || g.installed),
+    () => (games ?? []).filter((g) => !filterMods || g.mod_kind !== "none" || g.installed || g.other_mods.length > 0),
     [games, filterMods],
   );
 
@@ -220,6 +242,35 @@ function Content() {
     }
   };
 
+  const resetAll = () =>
+    guarded(async () => {
+      const games = await resetCandidates();
+      if (!games.length) {
+        notify("No game has mods installed");
+        return;
+      }
+      const names = games.map((g) => g.name);
+      const ok = await confirm(
+        "Reset all games",
+        "This removes ReShade, RenoDX and every other mod (OptiScaler, HelixSR, Luma, DXVK, dgVoodoo, Special K, ENB, ASI loaders) " +
+          `from ${games.length} game${games.length === 1 ? "" : "s"}: ${names.slice(0, 8).join(", ")}${names.length > 8 ? ", …" : ""}. ` +
+          "Settings made in those mods are lost. Removed files are moved to HDRDeck's data folder. " +
+          "Steam then verifies each game, which can take a while.",
+        "Reset all",
+      );
+      if (!ok) return;
+      let failed = 0;
+      for (const [i, game] of games.entries()) {
+        setProgress({ appid: game.appid, message: `Resetting ${game.name}`, fraction: i / games.length });
+        const outcome = await resetAndVerify(game.appid, !!settings?.manage_launch_options).catch(() => null);
+        if (!outcome?.ok) failed += 1;
+      }
+      const plural = (n: number) => `${n} game${n === 1 ? "" : "s"}`;
+      notify(failed ? `Reset ${games.length - failed} of ${plural(games.length)}, ${failed} failed` : `Reset ${plural(games.length)}`);
+      invalidateDetails();
+      reloadAll();
+    });
+
   const settings = overview?.settings;
   const cachedReshade = overview?.reshade.cached[0];
   const showProgress = (locked || scanning) && (progress || remoteBusy);
@@ -229,7 +280,7 @@ function Content() {
       <PanelSection title="Game">
         {games === null ? (
           <PanelSectionRow>
-            <ProgressBarWithInfo indeterminate sOperationText="Looking for games…" />
+            <ProgressBarWithInfo layout="below" label="Looking for games…" indeterminate />
           </PanelSectionRow>
         ) : games.length === 0 ? (
           <PanelSectionRow>
@@ -254,6 +305,7 @@ function Content() {
             <PanelSectionRow>
               <ToggleField
                 label="Only games with a RenoDX mod"
+                description="Games with mods installed stay in the list"
                 checked={filterMods}
                 onChange={(v) => {
                   onlyWithMods = v;
@@ -266,6 +318,8 @@ function Content() {
         {showProgress && (
           <PanelSectionRow>
             <ProgressBarWithInfo
+              layout="below"
+              label={scanning && !locked ? "Scanning games" : "Working"}
               nProgress={progress && progress.fraction !== null ? progress.fraction * 100 : undefined}
               indeterminate={!progress || progress.fraction === null}
               sOperationText={progress?.message ?? overview?.busy ?? "Working…"}
@@ -290,125 +344,177 @@ function Content() {
         />
       )}
 
-      <PanelSection title="Settings">
-        {settings && (
-          <>
+      <PanelSection title="HDRDeck">
+        <Collapsible
+          id="updates"
+          label="Updates"
+          description={[
+            cachedReshade ? `ReShade ${cachedReshade}` : "ReShade not downloaded",
+            latestReshade && latestReshade !== cachedReshade ? `${latestReshade} available` : "",
+            overview ? `${overview.catalog.mods} RenoDX mods` : "",
+          ]
+            .filter(Boolean)
+            .join(", ")}
+        >
+          <PanelSectionRow>
+            <Field label="ReShade" description={latestReshade ? `Latest version: ${latestReshade}` : undefined}>
+              {cachedReshade ?? "Not downloaded"}
+            </Field>
+          </PanelSectionRow>
+          {(!cachedReshade || (latestReshade !== null && latestReshade !== cachedReshade)) && (
             <PanelSectionRow>
-              <ToggleField
-                label="Set Steam launch options"
-                description={'Adds WINEDLLOVERRIDES="dxgi=n,b" (or d3d9, …) so Proton loads ReShade'}
-                checked={settings.manage_launch_options}
-                onChange={(v) => changeSetting({ manage_launch_options: v })}
-              />
+              <ButtonItem
+                layout="below"
+                disabled={locked}
+                onClick={() =>
+                  guarded(async () => {
+                    const res = await updateReshade();
+                    notify(res.ok ? `ReShade ${res.version} is ready` : res.error ?? "Download failed");
+                    await loadOverview();
+                  })
+                }
+              >
+                Download latest ReShade
+              </ButtonItem>
             </PanelSectionRow>
+          )}
+          {(overview?.installed_count ?? 0) > 0 && (
             <PanelSectionRow>
-              <ToggleField
-                label="Use RHI game fixes"
-                description="Name mappings, install folders and API hints from RHI's public manifest"
-                checked={settings.use_rhi_manifest}
-                onChange={(v) => changeSetting({ use_rhi_manifest: v })}
-              />
+              <ButtonItem
+                layout="below"
+                disabled={locked}
+                onClick={() =>
+                  guarded(async () => {
+                    const res = await updateAll();
+                    const failed = res.results.filter((r) => !r.ok);
+                    notify(
+                      failed.length
+                        ? `${failed.length} of ${res.results.length} updates failed. ${failed[0].name}: ${failed[0].error}`
+                        : `Updated ${res.results.length} game${res.results.length === 1 ? "" : "s"}`,
+                    );
+                    reloadAll();
+                  })
+                }
+              >
+                Update all installed games
+              </ButtonItem>
             </PanelSectionRow>
+          )}
+          <PanelSectionRow>
+            <Field label="RenoDX mod list" description={overview ? `Updated ${ago(overview.catalog.fetched_at)}` : undefined}>
+              {overview ? `${overview.catalog.mods} mods` : ""}
+            </Field>
+          </PanelSectionRow>
+          {overview?.catalog.error && (
             <PanelSectionRow>
-              <ToggleField
-                label="Show games without a Windows .exe"
-                checked={settings.show_all_games}
-                onChange={(v) => changeSetting({ show_all_games: v })}
-              />
+              <Field label="Mod list update failed" description={overview.catalog.error} />
             </PanelSectionRow>
-          </>
-        )}
-        <PanelSectionRow>
-          <Field label="ReShade" description={latestReshade ? `Latest version: ${latestReshade}` : undefined}>
-            {cachedReshade ?? "Not downloaded"}
-          </Field>
-        </PanelSectionRow>
-        {(!cachedReshade || (latestReshade !== null && latestReshade !== cachedReshade)) && (
+          )}
           <PanelSectionRow>
             <ButtonItem
               layout="below"
-              disabled={locked}
+              disabled={locked || scanning}
               onClick={() =>
                 guarded(async () => {
-                  const res = await updateReshade();
-                  notify(res.ok ? `ReShade ${res.version} is ready` : res.error ?? "Download failed");
+                  await refreshCatalog();
+                  invalidateModChoices();
                   await loadOverview();
+                  await loadGames(true);
+                  setRefresh((n) => n + 1);
+                  checkReshade(true)
+                    .then((r) => alive.current && setLatestReshade(r.latest))
+                    .catch(() => undefined);
                 })
               }
             >
-              Download latest ReShade
+              Refresh mod list and rescan games
             </ButtonItem>
           </PanelSectionRow>
-        )}
-        {(overview?.installed_count ?? 0) > 0 && (
+        </Collapsible>
+        <Collapsible id="settings" label="Settings">
+          {settings && (
+            <>
+              <PanelSectionRow>
+                <ToggleField
+                  label="Set Steam launch options"
+                  description="Adds WINEDLLOVERRIDES when ReShade's DLL name needs it (dinput8, opengl32, …). dxgi, d3d9, d3d11 and d3d12 load without it."
+                  checked={settings.manage_launch_options}
+                  onChange={(v) => changeSetting({ manage_launch_options: v })}
+                />
+              </PanelSectionRow>
+              <PanelSectionRow>
+                <ToggleField
+                  label="Use RHI game fixes"
+                  description="Name mappings, install folders and API hints from RHI's public manifest"
+                  checked={settings.use_rhi_manifest}
+                  onChange={(v) => changeSetting({ use_rhi_manifest: v })}
+                />
+              </PanelSectionRow>
+              <PanelSectionRow>
+                <ToggleField
+                  label="Show games without a Windows .exe"
+                  checked={settings.show_all_games}
+                  onChange={(v) => changeSetting({ show_all_games: v })}
+                />
+              </PanelSectionRow>
+            </>
+          )}
+        </Collapsible>
+        <Collapsible id="plugin-advanced" label="Advanced">
           <PanelSectionRow>
-            <ButtonItem
-              layout="below"
-              disabled={locked}
-              onClick={() =>
-                guarded(async () => {
-                  const res = await updateAll();
-                  const failed = res.results.filter((r) => !r.ok);
-                  notify(
-                    failed.length
-                      ? `${failed.length} of ${res.results.length} updates failed. ${failed[0].name}: ${failed[0].error}`
-                      : `Updated ${res.results.length} game${res.results.length === 1 ? "" : "s"}`,
-                  );
-                  reloadAll();
-                })
-              }
-            >
-              Update all installed games
+            <Field
+              label="Reset all games"
+              description="Removes ReShade, RenoDX and all other mods from every game and lets Steam verify their files. Use it only to start over completely."
+            />
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <ButtonItem layout="below" disabled={locked || scanning} onClick={resetAll}>
+              Reset all games
             </ButtonItem>
           </PanelSectionRow>
-        )}
-        <PanelSectionRow>
-          <Field label="RenoDX mod list" description={overview ? `Updated ${ago(overview.catalog.fetched_at)}` : undefined}>
-            {overview ? `${overview.catalog.mods} mods` : ""}
-          </Field>
-        </PanelSectionRow>
-        {overview?.catalog.error && (
+          {(overview?.backups.files ?? 0) > 0 && (
+            <PanelSectionRow>
+              <ButtonItem
+                layout="below"
+                disabled={locked}
+                description={`${overview!.backups.files} files, ${formatSize(overview!.backups.bytes)}`}
+                onClick={() =>
+                  guarded(async () => {
+                    const ok = await confirm(
+                      "Delete all backups",
+                      `Deletes ${overview!.backups.files} backed-up files (${formatSize(overview!.backups.bytes)}) of all games: ` +
+                        "files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall can then no longer put them back.",
+                      "Delete",
+                    );
+                    if (!ok) return;
+                    const res = await deleteBackups(null);
+                    notify(res.ok ? `Deleted ${res.files} backed-up files` : res.error ?? "Could not delete the backups");
+                    invalidateDetails();
+                    reloadAll();
+                  })
+                }
+              >
+                Delete all backups
+              </ButtonItem>
+            </PanelSectionRow>
+          )}
+        </Collapsible>
+        <Collapsible id="help" label="Help">
           <PanelSectionRow>
-            <Field label="Mod list update failed" description={overview.catalog.error} />
+            <Field
+              label="In-game menu"
+              description="Press Home to open ReShade and RenoDX. Bind Home to a back button in the game's controller layout."
+            />
           </PanelSectionRow>
-        )}
-        <PanelSectionRow>
-          <ButtonItem
-            layout="below"
-            disabled={locked || scanning}
-            onClick={() =>
-              guarded(async () => {
-                await refreshCatalog();
-                invalidateModChoices();
-                await loadOverview();
-                await loadGames(true);
-                setRefresh((n) => n + 1);
-                checkReshade(true)
-                  .then((r) => alive.current && setLatestReshade(r.latest))
-                  .catch(() => undefined);
-              })
-            }
-          >
-            Refresh mod list and rescan games
-          </ButtonItem>
-        </PanelSectionRow>
-      </PanelSection>
-
-      <PanelSection title="Help">
-        <PanelSectionRow>
-          <Field
-            label="In-game menu"
-            description="Press Home to open ReShade and RenoDX. Bind Home to a back button in the game's controller layout."
-          />
-        </PanelSectionRow>
-        <PanelSectionRow>
-          <Field label="Online games" description="ReShade add-ons can trigger anti-cheat. Use them in single-player only." />
-        </PanelSectionRow>
-        {overview && (
           <PanelSectionRow>
-            <Field label="Version">{overview.version}</Field>
+            <Field label="Online games" description="ReShade add-ons can trigger anti-cheat. Use them in single-player only." />
           </PanelSectionRow>
-        )}
+          {overview && (
+            <PanelSectionRow>
+              <Field label="Version">{overview.version}</Field>
+            </PanelSectionRow>
+          )}
+        </Collapsible>
       </PanelSection>
     </>
   );

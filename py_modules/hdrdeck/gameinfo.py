@@ -121,6 +121,8 @@ class GameScan:
     warnings: List[str] = field(default_factory=list)
     # OptiScaler / HelixSR Scaler in the target folder: {"label", "dll", "ini"} (dll may be None if not found)
     optiscaler: Optional[Dict[str, Any]] = None
+    # Files of mod tools in the game (filled in by the plugin, see cleanup.find_mods).
+    mods: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def engine_label(self) -> str:
