@@ -5,7 +5,7 @@ import { copyText } from "./clipboard";
 import { formatSize, invalidateDetails, invalidateModChoices } from "./GameDetail";
 import { resetWithOptions } from "./reset";
 import { ResetAllModal, ResetChoice } from "./ResetAllModal";
-import { bumpData, notify, plural, progressSignal } from "./store";
+import { bumpData, lastActionSignal, notify, onButton, plural, progressSignal } from "./store";
 import { checkReshadeVersion, guarded, loadGames, loadOverview, reloadAll } from "./useDeck";
 
 export function confirm(title: string, description: string, ok: string): Promise<boolean> {
@@ -22,50 +22,71 @@ export function confirm(title: string, description: string, ok: string): Promise
   });
 }
 
-export async function copyInstallUrl(url: string) {
-  if (await copyText(url)) notify("Install URL copied");
-  else notify("Could not copy the URL", `Could not copy. The install URL is ${url}`);
+/** Buttons that show their outcome on themselves (see onButton) instead of in a toast. */
+export const BUTTON = {
+  copyUrl: "copy-url",
+  downloadReshade: "download-reshade",
+  updateAll: "update-all",
+  refresh: "refresh-mods",
+  checkUpdates: "check-updates",
+  deleteAllBackups: "delete-all-backups",
+};
+
+/** A short failure for the button; the details go to the "Last action" row. */
+function failed(text: string, full: string): string {
+  lastActionSignal.set(full);
+  return text;
+}
+
+export function copyInstallUrl(url: string) {
+  return onButton(BUTTON.copyUrl, "Copying…", async () =>
+    (await copyText(url)) ? "Copied" : failed("Could not copy", `Could not copy. The install URL is ${url}`),
+  );
 }
 
 export const downloadReshade = () =>
-  guarded(async () => {
-    const res = await updateReshade();
-    if (res.ok) notify(`ReShade ${res.version} is ready`);
-    else notify("ReShade download failed", res.error ?? "The ReShade download failed.");
-    await loadOverview();
-  });
+  guarded(() =>
+    onButton(BUTTON.downloadReshade, "Downloading…", async () => {
+      const res = await updateReshade();
+      await loadOverview();
+      return res.ok ? `ReShade ${res.version} ready` : failed("Download failed", res.error ?? "The ReShade download failed.");
+    }),
+  );
 
 export const updateAllGames = () =>
-  guarded(async () => {
-    const res = await updateAll();
-    const failed = res.results.filter((r) => !r.ok);
-    if (failed.length)
-      notify(
-        `${failed.length} of ${res.results.length} updates failed`,
-        failed.map((f) => `${f.name}: ${f.error}`).join(" "),
-      );
-    else notify(`Updated ${plural(res.results.length, "game")}`);
-    reloadAll();
-  });
+  guarded(() =>
+    onButton(BUTTON.updateAll, "Updating…", async () => {
+      const res = await updateAll();
+      reloadAll();
+      const bad = res.results.filter((r) => !r.ok);
+      if (!bad.length) return `Updated ${plural(res.results.length, "game")}`;
+      return failed(`${bad.length} of ${res.results.length} failed`, bad.map((f) => `${f.name}: ${f.error}`).join(" "));
+    }),
+  );
 
 export const refreshModList = () =>
-  guarded(async () => {
-    await refreshCatalog();
-    invalidateModChoices();
-    await loadOverview();
-    await loadGames(true);
-    bumpData();
-    checkReshadeVersion(true);
-  });
+  guarded(() =>
+    onButton(BUTTON.refresh, "Refreshing…", async () => {
+      await refreshCatalog();
+      invalidateModChoices();
+      const overview = await loadOverview();
+      await loadGames(true);
+      bumpData();
+      checkReshadeVersion(true);
+      return overview?.catalog.error ? failed("Refresh failed", overview.catalog.error) : "Updated";
+    }),
+  );
 
 export const checkForUpdates = () =>
-  guarded(async () => {
-    const res = await checkPluginUpdate(true);
-    if (res.update_available) notify(`HDRDeck ${res.latest} is available`);
-    else if (res.latest) notify("HDRDeck is up to date");
-    else notify("Update check failed", `Could not check for updates: ${res.error}`);
-    await loadOverview();
-  });
+  guarded(() =>
+    onButton(BUTTON.checkUpdates, "Checking…", async () => {
+      const res = await checkPluginUpdate(true);
+      await loadOverview();
+      if (res.update_available) return `${res.latest} available`;
+      if (res.latest) return "Up to date";
+      return failed("Check failed", `Could not check for updates: ${res.error}`);
+    }),
+  );
 
 /** "Reset all games": the user picks the games and what to reset; nothing is locked until they confirm. */
 export async function resetAllGames(manageLaunchOptions: boolean) {
@@ -124,11 +145,12 @@ export async function deleteAllBackups(files: number, bytes: number) {
     "Delete",
   );
   if (!ok) return;
-  await guarded(async () => {
-    const res = await deleteBackups(null);
-    if (res.ok) notify(`Deleted ${plural(res.files ?? 0, "backed-up file")}`);
-    else notify("Could not delete the backups", res.error ?? "Could not delete the backups.");
-    invalidateDetails();
-    reloadAll();
-  });
+  await guarded(() =>
+    onButton(BUTTON.deleteAllBackups, "Deleting…", async () => {
+      const res = await deleteBackups(null);
+      invalidateDetails();
+      reloadAll();
+      return res.ok ? `Deleted ${plural(res.files ?? 0, "file")}` : failed("Could not delete", res.error ?? "Could not delete the backups.");
+    }),
+  );
 }

@@ -34,7 +34,7 @@ export const ToggleField = ({ label, description, checked, disabled, onChange }:
   </div>
 );
 
-export const DropdownItem = ({ label, description, rgOptions, selectedOption, strDefaultLabel, disabled, onChange }: any) => {
+export const DropdownItem = ({ label, description, rgOptions, selectedOption, strDefaultLabel, disabled, onChange, onMenuOpened }: any) => {
   // Steam's dropdown supports groups ({ label, options }); flatten them for <select>.
   const flat: any[] = rgOptions.flatMap((o: any) => (o.options ? o.options.map((x: any) => ({ ...x, group: o.label })) : [o]));
   const index = flat.findIndex((o: any) => o.data === selectedOption);
@@ -47,7 +47,7 @@ export const DropdownItem = ({ label, description, rgOptions, selectedOption, st
   return (
     <div className="item dropdown" data-dropdown={typeof label === "string" ? label : undefined}>
       <label>{label}</label>
-      <select disabled={!!disabled} value={index} onChange={(e) => onChange?.(flat[Number(e.target.value)])}>
+      <select disabled={!!disabled} value={index} onFocus={() => onMenuOpened?.()} onChange={(e) => onChange?.(flat[Number(e.target.value)])}>
         {index < 0 && <option value={-1}>{strDefaultLabel ?? ""}</option>}
         {flat.filter((o: any) => !o.group).map(opt)}
         {groups.map((g) => (
@@ -176,8 +176,10 @@ export const Focusable = ({ children, className, style, onCancelButton }: any) =
       onCancelButton &&
       ((e: any) => {
         if (e.key !== "Escape") return;
-        e.stopPropagation();
-        onCancelButton(new CustomEvent("vgp_oncancel", { bubbles: true, cancelable: true }));
+        // Like Steam: B goes on to the next Focusable out unless a handler stops it.
+        const evt = new CustomEvent("vgp_oncancel", { bubbles: true, cancelable: true });
+        evt.stopPropagation = () => e.stopPropagation();
+        onCancelButton(evt);
       })
     }
   >

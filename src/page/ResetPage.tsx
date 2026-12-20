@@ -1,13 +1,14 @@
 import { ButtonItem, DialogBody, Field } from "@decky/ui";
-import { deleteAllBackups, resetAllGames } from "../actions";
+import { BUTTON, deleteAllBackups, resetAllGames } from "../actions";
 import { formatSize } from "../GameDetail";
 import { Section } from "../layout";
-import { plural } from "../store";
+import { plural, useButtonText } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows } from "./common";
 
 export function ResetPage({ deck }: { deck: Deck }) {
   const backups = deck.overview?.backups;
+  const deleteText = useButtonText(BUTTON.deleteAllBackups);
   return (
     <DialogBody>
       <StatusRows deck={deck} />
@@ -23,15 +24,15 @@ export function ResetPage({ deck }: { deck: Deck }) {
         </ButtonItem>
       </Section>
       <Section title="Backups">
-        {backups && backups.files > 0 ? (
+        {(backups && backups.files > 0) || deleteText ? (
           <ButtonItem
             layout="inline"
             label="Delete all backups"
-            description={`${plural(backups.files, "file")}, ${formatSize(backups.bytes)}: files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall puts them back until they are deleted.`}
-            disabled={deck.locked}
-            onClick={() => deleteAllBackups(backups.files, backups.bytes)}
+            description={`${plural(backups?.files ?? 0, "file")}, ${formatSize(backups?.bytes ?? 0)}: files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall puts them back until they are deleted.`}
+            disabled={deck.locked || !backups?.files}
+            onClick={() => backups && deleteAllBackups(backups.files, backups.bytes)}
           >
-            Delete
+            {deleteText ?? "Delete"}
           </ButtonItem>
         ) : (
           <Field

@@ -123,12 +123,21 @@ try {
   await section("HDRDeck").getByText("HDRDeck update available").waitFor();
   check((await section("HDRDeck").innerText()).includes("Version 0.4.0-build.7 is out (you have 0.4.0-build.5)"), "a newer HDRDeck release is announced");
   await button("Copy install URL").first().click();
-  await waitToast("Install URL copied");
+  await qam.getByRole("button", { name: "Copied", exact: true }).waitFor();
+  check(!(await toasts()).some((t) => t.includes("copied")), "copying shows \"Copied\" on the button, not in a toast");
   check(
     (await page.evaluate(() => navigator.clipboard.readText())) === "https://github.com/prtyslth/decky-hdrdeck/releases/latest/download/decky-hdrdeck.zip",
     "the install URL is copied to the clipboard",
   );
   await shot("1-open");
+  // The stub opens the dropdown's menu on focus; B there must only close the menu.
+  await gameSelect.focus();
+  await page.keyboard.press("Escape");
+  check((await qam.count()) === 1, "B in the game menu closes only the menu, not HDRDeck");
+  await page.keyboard.press("Escape");
+  await qam.waitFor({ state: "detached" });
+  check(true, "B on the closed dropdown still leaves HDRDeck");
+  await showQam();
 
   step = "details";
   await selectGame("ELDEN RING");
@@ -313,8 +322,10 @@ try {
   await setOpen("Advanced options", true);
   await button("Delete backups").click();
   await confirmModal("Delete backups", "Delete");
-  await waitToast("Deleted");
-  await button("Delete backups").waitFor({ state: "detached" });
+  const deleted = qam.getByRole("button", { name: /^Deleted \d+ files?$/ });
+  await deleted.waitFor();
+  check(!(await toasts()).some((t) => t.includes("Backups deleted")), "deleting backups answers on the button, not in a toast");
+  await deleted.waitFor({ state: "detached", timeout: 10000 });
   check(true, "backups of a game can be deleted");
   await setOpen("Advanced options", false);
 
@@ -406,8 +417,11 @@ try {
   step = "update all";
   await openFullPage("updates");
   await pageButton("Update all").click();
-  await waitToast("Updated 1 game");
-  check(true, "update all works");
+  await pageButton("Updated 1 game").waitFor();
+  check(true, "update all works and says so on its button");
+  await pageButton("Check").click();
+  await pageButton("0.4.0-build.7 available").waitFor();
+  check(true, "the update check answers on its button");
 
   step = "reset all";
   await openFullPage("reset");

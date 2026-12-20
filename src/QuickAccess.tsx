@@ -1,12 +1,13 @@
 // The Quick Access panel: the current game, and a way to the full-screen page.
-import { ButtonItem, DropdownItem, DropdownOption, Field, Navigation, ToggleField } from "@decky/ui";
+import { ButtonItem, DropdownOption, Field, Navigation, ToggleField } from "@decky/ui";
+import { Dropdown } from "./Dropdown";
 import { useEffect, useMemo, useState } from "react";
-import { copyInstallUrl } from "./actions";
+import { BUTTON, copyInstallUrl } from "./actions";
 import { GameSummary } from "./backend";
 import { GameDetail } from "./GameDetail";
 import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
-import { PAGE_ROUTE, bumpData, groupGames, hasMod, runningAppId } from "./store";
+import { PAGE_ROUTE, bumpData, groupGames, hasMod, runningAppId, useButtonText } from "./store";
 import { loadGames, loadOverview, useDeck } from "./useDeck";
 
 // The panel is re-mounted every time it opens; remember what the user picked.
@@ -39,6 +40,7 @@ export function QuickAccess() {
   const { overview, games } = deck;
   const [selected, setSelected] = useState<number | null>(lastSelected);
   const [filterMods, setFilterMods] = useState(onlyWithMods);
+  const copyText = useButtonText(BUTTON.copyUrl);
 
   const select = (appid: number | null) => {
     lastSelected = appid;
@@ -76,7 +78,7 @@ export function QuickAccess() {
         ) : (
           <>
             <Row>
-              <DropdownItem
+              <Dropdown
                 layout="below"
                 label={`${visible.length} game${visible.length === 1 ? "" : "s"}`}
                 menuLabel="Select a game"
@@ -131,7 +133,7 @@ export function QuickAccess() {
             </Row>
             <Row>
               <ButtonItem layout="below" onClick={() => copyInstallUrl(pluginUpdate.install_url)}>
-                Copy install URL
+                {copyText ?? "Copy install URL"}
               </ButtonItem>
             </Row>
           </>
