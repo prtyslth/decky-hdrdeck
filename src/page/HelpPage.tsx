@@ -13,7 +13,7 @@ export function HelpPage({ deck }: { deck: Deck }) {
           focusable
           label="In-game menu"
           description={
-            (gamepad ? "Hold L1 + R1 and press ☰ to open ReShade and RenoDX, or press Home. " : "Press Home to open ReShade and RenoDX. ") +
+            (gamepad ? "Hold L1 + R1 and press ☰ to open ReShade and the HDR mod, or press Home. " : "Press Home to open ReShade and the HDR mod. ") +
             "Home can be bound to a back button in the game's controller layout."
           }
         />
@@ -21,6 +21,11 @@ export function HelpPage({ deck }: { deck: Deck }) {
           focusable
           label="RenoDX settings"
           description="In ReShade's Add-ons tab: peak brightness, game brightness, UI brightness and the mod's own options."
+        />
+        <Field
+          focusable
+          label="Luma mods"
+          description="Some games have a Luma mod instead of a RenoDX one. Its settings are in the Add-ons tab too. It brings its own ReShade build, which is updated with the mod."
         />
         <Field
           focusable

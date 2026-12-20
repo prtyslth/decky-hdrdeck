@@ -40,7 +40,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
           <ButtonItem
             layout="inline"
             label="Update all installed games"
-            description={`The newest ReShade and RenoDX mods for ${plural(installed, "game")}`}
+            description={`The newest ReShade, RenoDX and Luma mods for ${plural(installed, "game")}`}
             disabled={deck.locked}
             onClick={updateAllGames}
           >
@@ -48,15 +48,22 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
           </ButtonItem>
         )}
       </Section>
-      <Section title="RenoDX mods">
+      <Section title="HDR mods">
         <Field focusable label="RenoDX mod list" description={overview ? `Updated ${ago(overview.catalog.fetched_at)}` : undefined}>
           {overview ? `${overview.catalog.mods} mods` : ""}
+        </Field>
+        <Field
+          focusable
+          label="Luma mod list"
+          description={overview ? `Updated ${ago(overview.catalog.luma_fetched_at)}. Luma mods are used where RenoDX has no mod for a game.` : undefined}
+        >
+          {overview ? `${overview.catalog.luma_mods} mods` : ""}
         </Field>
         {overview?.catalog.error && <Field focusable label="Mod list update failed" description={overview.catalog.error} />}
         <ButtonItem
           layout="inline"
           label="Refresh mod list and rescan games"
-          description="Reads the RenoDX wiki again and looks at every game folder"
+          description="Reads the RenoDX and Luma wikis again and looks at every game folder"
           disabled={deck.locked || deck.scanning}
           onClick={refreshModList}
         >

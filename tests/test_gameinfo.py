@@ -107,6 +107,14 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(scan.exe, "CrashBandicootNSaneTrilogy.exe")
         self.assertEqual([c.rel for c in scan.candidates], ["CrashBandicootNSaneTrilogy.exe"])
 
+    def test_tools_of_a_luma_mod_are_not_the_game(self):
+        make(self.root, {
+            "game.exe": build_pe(True, imports=["d3d9.dll"], padding=MB),
+            "Luma-Upscaler.exe": build_pe(True, imports=["d3d11.dll", "dxgi.dll"], padding=4 * MB),
+        })
+        scan = gameinfo.scan_game(self.root, "Some Game", "Some Game")
+        self.assertEqual((scan.exe, scan.dll_name), ("game.exe", "d3d9.dll"))
+
     def test_vulkan_main_exe_with_directx_sibling(self):
         make(self.root, {
             "bin/bg3.exe": build_pe(True, imports=["vulkan-1.dll"], padding=MB),

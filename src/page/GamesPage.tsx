@@ -75,7 +75,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
       <StatusRows deck={deck} lastAction={false} />
       <Section>
         <ToggleField
-          label="Only games with a RenoDX mod"
+          label="Only games with an HDR mod"
           description="Games with mods installed stay in the list"
           checked={filterMods}
           onChange={(v) => {

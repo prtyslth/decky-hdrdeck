@@ -4,8 +4,8 @@ browser harness (see dev/README.md).
 
     python3 dev/server.py [--port 8765] [--delay 0.0]
 
-Downloads are served from canned data (a trimmed copy of the RenoDX wiki, a
-fake ReShade installer, fake addons), so nothing here touches the network or
+Downloads are served from canned data (trimmed copies of the RenoDX and Luma
+wikis, a fake ReShade installer, fake addons and a fake Luma release zip), so nothing here touches the network or
 real game folders. `--delay` slows downloads down to make progress visible.
 """
 
@@ -25,8 +25,9 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, ROOT)
 
-from helpers import FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer  # noqa: E402
+from helpers import FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, luma_zip, make_steam, reshade_installer  # noqa: E402
 
+from hdrdeck import luma  # noqa: E402
 from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL, parse_wiki  # noqa: E402
 from hdrdeck.selfupdate import LATEST_API  # noqa: E402
 from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME  # noqa: E402
@@ -83,6 +84,10 @@ def build_world(base: str, delay: float):
         "bin/x64/HelixSR/helixsr.dll": b"network",
         "bin/x64/HelixSR-Scaler.files": b"# version=2.3.1\ndxgi.dll\nOptiScaler.ini\nHelixSR/\n",
     })
+    add_game(libs["root"], 360430, "Mafia III: Definitive Edition", "Mafia III", {  # a Luma mod, no RenoDX one
+        "mafia3definitiveedition.exe": build_pe(True, imports=["dxgi.dll", "d3d11.dll"], padding=2 * MB),
+        "nvngx_dlss.dll": b"the game's own DLSS",
+    })
     add_game(libs["root"], 1145360, "Hades", "Hades", {"Hades.x86_64": b"\x7fELF"})  # native Linux build
     add_game(libs["root"], 2805730, "Proton 9.0", "Proton 9.0", {"files/bin/wine.exe": build_pe(True)})
     os.makedirs(os.path.join(home, "Downloads"), exist_ok=True)
@@ -101,6 +106,10 @@ def build_world(base: str, delay: float):
         catalog.find_mod("Cyberpunk 2077").url64: addon(True, b"cp2077"),
         catalog.find_mod("Alice: Madness Returns").url32: addon(False, b"alice"),
         catalog.generics["ue-extended"].url64: addon(True, b"ue-ext"),
+        luma.WIKI_URL: fixture("luma-Home.md"),
+        "https://github.com/Filoppi/Luma-Framework/releases/latest/download/Luma-Mafia_III.zip": luma_zip(
+            True, "Mafia III", {"nvngx_dlss.dll": b"Luma's DLSS"}
+        ),
         LATEST_API: '{"tag_name": "v0.4.0-build.7"}',
     }
     http_client = SlowHttp(routes, delay)

@@ -13,6 +13,7 @@ import {
   install,
   installAddonOnly,
   launchOptionsOk,
+  Match,
   removeAddon,
   setGamePrefs,
   uninstall,
@@ -40,7 +41,7 @@ export function invalidateDetails() {
   cachedCompat.clear();
 }
 
-/** Called when the mod list was refreshed, so the "RenoDX mod" dropdown is rebuilt. */
+/** Called when the mod lists were refreshed, so the "HDR mod" dropdown is rebuilt. */
 export function invalidateModChoices() {
   cachedModChoices = null;
 }
@@ -63,7 +64,18 @@ const MATCH_REASONS: Record<string, string> = {
   "chosen by you": "Chosen by you",
   "disabled by you": "Turned off by you",
   "keeping your own": "You keep the RenoDX mod you installed yourself",
+  installed: "Installed, so Automatic keeps it",
 };
+
+function reasonText(match: Match): string {
+  if (match.kind === "luma" && match.reason === "listed on the wiki") return "Listed for this game on the Luma wiki";
+  return MATCH_REASONS[match.reason] ?? "";
+}
+
+/** "Luma" or "RenoDX", for labels and messages. */
+function modWord(kind: string | null | undefined): string {
+  return kind === "luma" ? "Luma" : "RenoDX";
+}
 
 export function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -240,9 +252,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       const st = res.status;
       const short =
         verb === "Remove"
-          ? "RenoDX mod removed"
+          ? (res.message ?? "Mod removed")
           : st?.installed
-            ? `${verb === "Update" ? "Updated" : "Installed"}: ReShade ${st.reshade_version ?? ""}${st.addon_file ? " + RenoDX" : ""}`
+            ? `${verb === "Update" ? "Updated" : "Installed"}: ReShade ${st.reshade_version ?? ""}${st.addon_file ? ` + ${modWord(st.addon_kind)}` : ""}`
             : `${verb} complete`;
       report(launchProblem || res.warnings?.length ? `${short} (see notes)` : short, parts.join(" "));
     } catch (e) {
@@ -260,7 +272,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     if (!files.length) return "backup";
     const owners = files.map((f) => {
       const kind = detail.foreign_proxies[f];
-      if (detail.will_move.addons.includes(f)) return `${f} (another RenoDX mod)`;
+      if (detail.will_move.addons.includes(f)) return `${f} (${/^luma/i.test(f) ? "another Luma install" : "another RenoDX mod"})`;
       return kind && kind !== "unknown" ? `${f} (${kind})` : f;
     });
     return askConflicts(
@@ -312,7 +324,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const doUninstall = async () => {
     const ok = await confirm(
       "Uninstall",
-      `Remove ReShade${status.addon_file ? " and the RenoDX mod" : ""} from ${detail.name}? Backed up files are restored.`,
+      `Remove ReShade${status.addon_file ? ` and the ${modWord(status.addon_kind)} mod` : ""} from ${detail.name}? Backed up files are restored.`,
       "Uninstall",
     );
     if (!ok) return;
@@ -378,7 +390,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     const ok = await confirm(
       "Delete backups",
       `Deletes ${detail.backups.files} backed-up file${detail.backups.files === 1 ? "" : "s"} (${formatSize(detail.backups.bytes)}) of ${detail.name}: ` +
-        "files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall can then no longer put them back.",
+        "files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall can then no longer put them back. " +
+        "The game's own files a Luma mod replaced are kept until the mod is removed.",
       "Delete",
     );
     if (!ok) return;
@@ -416,16 +429,32 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
 
   const bits = scan.is64 === null ? "unknown bitness" : scan.is64 ? "64-bit" : "32-bit";
   const keepOwn = detail.prefs.mod_choice === "keep";
-  const reason = MATCH_REASONS[match.reason] ?? "";
-  const modByline = [match.maintainer && `By ${match.maintainer}`, match.status === "wip" && "Work in progress", reason]
+  const isLuma = match.kind === "luma";
+  const mod = modWord(match.kind);
+  const modByline = [match.maintainer && `By ${match.maintainer}`, match.status === "wip" && "Work in progress", reasonText(match)]
     .filter(Boolean)
     .join(". ");
-  const externalPage = match.nexus ?? match.page ?? match.discord;
+  // Luma's wiki section has the mod's instructions; RenoDX mods are best described on Nexus.
+  const externalPage = isLuma ? (match.page ?? match.nexus) : (match.nexus ?? match.page ?? match.discord);
+  const lumaBuild = status.installed ? status.reshade_source === "luma" : isLuma;
   const reshadeAs = detail.dll_name
-    ? `${status.installed ? "Installed" : "Will be installed"} as ${status.installed ? status.dll_name : detail.dll_name}` +
+    ? (lumaBuild ? "The build that comes with the Luma mod. " : "") +
+      `${status.installed ? "Installed" : "Will be installed"} as ${status.installed ? status.dll_name : detail.dll_name}` +
       (detail.loader ? `, loaded by ${detail.loader.label}` : "") +
-      (status.installed ? (status.addon_file ? ` with ${status.addon_file}` : ", without a RenoDX mod") : "")
+      (status.installed ? (status.addon_file ? ` with ${status.addon_file}` : `, without a ${mod} mod`) : "")
     : "Not supported for this game";
+  const alternative = detail.alternative;
+  const alternativeRow = alternative && (
+    <Row>
+      <Field
+        label="Also available"
+        description={
+          `${modWord(alternative.kind)} mod: ${alternative.title}${alternative.downloadable ? "" : " (manual download)"}. ` +
+          'To use it, pick it under Advanced options, "HDR mod".'
+        }
+      />
+    </Row>
+  );
   const otherTools = [...new Set(detail.other_mods.map((f) => f.tool))];
   const compatWarnings = compat?.notes.filter((n) => n.level === "warning") ?? [];
   const compatInfo = compat?.notes.filter((n) => n.level === "info") ?? [];
@@ -457,7 +486,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   return (
     <Section title={truncate(detail.name, 40)}>
       <Row>
-        <Field label="RenoDX mod" description={modByline || undefined}>
+        <Field label={`${mod} mod`} description={modByline || undefined}>
           {keepOwn ? "Your own" : match.kind === "none" ? "None found" : match.title}
         </Field>
       </Row>
@@ -530,16 +559,25 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         <Row>
           <Field
             label="Manual download"
-            description='This mod has no direct download. Get the .addon64 or .addon32 file from its page, then use "Install addon from file" under Advanced options.'
+            description={
+              isLuma
+                ? "HDRDeck installs Luma mods from Luma's GitHub releases only. Get this one from its mod page and follow its instructions."
+                : 'This mod has no direct download. Get the .addon64 or .addon32 file from its page, then use "Install addon from file" under Advanced options.'
+            }
           />
         </Row>
       )}
+      {match.kind === "none" && !keepOwn && detail.prefs.mod_choice !== "none" && alternativeRow}
 
       {!status.installed && (
         <>
           <Row>
-            <ButtonItem layout="below" disabled={locked || !detail.dll_name || !match.downloadable} onClick={() => doInstall(true)}>
-              Install ReShade and RenoDX
+            <ButtonItem
+              layout="below"
+              disabled={locked || !detail.dll_name || !match.downloadable || !!detail.blocked}
+              onClick={() => doInstall(true)}
+            >
+              {`Install ReShade and ${mod}`}
             </ButtonItem>
           </Row>
           <Row>
@@ -560,20 +598,20 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             <Row>
               <ButtonItem
                 layout="below"
-                disabled={locked}
+                disabled={locked || !!detail.blocked}
                 onClick={async () => {
                   const conflicts = await confirmMoves(true);
                   if (conflicts) await run("Install", () => installAddonOnly(appid, null, conflicts === "delete"));
                 }}
               >
-                Add RenoDX mod
+                {`Add ${mod} mod`}
               </ButtonItem>
             </Row>
           )}
           {status.addon_file && (
             <Row>
               <ButtonItem layout="below" disabled={locked} onClick={() => run("Remove", () => removeAddon(appid))}>
-                Remove RenoDX mod
+                {`Remove ${modWord(status.addon_kind)} mod`}
               </ButtonItem>
             </Row>
           )}
@@ -623,6 +661,18 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             <Field label="Mod notes" description={truncate(match.notes)} />
           </Row>
         )}
+        {status.replaced?.length ? (
+          <Row>
+            <Field
+              label="Replaced game files"
+              description={
+                `${status.replaced.join(", ")}: replaced by the Luma mod's ${status.replaced.length === 1 ? "version" : "versions"}. ` +
+                "The game's own files are kept as a backup and come back when you uninstall or remove the mod."
+              }
+            />
+          </Row>
+        ) : null}
+        {match.kind !== "none" && alternativeRow}
         {detail.loader && (
           <Row>
             <Field
@@ -672,8 +722,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         <Row>
           <DropdownItem
             layout="below"
-            label="RenoDX mod"
-            menuLabel="RenoDX mod"
+            label="HDR mod"
+            menuLabel="HDR mod"
+            description="RenoDX mods come first; Luma mods are listed at the end"
             disabled={locked}
             rgOptions={[
               { data: "auto", label: "Automatic" },

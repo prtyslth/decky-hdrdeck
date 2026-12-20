@@ -81,9 +81,9 @@ const waitToast = async (text) => {
     { timeout: 15000 },
   );
 };
+// By name: option values are list positions, which change when the list is re-sorted after an action.
 const selectGame = async (name) => {
-  const value = await gameSelect.locator("option", { hasText: name }).first().getAttribute("value");
-  await gameSelect.selectOption(value);
+  await gameSelect.selectOption({ label: name });
 };
 const confirmModal = async (title, okText) => {
   const modal = page.locator(".modal", { hasText: title });
@@ -93,7 +93,7 @@ const confirmModal = async (title, okText) => {
 // Collapsible sections: a focusable Field with the section's label.
 const expander = (label) => qam.locator(`[data-field="${label}"][role="button"]`);
 const setOpen = async (label, open) => {
-  const visible = { "Advanced options": '[data-dropdown="RenoDX mod"]', Details: '[data-field="Game folder"]' }[label];
+  const visible = { "Advanced options": '[data-dropdown="HDR mod"]', Details: '[data-field="Game folder"]' }[label];
   const isOpen = (await qam.locator(visible).count()) > 0;
   if (isOpen !== open) await expander(label).click();
   await qam.locator(visible).first().waitFor({ state: open ? "visible" : "detached" });
@@ -111,10 +111,11 @@ try {
   await page.goto(base);
   await gameSelect.waitFor();
   const labels = await gameSelect.locator("option").allTextContents();
-  check(labels.length === 7, `game list has placeholder + 6 Windows games (${labels.join(" | ")})`);
+  check(labels.length === 8, `game list has placeholder + 7 Windows games (${labels.join(" | ")})`);
   check(labels.every((l) => !/[★☆●◐✅🚧⚠]/u.test(l)), "game names are plain, no symbols");
   const groupOf = (name) => page.evaluate((n) => [...document.querySelectorAll("#qam optgroup")].find((g) => [...g.children].some((o) => o.textContent === n))?.label, name);
-  check((await groupOf("ELDEN RING")) === "RenoDX mod available" && (await groupOf("DOOM Eternal")) === "Other games", "games are grouped by mod availability");
+  check((await groupOf("ELDEN RING")) === "HDR mod available" && (await groupOf("DOOM Eternal")) === "Other games", "games are grouped by mod availability");
+  check((await groupOf("Mafia III: Definitive Edition")) === "HDR mod available", "a game with a Luma mod counts as having one");
   check((await groupOf("Cyberpunk 2077")) === "Other mods installed", "games with other mods get their own group");
   check(!labels.some((l) => /Hades|Proton/.test(l)), "native Linux games and Proton are hidden");
   check(!(await qam.locator(".toggle", { hasText: "Set Steam launch options" }).count()), "settings are not in the panel");
@@ -201,9 +202,9 @@ try {
   await page.locator("#toggle-qam").click();
   await qam.waitFor({ state: "detached" });
   await page.locator("#toggle-qam").click();
-  await qam.locator('[data-dropdown="RenoDX mod"]').waitFor();
+  await qam.locator('[data-dropdown="HDR mod"]').waitFor();
   check(true, "advanced options stay open when the panel is re-created");
-  const modSelect = qam.locator('[data-dropdown="RenoDX mod"] select');
+  const modSelect = qam.locator('[data-dropdown="HDR mod"] select');
   await modSelect.locator("option", { hasText: "Cyberpunk 2077" }).waitFor({ state: "attached" });
   check((await modSelect.locator("option").count()) > 20, "mod list is offered for manual choice");
   await modSelect.selectOption({ label: "None (ReShade only)" });
@@ -324,6 +325,34 @@ try {
   await selectGame("Baldur's Gate 3");
   await section("Baldur's Gate 3").getByText("Will be installed as", { exact: false }).first().waitFor();
   check(!(await button("Install ReShade only").isDisabled()), "game with a DirectX and a Vulkan exe is supported");
+
+  step = "luma";
+  const MAFIA = 360430;
+  await selectGame("Mafia III: Definitive Edition");
+  await button("Install ReShade and Luma").waitFor();
+  text = await section("Mafia III: Definitive Edition").innerText();
+  check(text.includes("Luma mod") && text.includes("Found through RHI's game list"), "the Luma mod is matched (through RHI's name mapping)");
+  check(text.includes("The build that comes with the Luma mod. Will be installed as dxgi.dll"), "the ReShade row says Luma brings its own build");
+  await button("Install ReShade and Luma").click();
+  await waitToast("Mafia III: Definitive Edition: Luma's ReShade 6.8.0 as dxgi.dll + Luma-Mafia III.addon");
+  await button("Remove Luma mod").waitFor();
+  check((await toasts()).includes("Installed: ReShade 6.8.0 + Luma"), "the toast names Luma");
+  text = await section("Mafia III: Definitive Edition").innerText();
+  check(text.includes("Replaced the game's nvngx_dlss.dll"), "the outcome names the game file the mod replaced");
+  check(!text.includes("A newer ReShade is available"), "no ReShade update is offered for the mod's own build");
+  const mafiaDir = path.join((await state()).home, ".local/share/Steam/steamapps/common/Mafia III");
+  check(existsSync(path.join(mafiaDir, "Luma/Mafia III")) && readFileSync(path.join(mafiaDir, "nvngx_dlss.dll"), "utf8") === "Luma's DLSS", "the mod's folder and files are in the game");
+  await setOpen("Details", true);
+  check((await section("Mafia III: Definitive Edition").innerText()).includes("Replaced game files"), "Details list the replaced game files");
+  await setOpen("Details", false);
+  check(((await launchOptions())[MAFIA] ?? "") === "", "no launch options for dxgi.dll");
+  await shot("9-luma");
+  await button("Uninstall").click();
+  await confirmModal("Uninstall", "Uninstall");
+  await waitToast("restored nvngx_dlss.dll");
+  check(readFileSync(path.join(mafiaDir, "nvngx_dlss.dll"), "utf8") === "the game's own DLSS", "uninstall puts the game's own file back");
+  check(!existsSync(path.join(mafiaDir, "Luma")) && !existsSync(path.join(mafiaDir, "dxgi.dll")), "and removes the mod");
+  await page.waitForFunction(() => ![...document.querySelectorAll("#qam optgroup")].some((g) => g.label === "Installed by HDRDeck" && [...g.children].some((o) => o.textContent.startsWith("Mafia III"))));
 
   step = "other launchers";
   const home = (await state()).home;

@@ -144,5 +144,25 @@
   "Dishonored": {
    "notes": "ℹ️ This game has both 32-bit and 64-bit RenoDX builds.\n\n• 64-bit (default) — for the Microsoft Store and Epic Games Store versions.\n• 32-bit — for the Steam version. Enable 32-bit mode in 🎯 Overrides to use this."
   }
+ },
+ "lumaNameOverrides": {
+  "Dishonored 2": "Dishonored 2 + Death of the Outsider",
+  "FINAL FANTASY VII REMAKE INTERGRADE": "Final Fantasy VII Remake",
+  "Mafia III: Definitive Edition": "Mafia III"
+ },
+ "lumaRequiresDgVoodoo": [
+  "Borderlands 2"
+ ],
+ "lumaGameNotes": {
+  "BioShock Remastered": {
+   "notes": "Additional information available on Nexus below:",
+   "notesUrl": "https://www.nexusmods.com/bioshock/mods/94",
+   "notesUrlLabel": "BioShock Remastered Nexus"
+  }
+ },
+ "installWarnings": {
+  "FINAL FANTASY VII REMAKE INTERGRADE": {
+   "luma": "⚠ This game MUST be set to DX11 mode for Luma to work.\n\nAdd -dx11 to your Steam launch arguments."
+  }
  }
 }

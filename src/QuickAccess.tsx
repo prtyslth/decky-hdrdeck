@@ -88,7 +88,7 @@ export function QuickAccess() {
             </Row>
             <Row>
               <ToggleField
-                label="Only games with a RenoDX mod"
+                label="Only games with an HDR mod"
                 description="Games with mods installed stay in the list"
                 checked={filterMods}
                 onChange={(v) => {

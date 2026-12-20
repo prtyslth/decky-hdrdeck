@@ -47,7 +47,8 @@ _SKIP_EXE = re.compile(
     r".*redist.*|vc_?redist.*|dxsetup|dxwebsetup|dotnet.*|ndp\d.*|ue\d?prereqsetup.*|.*prereq.*|"
     r"easyanticheat.*|start_protected_game|beservice.*|battleye.*|.*bugreport.*|.*errorreport.*|"
     r"qtwebengineprocess|cefsharp.*|.*webhelper.*|7z\w*|python\w*|javaw?|dxdiag|physx.*|oalinst|"
-    r"directx.*|.*_be|eaanticheat.*|cefprocess|zfgamebrowser|.*cleanup.*|vrwebhelper)\.exe$",
+    r"directx.*|.*_be|eaanticheat.*|cefprocess|zfgamebrowser|.*cleanup.*|vrwebhelper|"
+    r"luma[-_].*)\.exe$",  # tools a Luma mod brings along (Luma-Upscaler.exe)
     re.IGNORECASE,
 )
 _PENALIZE_EXE = re.compile(
@@ -338,6 +339,20 @@ def renodx_addons(directory: str, keep: Optional[List[str]] = None) -> List[str]
         if os.path.isfile(os.path.join(directory, entry)):
             found.append(entry)
     return sorted(found)
+
+
+def luma_addons(directory: str, keep: Optional[List[str]] = None) -> List[str]:
+    """Luma mods (Luma-*.addon, .addon64, .addon32) in `directory`, without the names in `keep`."""
+    skip = {k.lower() for k in keep or []}
+    try:
+        entries = os.listdir(directory)
+    except OSError:
+        return []
+    return sorted(
+        e for e in entries
+        if e.lower().startswith("luma") and e.lower().endswith((".addon", ".addon64", ".addon32"))
+        and e.lower() not in skip and os.path.isfile(os.path.join(directory, e))
+    )
 
 
 def detect_optiscaler(directory: str) -> Optional[Dict[str, Any]]:

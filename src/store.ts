@@ -94,18 +94,18 @@ export function runningAppId(): number | null {
   }
 }
 
-/** Whether a game passes the "Only games with a RenoDX mod" filter (games with mods always do). */
+/** Whether a game passes the "Only games with an HDR mod" filter (games with mods always do). */
 export function hasMod(g: GameSummary): boolean {
   return g.mod_kind !== "none" || g.installed || g.other_mods.length > 0;
 }
 
-/** The game list in groups: HDRDeck installs, other mods, games with a RenoDX mod, the rest. */
+/** The game list in groups: HDRDeck installs, other mods, games with a RenoDX or Luma mod, the rest. */
 export function groupGames(games: GameSummary[]): [string, GameSummary[]][] {
   const rest = games.filter((g) => !g.installed && !g.other_mods.length);
   const groups: [string, GameSummary[]][] = [
     ["Installed by HDRDeck", games.filter((g) => g.installed)],
     ["Other mods installed", games.filter((g) => !g.installed && g.other_mods.length)],
-    ["RenoDX mod available", rest.filter((g) => g.mod_kind !== "none")],
+    ["HDR mod available", rest.filter((g) => g.mod_kind !== "none")],
     ["Other games", rest.filter((g) => g.mod_kind === "none")],
   ];
   return groups.filter(([, list]) => list.length);
@@ -113,8 +113,12 @@ export function groupGames(games: GameSummary[]): [string, GameSummary[]][] {
 
 /** One line about a game's mods, for lists. */
 export function gameStatus(g: GameSummary): string {
-  if (g.installed) return g.addon_installed ? "ReShade and RenoDX" : "ReShade without a RenoDX mod";
+  if (g.installed) {
+    if (!g.addon_installed) return "ReShade without an HDR mod";
+    return g.addon_kind === "luma" ? "ReShade and Luma" : "ReShade and RenoDX";
+  }
   if (g.other_mods.length) return `Other mods: ${g.other_mods.join(", ")}`;
+  if (g.mod_kind === "luma") return g.mod_downloadable ? "Luma mod available" : "Luma mod, manual download";
   if (g.mod_kind === "named") return g.mod_downloadable ? "RenoDX mod available" : "RenoDX mod, manual download";
   if (g.mod_kind === "generic") return "Generic RenoDX mod for its engine";
   return "ReShade only";
