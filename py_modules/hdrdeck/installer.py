@@ -234,8 +234,8 @@ class Installer:
         dest = os.path.join(self.data_dir, "downloads", name)
 
         async def on_chunk(done: int, total: int) -> None:
-            if progress and total:
-                await progress(f"Downloading {name}…", done / total)
+            if progress:
+                await progress(f"Downloading {name}…", min(1.0, done / total) if total else None)
 
         if progress:
             await progress(f"Downloading {name}…", None)

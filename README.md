@@ -49,7 +49,7 @@ Every push to `main` builds, tests and publishes a new release automatically (`.
 
 The Quick Access panel only holds the selected game. The gear next to the panel's title (or **All games and settings** at the bottom) opens HDRDeck as a full screen, with these pages:
 
-- **Games**: every game in groups, with the running game on top. A game opens on its own page (route `/hdrdeck-game/<appid>`) with the same controls as in the panel; **B** goes back to the list.
+- **Games**: every game in groups, with the running game on top. Select a game for the same controls as in the panel; **B** goes back to the list.
 - **Updates**: ReShade, the RenoDX and Luma mod lists and HDRDeck itself, and **Update all** for every installed game.
 - **Settings**: launch options, RHI's game fixes, the controller shortcut and which games are listed.
 - **Other plugins**: which of your HDRDeck games MAKO, lsfg-vk or Decky Framegen get in the way of, and what HDRDeck checks for.

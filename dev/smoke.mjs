@@ -268,9 +268,9 @@ try {
   check((await installedGroup.locator(".icon img").count()) >= 1, "the page's game list shows Steam icons");
   await installedGroup.getByText("ELDEN RING", { exact: true }).click();
   await pageSection("ELDEN RING").getByText("Installed as dxgi.dll", { exact: false }).first().waitFor();
-  check((await fullPage.getAttribute("data-route")) === `/hdrdeck-game/${ELDEN}`, "a game opens on its own route, so Steam focuses it and B goes back");
-  check(!(await fullPage.locator("nav").count()), "the game's page has no sidebar to lose the focus to");
   check(true, "a game opens from the list, with the same actions as in the panel");
+  await page.waitForFunction(() => document.activeElement?.textContent === "Back to all games");
+  check(true, "opening a game moves the focus onto the game, not the sidebar");
   await shot("3b-page-game");
   await pageButton("Back to all games").click();
   await installedGroup.waitFor();
@@ -279,7 +279,14 @@ try {
   await pageButton("Back to all games").focus();
   await page.keyboard.press("Escape");
   await installedGroup.waitFor();
-  check((await fullPage.count()) === 1, "B goes back to the list too, not out of HDRDeck");
+  check((await fullPage.count()) === 1, "B goes back to the list too");
+  // Steam can still put the focus on the sidebar; B there must go back to the list as well.
+  await installedGroup.getByText("ELDEN RING", { exact: true }).click();
+  await pageButton("Back to all games").waitFor();
+  await fullPage.locator('nav [data-tab="games"]').focus();
+  await page.keyboard.press("Escape");
+  await installedGroup.waitFor();
+  check((await fullPage.count()) === 1, "B in the sidebar with a game open goes back to the list, not out of HDRDeck");
   await openFullPage("settings");
   await fullPage.locator('[data-page="settings"] input, [data-page="settings"] button').first().focus();
   await page.keyboard.press("Escape");
