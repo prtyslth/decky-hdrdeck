@@ -186,6 +186,11 @@ try {
   await pageButton("Back to all games").click();
   await installedGroup.waitFor();
   check(true, "and goes back to the list");
+  await installedGroup.getByText("ELDEN RING", { exact: true }).click();
+  await pageButton("Back to all games").focus();
+  await page.keyboard.press("Escape");
+  await installedGroup.waitFor();
+  check(true, "B goes back to the list too");
   await shot("3c-page-games");
   await page.locator("#close-page").click();
   await showQam();

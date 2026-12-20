@@ -167,8 +167,20 @@ export const Navigation = {
   },
 };
 
-export const Focusable = ({ children, className, style }: any) => (
-  <div className={className} style={style}>
+// B (Escape here) goes to the closest Focusable with onCancelButton, like Steam's gamepad events.
+export const Focusable = ({ children, className, style, onCancelButton }: any) => (
+  <div
+    className={className}
+    style={style}
+    onKeyDown={
+      onCancelButton &&
+      ((e: any) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        onCancelButton(new CustomEvent("vgp_oncancel", { bubbles: true, cancelable: true }));
+      })
+    }
+  >
     {children}
   </div>
 );

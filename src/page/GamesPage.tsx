@@ -25,7 +25,14 @@ export function GamesPage({ deck }: { deck: Deck }) {
     const back = () => setGame(null);
     return (
       <DialogBody>
-        <Focusable onCancelButton={back} onCancelActionDescription="All games">
+        <Focusable
+          onCancelButton={(evt) => {
+            // B goes back to the list here; without this it could also leave HDRDeck.
+            evt.stopPropagation();
+            back();
+          }}
+          onCancelActionDescription="All games"
+        >
           <StatusRows deck={deck} lastAction={false} />
           <Section>
             <ButtonItem layout="below" onClick={back}>
