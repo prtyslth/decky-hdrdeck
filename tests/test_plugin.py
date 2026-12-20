@@ -1,6 +1,7 @@
 """End-to-end: main.Plugin against a fake Steam library and fake internet."""
 
 import importlib
+import json
 import os
 import sys
 import tempfile
@@ -492,6 +493,134 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((status["addon_file"], status["addon_kind"]), ("renodx-custom.addon64", "local"))
         with open(os.path.join(self.game_dir(), "dxgi.dll"), "rb") as fh:
             self.assertIn(b"some other mod", fh.read())  # original restored when ReShade moved to d3d12.dll
+
+    # -- controller access to the ReShade menu ------------------------------------
+    def reshade_ini(self):
+        with open(os.path.join(self.game_dir(), "ReShade.ini")) as fh:
+            return fh.read()
+
+    async def test_controller_opens_reshade(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        self.assertIn("[INPUT]\nGamepadNavigation=1", self.reshade_ini())
+        self.assertTrue((await self.plugin.get_overview())["settings"]["reshade_gamepad"])
+
+        await self.plugin.set_settings({"reshade_gamepad": False})
+        self.assertNotIn("GamepadNavigation", self.reshade_ini())
+        self.assertTrue((await self.plugin.update(1245620))["ok"])
+        self.assertNotIn("GamepadNavigation", self.reshade_ini())  # updates follow the setting
+
+        await self.plugin.set_settings({"reshade_gamepad": True})
+        self.assertIn("GamepadNavigation=1", self.reshade_ini())
+        self.assertTrue((await self.plugin.uninstall(1245620))["ok"])
+        self.assertFalse(os.path.exists(os.path.join(self.game_dir(), "ReShade.ini")))  # HDRDeck made it
+
+    async def test_controller_setting_of_the_user_is_kept(self):
+        ini_path = write(os.path.join(self.game_dir(), "ReShade.ini"), "[INPUT]\nGamepadNavigation=0\nKeyOverlay=36,0,0,0\n")
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        self.assertIn("GamepadNavigation=0", self.reshade_ini())
+        await self.plugin.set_settings({"reshade_gamepad": False})
+        await self.plugin.set_settings({"reshade_gamepad": True})
+        self.assertIn("GamepadNavigation=0", self.reshade_ini())
+        self.assertTrue((await self.plugin.uninstall(1245620))["ok"])
+        self.assertIn("[INPUT]\nGamepadNavigation=0\nKeyOverlay=36,0,0,0\n", self.reshade_ini())  # someone else's file stays
+        os.unlink(ini_path)
+
+        # The user turned it on themselves: turning the setting off leaves it alone.
+        write(ini_path, "[INPUT]\nGamepadNavigation=1\n")
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        await self.plugin.set_settings({"reshade_gamepad": False})
+        self.assertIn("GamepadNavigation=1", self.reshade_ini())
+
+    async def test_controller_entry_is_taken_back_from_another_ini(self):
+        write(os.path.join(self.game_dir(), "ReShade.ini"), "[GENERAL]\nEffectSearchPaths=.\\reshade-shaders\\Shaders\n")
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        self.assertIn("GamepadNavigation=1", self.reshade_ini())
+        self.assertTrue((await self.plugin.uninstall(1245620))["ok"])
+        text = self.reshade_ini()
+        self.assertNotIn("GamepadNavigation", text)
+        self.assertIn("EffectSearchPaths=.\\reshade-shaders\\Shaders", text)
+
+    async def test_upgrade_from_an_older_version(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        await self.plugin._unload()
+        # What 0.4.x left behind: no controller setting, no entry in ReShade.ini, no "gamepad" in installs.json.
+        write(self.plugin.settings_path, json.dumps({"manage_launch_options": True, "use_rhi_manifest": True, "games": {}}))
+        with open(self.plugin.installer.state_path) as fh:
+            state = json.load(fh)
+        del state["1245620"]["ini"]["gamepad"]
+        write(self.plugin.installer.state_path, json.dumps(state))
+        write(os.path.join(self.game_dir(), "ReShade.ini"), self.reshade_ini().replace("GamepadNavigation=1\n", ""))
+
+        self.plugin = sys.modules["main"].Plugin()
+        for obj in (self.plugin, self.plugin.reshade, self.plugin.catalog, self.plugin.installer):
+            obj.http = self.http
+        await self.plugin._main()
+        self.assertIn("GamepadNavigation=1", self.reshade_ini())
+        self.assertTrue((await self.plugin.update(1245620))["ok"])
+        await self.plugin.set_settings({"reshade_gamepad": False})
+        self.assertNotIn("GamepadNavigation", self.reshade_ini())
+
+    async def test_existing_installs_get_the_controller_entry_at_start(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        ini_path = os.path.join(self.game_dir(), "ReShade.ini")
+        with open(ini_path) as fh:
+            text = fh.read()
+        write(ini_path, text.replace("GamepadNavigation=1", ""))  # made by an earlier version
+        await self.plugin._main()
+        self.assertIn("GamepadNavigation=1", self.reshade_ini())
+
+    # -- other launchers ------------------------------------------------------------
+    async def test_decky_framegen_needs_its_optiscaler_first(self):
+        fgmod = "~/fgmod/fgmod %command%"
+        os.unlink(os.path.join(self.game_dir(), "dxgi.dll"))
+        compat = await self.plugin.get_compat(1245620, fgmod)
+        self.assertEqual(compat["launchers"], ["Decky Framegen"])
+        self.assertEqual(compat["notes"][0]["title"], "Start the game once first")
+        result = await self.plugin.install(1245620, True, None, False, fgmod)
+        self.assertFalse(result["ok"])
+        self.assertIn("Start the game once", result["error"])
+        self.assertEqual(sorted(os.listdir(self.game_dir())), ["eldenring.exe", "start_protected_game.exe"])
+
+        # After a start, Decky Framegen's OptiScaler is dxgi.dll and loads ReShade.
+        self.add_optiscaler()
+        self.assertEqual((await self.plugin.get_compat(1245620, fgmod))["notes"][0]["level"], "info")
+        result = await self.plugin.install(1245620, True, None, False, fgmod)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["status"]["mode"], result["status"]["dll_name"]), ("optiscaler", "ReShade64.dll"))
+        self.assertIn("LoadReshade=true", self.opti_ini())
+
+    async def test_decky_framegen_after_hdrdeck(self):
+        fgmod = "~/fgmod/fgmod %command%"
+        os.unlink(os.path.join(self.game_dir(), "dxgi.dll"))
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        ours = self.read(os.path.join(self.game_dir(), "dxgi.dll"))
+        note = (await self.plugin.get_compat(1245620, fgmod))["notes"][0]
+        self.assertEqual((note["level"], note["title"]), ("warning", "Decky Framegen and ReShade clash"))
+
+        # Its first start moves our dxgi.dll to dxgi.dll.b and puts OptiScaler there.
+        os.replace(os.path.join(self.game_dir(), "dxgi.dll"), os.path.join(self.game_dir(), "dxgi.dll.b"))
+        self.add_optiscaler()
+        self.assertIn("Press Update", (await self.plugin.get_game(1245620))["status"]["problems"][0])
+        result = await self.plugin.update(1245620, False, fgmod)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["status"]["mode"], "optiscaler")
+        files = os.listdir(self.game_dir())
+        self.assertNotIn("dxgi.dll.b", files)  # our copy, not Decky Framegen's
+        self.assertIn("ReShade64.dll", files)
+        self.assertNotEqual(self.read(os.path.join(self.game_dir(), "dxgi.dll")), ours)
+
+    async def test_backup_named_like_ours_but_different_stays(self):
+        os.unlink(os.path.join(self.game_dir(), "dxgi.dll"))
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        theirs = write(os.path.join(self.game_dir(), "dxgi.dll.b"), build_pe(True, dll=True, marker=b"a backup of something else"))
+        self.assertTrue((await self.plugin.uninstall(1245620))["ok"])
+        self.assertTrue(os.path.isfile(theirs))
+
+    def add_optiscaler(self):
+        """What Decky Framegen's fgmod script copies into a game at its start."""
+        game = self.game_dir()
+        write(os.path.join(game, "dxgi.dll"), build_pe(True, dll=True, marker=b"OptiScaler"))
+        write(os.path.join(game, "OptiScaler.ini"), "[Upscalers]\nDx12Upscaler=auto\n\n[Plugins]\nLoadReshade=auto\n")
 
     # -- HelixSR / OptiScaler ---------------------------------------------------
     def add_helixsr(self, name="dxgi.dll", load_reshade="auto"):

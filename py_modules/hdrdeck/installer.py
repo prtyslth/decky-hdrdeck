@@ -13,7 +13,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from . import gameinfo, ini, pe
+from . import compat, gameinfo, ini, pe
 from .net import Http, HttpError
 from .reshade import ReShadeError, ReShadeManager
 from .util import find_case_insensitive, load_json, save_json, sha256_file
@@ -31,6 +31,9 @@ INI_DEFAULTS: Dict[str, Dict[str, str]] = {
     "OVERLAY": {"TutorialProgress": "4", "VariableListUseTabs": "1"},
 }
 RESHADE_LOGS = ("ReShade.log", "ReShade.log.old")
+# Hidden ReShade option (read, never written by ReShade): the controller moves
+# around the ReShade menu, and L1 + R1 + Start opens it. The Deck has no Home key.
+GAMEPAD_SECTION, GAMEPAD_KEY = "INPUT", "GamepadNavigation"
 
 
 class InstallError(Exception):
@@ -45,6 +48,22 @@ def _load_reshade(ini_path: str) -> Optional[str]:
     except OSError:
         return None
     return value.strip().lower() if value is not None else None
+
+
+def _ini_value(path: str, section: str, key: str) -> Optional[str]:
+    """A value in an ini file; None if the file or the key does not exist."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+            return ini.IniFile(fh.read()).get(section, key)
+    except OSError:
+        return None
+
+
+def _sha256(path: str) -> Optional[str]:
+    try:
+        return sha256_file(path)
+    except OSError:
+        return None
 
 
 def _set_load_reshade(ini_path: str, value: str) -> None:
@@ -70,6 +89,10 @@ class InstallOptions:
     local_addon: Optional[str] = None
     # Delete files of other installs instead of keeping them as backups.
     discard_conflicts: bool = False
+    # Let the controller open and use the ReShade menu (GamepadNavigation=1 unless the user set it).
+    gamepad: bool = True
+    # Launchers in front of %command% (launchopts.launchers), e.g. "fgmod".
+    launchers: List[str] = field(default_factory=list)
 
 
 class Installer:
@@ -250,6 +273,11 @@ class Installer:
                 dll_name = gameinfo.RESHADE_VIA_OPTISCALER
         if opts.reshade and not dll_name:
             raise InstallError("ReShade cannot hook this game's graphics API. You can force a DLL name under Advanced.")
+        if opts.reshade and "fgmod" in opts.launchers:
+            # Decky Framegen swaps proxy DLLs at every start; only its OptiScaler can load ReShade.
+            blocked = compat.fgmod_blocks(bool(loader), is64)
+            if blocked:
+                raise InstallError(blocked)
         if scan.is64 is None and opts.reshade:
             warnings.append("Could not detect whether the game is 32- or 64-bit; assumed 64-bit.")
 
@@ -388,11 +416,19 @@ class Installer:
                 ini_path = find_case_insensitive(target, INI_NAME) or os.path.join(target, INI_NAME)
                 created = not os.path.exists(ini_path)
                 values = {k: dict(v) for k, v in INI_DEFAULTS.items()}
+                prev_ini = rec.get("ini") or {}
+                gamepad = bool(prev_ini.get("gamepad"))
+                if opts.gamepad and _ini_value(ini_path, GAMEPAD_SECTION, GAMEPAD_KEY) is None:
+                    values[GAMEPAD_SECTION] = {GAMEPAD_KEY: "1"}
+                    gamepad = True
                 if game.ini_overrides:
                     values["renodx"] = {k: str(v) for k, v in game.ini_overrides.items()}
                 ini.update_file(ini_path, values, overwrite=False)
-                prev_ini = rec.get("ini") or {}
-                rec["ini"] = {"file": os.path.basename(ini_path), "created": bool(prev_ini.get("created") or created)}
+                rec["ini"] = {
+                    "file": os.path.basename(ini_path),
+                    "created": bool(prev_ini.get("created") or created),
+                    "gamepad": gamepad,
+                }
 
             if addon_source:
                 name = os.path.basename(addon_source)
@@ -501,6 +537,44 @@ class Installer:
         self._save()
         return info
 
+    def apply_gamepad(self, enabled: bool) -> int:
+        """Turns controller access to the ReShade menu on or off in every install.
+
+        On: GamepadNavigation=1 where the ini has no such entry. Off: removes the
+        entries this plugin added (a value the user set stays). Returns the number
+        of games changed.
+        """
+        changed = 0
+        for rec in list(self.state.values()):  # an install may add a record meanwhile
+            ini_rec = rec.get("ini")
+            target = rec.get("target_dir")
+            if not ini_rec or not target or not rec.get("reshade"):
+                continue
+            path = find_case_insensitive(target, ini_rec.get("file") or INI_NAME)
+            if not path or not os.path.isfile(path):
+                continue
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+                    doc = ini.IniFile(fh.read())
+                current = doc.get(GAMEPAD_SECTION, GAMEPAD_KEY)
+                if enabled and current is None:
+                    doc.set(GAMEPAD_SECTION, GAMEPAD_KEY, "1")
+                    ini_rec["gamepad"] = True
+                elif not enabled and ini_rec.get("gamepad") and current == "1":
+                    doc.remove(GAMEPAD_SECTION, GAMEPAD_KEY)
+                    ini_rec["gamepad"] = False
+                else:
+                    continue
+                with open(path, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(doc.text())
+                changed += 1
+            except OSError as err:
+                if self.log:
+                    self.log.warning("Could not update %s: %s", path, err)
+        if changed:
+            self._save()
+        return changed
+
     def set_launch_env(self, appid: int, env: List[str]) -> None:
         """Remembers which environment variables the plugin added to the launch options."""
         rec = self.record(appid)
@@ -555,16 +629,27 @@ class Installer:
             path = find_case_insensitive(target, rs["file"])
             if path and self._is_ours(path, rec) and self._remove(path):
                 removed.append(os.path.basename(path))
+            # Decky Framegen moves a proxy DLL it replaces to "<name>.b": that copy is ours too.
+            aside = find_case_insensitive(target, rs["file"] + ".b")
+            if aside and rs.get("sha256") and _sha256(aside) == rs["sha256"] and self._remove(aside):
+                removed.append(os.path.basename(aside))
         addon = rec.get("addon") or {}
         if addon.get("file") and self._remove(find_case_insensitive(target, addon["file"])):
             removed.append(addon["file"])
         ini_rec = rec.get("ini") or {}
-        if (
-            not keep_config
-            and ini_rec.get("created")
-            and self._remove(find_case_insensitive(target, ini_rec.get("file") or INI_NAME))
-        ):
+        ini_path = find_case_insensitive(target, ini_rec.get("file") or INI_NAME)
+        if not keep_config and ini_rec.get("created") and self._remove(ini_path):
             removed.append(ini_rec.get("file") or INI_NAME)
+        elif not keep_config and ini_path and ini_rec.get("gamepad"):
+            # Someone else's ini: take back only the controller entry this plugin added.
+            try:
+                with open(ini_path, "r", encoding="utf-8", errors="replace", newline="") as fh:
+                    doc = ini.IniFile(fh.read())
+                if doc.get(GAMEPAD_SECTION, GAMEPAD_KEY) == "1" and doc.remove(GAMEPAD_SECTION, GAMEPAD_KEY):
+                    with open(ini_path, "w", encoding="utf-8", newline="") as fh:
+                        fh.write(doc.text())
+            except OSError:
+                pass
         for log in RESHADE_LOGS:
             if self._remove(find_case_insensitive(target, log)):
                 removed.append(log)

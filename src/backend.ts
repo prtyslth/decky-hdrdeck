@@ -4,6 +4,8 @@ export interface Settings {
   manage_launch_options: boolean;
   use_rhi_manifest: boolean;
   show_all_games: boolean;
+  /** GamepadNavigation=1 in ReShade.ini: L1 + R1 + Start opens the ReShade menu. */
+  reshade_gamepad: boolean;
 }
 
 /** Backed-up files of other installs and files removed by "Reset game". */
@@ -182,6 +184,20 @@ export interface ResetResult {
   quarantine?: string | null;
 }
 
+/** What another plugin's launcher (MAKO, lsfg-vk, Decky Framegen) or a launch option means for this game. */
+export interface CompatNote {
+  id: string;
+  level: "warning" | "info";
+  title: string;
+  text: string;
+}
+
+export interface Compat {
+  /** Launchers in front of %command%, e.g. "MAKO". */
+  launchers: string[];
+  notes: CompatNote[];
+}
+
 export interface UpdateAllResult {
   ok: boolean;
   results: { appid: number; name: string; ok: boolean; error?: string }[];
@@ -194,11 +210,16 @@ export const getGame = callable<[appid: number, rescan: boolean], GameDetail>("g
 export const setGamePrefs = callable<[appid: number, prefs: Record<string, string | null>], GameDetail>("set_game_prefs");
 export const getModChoices = callable<[], { id: string; label: string }[]>("get_mod_choices");
 // discard: delete files of conflicting installs instead of keeping them as backups.
-export const install = callable<[appid: number, renodx: boolean, localAddon: string | null, discard: boolean], ActionResult>("install");
+// launchOptions: the game's launch options, to spot launchers such as Decky Framegen.
+export const install = callable<
+  [appid: number, renodx: boolean, localAddon: string | null, discard: boolean, launchOptions: string | null],
+  ActionResult
+>("install");
 export const installAddonOnly = callable<[appid: number, localAddon: string | null, discard: boolean], ActionResult>(
   "install_addon_only",
 );
-export const update = callable<[appid: number, discard: boolean], ActionResult>("update");
+export const update = callable<[appid: number, discard: boolean, launchOptions: string | null], ActionResult>("update");
+export const getCompat = callable<[appid: number, launchOptions: string | null], Compat>("get_compat");
 export const deleteBackups = callable<[appid: number | null], { ok: boolean; error?: string; files?: number; bytes?: number }>(
   "delete_backups",
 );

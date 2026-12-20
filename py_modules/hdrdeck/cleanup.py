@@ -152,6 +152,16 @@ def _scan_dir(directory: str, root: str, out: Dict[str, ModFile]) -> None:
             proxy_tools[real] = tool
             add(real, tool, reason)
 
+    # Decky Framegen moves proxy DLLs it replaces to "<name>.b" and its uninstaller
+    # puts them back; tool copies among them are removed with the rest.
+    for name in TOOL_DLLS:
+        real = lower.get(name + ".b")
+        if not real or not os.path.isfile(os.path.join(directory, real)):
+            continue
+        tool, needle = gameinfo.identify_dll_signature(os.path.join(directory, real))
+        if tool in _DLL_TOOLS:
+            add(real, tool, f'contains "{needle}", moved aside by Decky Framegen')
+
     # fakenvapi (shipped with OptiScaler) only when its config is there too.
     if "fakenvapi.ini" in lower and "nvapi64.dll" in lower:
         add(lower["nvapi64.dll"], "OptiScaler", "next to fakenvapi.ini")

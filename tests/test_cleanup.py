@@ -89,6 +89,18 @@ class FindModsTests(unittest.TestCase):
             ["DXVK", "Luma", "OptiScaler", "ReShade", "ReShade add-on", "RenoDX", "dgVoodoo"],
         )
 
+    def test_tools_moved_aside_by_decky_framegen(self):
+        write(os.path.join(self.bin, "dxgi.dll"), dll(b"OptiScaler"))
+        write(os.path.join(self.bin, "dxgi.dll.b"), dll(b"crosire reshade"))
+        write(os.path.join(self.bin, "winmm.dll.b"), dll(b"plain game dll"))  # unknown: never touched
+        write(os.path.join(self.bin, "d3dcompiler_47.dll.b"), dll(b"Microsoft"))  # the game's own
+        found = {f.rel: (f.tool, f.reason) for f in cleanup.find_mods(self.root, [self.bin])}
+        rel = "Game/Binaries/Win64/"
+        self.assertEqual(found[rel + "dxgi.dll.b"], ("ReShade", 'contains "crosire", moved aside by Decky Framegen'))
+        self.assertEqual(found[rel + "dxgi.dll"][0], "OptiScaler")
+        self.assertNotIn(rel + "winmm.dll.b", found)
+        self.assertNotIn(rel + "d3dcompiler_47.dll.b", found)
+
     def test_special_k_enb_and_asi_loader(self):
         b = self.bin
         write(os.path.join(b, "dxgi.dll"), dll(b"SpecialK64"))

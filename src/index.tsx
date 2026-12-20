@@ -551,6 +551,15 @@ function Content() {
               </PanelSectionRow>
               <PanelSectionRow>
                 <ToggleField
+                  label="Open ReShade with the controller"
+                  description="Hold L1 + R1 and press ☰ to open the ReShade menu, then move around in it with the controller. The game still gets the button presses, so pause it first."
+                  disabled={locked}
+                  checked={settings.reshade_gamepad}
+                  onChange={(v) => changeSetting({ reshade_gamepad: v })}
+                />
+              </PanelSectionRow>
+              <PanelSectionRow>
+                <ToggleField
                   label="Use RHI game fixes"
                   description="Name mappings, install folders and API hints from RHI's public manifest"
                   checked={settings.use_rhi_manifest}
@@ -610,7 +619,16 @@ function Content() {
           <PanelSectionRow>
             <Field
               label="In-game menu"
-              description="Press Home to open ReShade and RenoDX. Bind Home to a back button in the game's controller layout."
+              description={
+                (settings?.reshade_gamepad ? "Hold L1 + R1 and press ☰ to open ReShade and RenoDX, or press Home. " : "Press Home to open ReShade and RenoDX. ") +
+                "Home can be bound to a back button in the game's controller layout."
+              }
+            />
+          </PanelSectionRow>
+          <PanelSectionRow>
+            <Field
+              label="MAKO, lsfg-vk, Decky Framegen"
+              description="Games that start through these plugins can lose HDR or ReShade. The game page says what to change."
             />
           </PanelSectionRow>
           <PanelSectionRow>

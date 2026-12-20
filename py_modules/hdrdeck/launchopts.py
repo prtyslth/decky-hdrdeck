@@ -8,6 +8,7 @@ Existing user launch options are preserved; only our entries are touched.
 from __future__ import annotations
 
 import re
+import shlex
 from typing import Dict, Iterable, List, Optional, Tuple
 
 COMMAND = "%command%"
@@ -15,6 +16,18 @@ MODE = "n,b"
 _WDO_RE = re.compile(r"(?<!\S)WINEDLLOVERRIDES=(\"[^\"]*\"|'[^']*'|\S*)")
 
 Entry = Tuple[List[str], str]
+
+# Launchers other Decky plugins put in front of %command%, by file name.
+LAUNCHERS: Dict[str, str] = {
+    "mako-run": "mako",  # MAKO (frame generation, scaling, shaders)
+    "mako-launch": "mako",
+    "fgmod": "fgmod",  # Decky Framegen: copies OptiScaler into the game at every start
+    "fgmod-uninstaller.sh": "fgmod-uninstaller",  # Decky Framegen: removes OptiScaler at the next start
+    ".lsfg": "lsfg",  # lsfg-vk
+    "lsfg": "lsfg",
+    "lsfg-vk-experimental": "lsfg",
+}
+_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def _split(opts: str) -> Tuple[str, str, bool]:
@@ -120,3 +133,37 @@ def has_override(opts: str, dll: str) -> bool:
         return False
     key = _dll_key(dll)
     return any(key in [_dll_key(k) for k in keys] and mode.replace(" ", "").startswith("n") for keys, mode in _parse_value(match.group(1)))
+
+
+def _tokens(text: str) -> List[str]:
+    try:
+        return shlex.split(text)
+    except ValueError:  # unbalanced quotes: Steam passes such options on as they are
+        return text.split()
+
+
+def launchers(opts: str) -> List[str]:
+    """Known launchers (LAUNCHERS values) in front of %command%, in order."""
+    prefix, _, had_command = _split(opts)
+    found: List[str] = []
+    if not had_command:
+        return found
+    for token in _tokens(prefix):
+        if _ENV_ASSIGNMENT.match(token):
+            continue
+        name = token.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
+        kind = LAUNCHERS.get(name)
+        if kind and kind not in found:
+            found.append(kind)
+    return found
+
+
+def env_value(opts: str, key: str) -> Optional[str]:
+    """Value of `KEY=...` in front of %command%, or None."""
+    prefix, _, had_command = _split(opts)
+    if not had_command:
+        return None
+    for token in _tokens(prefix):
+        if token.startswith(key + "="):
+            return token.split("=", 1)[1]
+    return None

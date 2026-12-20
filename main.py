@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import decky
 
-from hdrdeck import cleanup, gameinfo, ini, launchopts, steam
+from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, steam
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
 from hdrdeck.renodx import CatalogStore, match_game
@@ -26,6 +26,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "manage_launch_options": True,
     "use_rhi_manifest": True,
     "show_all_games": False,
+    # GamepadNavigation=1 in ReShade.ini: L1 + R1 + Start opens the ReShade menu.
+    "reshade_gamepad": True,
 }
 # Names ReShade exports entry points for (there is no d3d8 proxy).
 # Proton installs these as native DLLs (DXVK, VKD3D-Proton), and Windows load
@@ -258,6 +260,12 @@ class Plugin:
     # ------------------------------------------------------------ lifecycle
     async def _main(self) -> None:
         decky.logger.info("HDRDeck backend started")
+        try:
+            # Installs made before the setting existed get it too (entries the user set stay).
+            async with self.lock:
+                await self._run(self.installer.apply_gamepad, bool(self.settings["reshade_gamepad"]))
+        except Exception:
+            decky.logger.exception("Could not apply the controller setting to ReShade.ini")
 
     async def _unload(self) -> None:
         if self._refreshing():
@@ -284,11 +292,15 @@ class Plugin:
         }
 
     async def set_settings(self, values: Dict[str, Any]) -> Dict[str, Any]:
+        gamepad = self.settings["reshade_gamepad"]
         for key, value in (values or {}).items():
             if key in DEFAULT_SETTINGS:
                 self.settings[key] = bool(value)
         self.catalog.use_manifest = bool(self.settings["use_rhi_manifest"])
         self._save_settings()
+        if self.settings["reshade_gamepad"] != gamepad:
+            async with self.lock:  # not while an install writes the same ReShade.ini
+                await self._run(self.installer.apply_gamepad, bool(self.settings["reshade_gamepad"]))
         return await self.get_overview()
 
     async def list_games(self, force: bool = False) -> List[Dict[str, Any]]:
@@ -413,6 +425,7 @@ class Plugin:
                 ctx = self._context(app, scan)
                 if opts.dll_name is None:
                     opts.dll_name = self._effective_dll(app, scan)
+                opts.gamepad = bool(self.settings["reshade_gamepad"])
 
                 async def progress(message: str, fraction: Optional[float]) -> None:
                     await self._progress(app.appid, message, fraction)
@@ -437,10 +450,20 @@ class Plugin:
                 self.busy = None
 
     async def install(
-        self, appid: int, renodx: bool = True, local_addon: Optional[str] = None, discard: bool = False
+        self,
+        appid: int,
+        renodx: bool = True,
+        local_addon: Optional[str] = None,
+        discard: bool = False,
+        launch_options: Optional[str] = None,
     ) -> Dict[str, Any]:
+        """`launch_options`: the game's current launch options, to spot other launchers (Decky Framegen)."""
         opts = InstallOptions(
-            reshade=True, renodx=bool(renodx or local_addon), local_addon=local_addon or None, discard_conflicts=bool(discard)
+            reshade=True,
+            renodx=bool(renodx or local_addon),
+            local_addon=local_addon or None,
+            discard_conflicts=bool(discard),
+            launchers=launchopts.launchers(launch_options or ""),
         )
         return await self._do_install(int(appid), opts)
 
@@ -448,12 +471,28 @@ class Plugin:
         opts = InstallOptions(reshade=False, renodx=True, local_addon=local_addon or None, discard_conflicts=bool(discard))
         return await self._do_install(int(appid), opts)
 
-    async def update(self, appid: int, discard: bool = False) -> Dict[str, Any]:
+    async def update(self, appid: int, discard: bool = False, launch_options: Optional[str] = None) -> Dict[str, Any]:
         status = self.installer.status(int(appid))
         if not status.get("installed"):
             return {"ok": False, "error": "Not installed"}
         keep_addon = bool(status.get("addon_file")) and status.get("addon_kind") != "local"
-        return await self._do_install(int(appid), InstallOptions(reshade=True, renodx=keep_addon, discard_conflicts=bool(discard)))
+        opts = InstallOptions(
+            reshade=True,
+            renodx=keep_addon,
+            discard_conflicts=bool(discard),
+            launchers=launchopts.launchers(launch_options or ""),
+        )
+        return await self._do_install(int(appid), opts)
+
+    async def get_compat(self, appid: int, options: Optional[str] = None) -> Dict[str, Any]:
+        """Other launchers in the game's launch options (MAKO, lsfg-vk, Decky Framegen) and what they mean for HDR."""
+        app = await self._app(int(appid))
+        status = self.installer.status(app.appid)
+        scan = await self._scan(app)
+        target = status.get("target_dir") or scan.target_dir
+        found = gameinfo.detect_optiscaler(target) if target and os.path.isdir(target) else None
+        is64 = status["bits"] == 64 if status.get("bits") in (32, 64) else scan.is64 is not False
+        return compat.notes(self.home, app.appid, options, status, bool(found and found.get("dll")), is64)
 
     async def delete_backups(self, appid: Optional[int] = None) -> Dict[str, Any]:
         """Deletes backed-up files of other installs and files removed by "Reset game"."""
