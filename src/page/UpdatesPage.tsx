@@ -1,7 +1,7 @@
 import { ButtonItem, DialogBody, Field } from "@decky/ui";
-import { checkForUpdates, copyInstallUrl, downloadReshade, refreshModList, updateAllGames } from "../actions";
+import { BUTTON, checkForUpdates, copyInstallUrl, downloadReshade, refreshModList, updateAllGames } from "../actions";
 import { Section } from "../layout";
-import { ago, plural } from "../store";
+import { ago, plural, useButtonText } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows } from "./common";
 
@@ -10,6 +10,13 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
   const cachedReshade = overview?.reshade.cached[0];
   const pluginUpdate = overview?.plugin_update;
   const installed = overview?.installed_count ?? 0;
+  const text = {
+    download: useButtonText(BUTTON.downloadReshade),
+    updateAll: useButtonText(BUTTON.updateAll),
+    refresh: useButtonText(BUTTON.refresh),
+    check: useButtonText(BUTTON.checkUpdates),
+    copy: useButtonText(BUTTON.copyUrl),
+  };
   const pluginStatus = pluginUpdate?.latest
     ? pluginUpdate.update_available
       ? `Version ${pluginUpdate.latest} is available. Install it in Decky's settings: Developer, Install Plugin from URL.`
@@ -25,7 +32,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
         <Field focusable label="ReShade" description={latestReshade ? `Latest version: ${latestReshade}` : undefined}>
           {cachedReshade ?? "Not downloaded"}
         </Field>
-        {(!cachedReshade || (latestReshade !== null && latestReshade !== cachedReshade)) && (
+        {(!cachedReshade || (latestReshade !== null && latestReshade !== cachedReshade) || text.download) && (
           <ButtonItem
             layout="inline"
             label="Download the latest ReShade"
@@ -33,7 +40,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
             disabled={deck.locked}
             onClick={downloadReshade}
           >
-            Download
+            {text.download ?? "Download"}
           </ButtonItem>
         )}
         {installed > 0 && (
@@ -44,7 +51,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
             disabled={deck.locked}
             onClick={updateAllGames}
           >
-            Update all
+            {text.updateAll ?? "Update all"}
           </ButtonItem>
         )}
       </Section>
@@ -67,7 +74,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
           disabled={deck.locked || deck.scanning}
           onClick={refreshModList}
         >
-          Refresh
+          {text.refresh ?? "Refresh"}
         </ButtonItem>
       </Section>
       <Section title="HDRDeck">
@@ -75,7 +82,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
           {overview?.version ?? ""}
         </Field>
         <ButtonItem layout="inline" label="Check for HDRDeck updates" disabled={deck.locked} onClick={checkForUpdates}>
-          Check
+          {text.check ?? "Check"}
         </ButtonItem>
         <ButtonItem
           layout="inline"
@@ -83,7 +90,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
           description={pluginUpdate?.install_url}
           onClick={() => pluginUpdate && copyInstallUrl(pluginUpdate.install_url)}
         >
-          Copy
+          {text.copy ?? "Copy"}
         </ButtonItem>
       </Section>
     </DialogBody>

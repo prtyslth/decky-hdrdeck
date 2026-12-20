@@ -72,6 +72,40 @@ export function notify(body: string, full?: string) {
   if (full) lastActionSignal.set(full);
 }
 
+// Feedback shown on the button that was pressed ("Copied", "Up to date", ...) instead
+// of a toast. Kept outside components: the panel is re-created while it shows.
+const buttonTexts = signal<Record<string, string>>({});
+const buttonTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Shows `text` on button `id` for `ms` (0: until replaced); null brings back its label. */
+export function setButtonText(id: string, text: string | null, ms = 3000) {
+  clearTimeout(buttonTimers.get(id));
+  buttonTimers.delete(id);
+  const next = { ...buttonTexts.get() };
+  if (text === null) Reflect.deleteProperty(next, id);
+  else next[id] = text;
+  buttonTexts.set(next);
+  if (text !== null && ms > 0) buttonTimers.set(id, setTimeout(() => setButtonText(id, null), ms));
+}
+
+/** The text button `id` shows right now, or null for its normal label. */
+export function useButtonText(id: string): string | null {
+  return useSignal(buttonTexts)[id] ?? null;
+}
+
+/** Runs an action whose outcome shows on its button: `pending` while it runs, then the returned text. */
+export async function onButton(id: string, pending: string, action: () => Promise<string>) {
+  setButtonText(id, pending, 0);
+  let result = "Failed";
+  try {
+    result = await action();
+  } catch (e) {
+    lastActionSignal.set(`Failed: ${e}`);
+  } finally {
+    setButtonText(id, result, 4000);
+  }
+}
+
 export function ago(ts: number): string {
   if (!ts) return "never";
   const minutes = Math.round((Date.now() / 1000 - ts) / 60);

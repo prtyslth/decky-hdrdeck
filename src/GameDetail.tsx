@@ -25,6 +25,7 @@ import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
 import { ResetGameModal } from "./ResetGameModal";
+import { onButton, useButtonText } from "./store";
 
 let cachedModChoices: { data: string; label: string }[] | null = null;
 // Steam re-creates the Quick Access panel when a dropdown menu opens or the
@@ -148,6 +149,11 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const [launchOk, setLaunchOk] = useState<boolean | null>(null);
   const [compat, setCompat] = useState<Compat | null>(cachedCompat.get(appid) ?? null);
   const alive = useRef(true);
+  // Quick actions show their outcome on their button instead of in a toast.
+  const buttonId = { fix: `fix-launch-${appid}`, rescan: `rescan-${appid}`, backups: `delete-backups-${appid}` };
+  const fixText = useButtonText(buttonId.fix);
+  const rescanText = useButtonText(buttonId.rescan);
+  const backupsText = useButtonText(buttonId.backups);
 
   useEffect(() => {
     alive.current = true;
@@ -227,6 +233,13 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     lastActions.set(appid, full ?? short);
     if (alive.current) setLastAction(full ?? short);
     toaster.toast({ title: truncate(detail.name, 32), body: short });
+  };
+
+  /** The whole story in the "Last action" row, without a toast; returns the button text. */
+  const note = (button: string, full: string) => {
+    lastActions.set(appid, full);
+    if (alive.current) setLastAction(full);
+    return button;
   };
 
   /** Runs a backend action, then fixes up launch options and reports the outcome. */
@@ -397,9 +410,11 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     if (!ok) return;
     setBusy(true);
     try {
-      const res = await deleteBackups(appid);
-      if (res.ok) report("Backups deleted", `Deleted ${res.files} backed-up file${res.files === 1 ? "" : "s"}.`);
-      else report("Could not delete backups", res.error ?? "Could not delete the backups.");
+      await onButton(buttonId.backups, "Deleting…", async () => {
+        const res = await deleteBackups(appid);
+        if (!res.ok) return note("Could not delete", res.error ?? "Could not delete the backups.");
+        return `Deleted ${res.files} file${res.files === 1 ? "" : "s"}`;
+      });
     } finally {
       setBusy(false);
       await load();
@@ -421,11 +436,19 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   };
 
   const fixLaunchOptions = async () => {
-    const change = await applyLaunchOptions(appid);
-    if (change.ok) report("Launch options fixed", `Launch options are now: ${change.after}`);
-    else report("Could not fix launch options", "Could not read or set the launch options.");
+    await onButton(buttonId.fix, "Fixing…", async () => {
+      const change = await applyLaunchOptions(appid);
+      if (!change.ok) return note("Could not fix", "Could not read or set the launch options.");
+      return note("Fixed", `Launch options are now: ${change.after}`);
+    });
     load();
   };
+
+  const rescan = () =>
+    onButton(buttonId.rescan, "Rescanning…", async () => {
+      await load(true);
+      return "Rescanned";
+    });
 
   const bits = scan.is64 === null ? "unknown bitness" : scan.is64 ? "64-bit" : "32-bit";
   const keepOwn = detail.prefs.mod_choice === "keep";
@@ -615,10 +638,10 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               </ButtonItem>
             </Row>
           )}
-          {launchOk === false && (
+          {(launchOk === false || fixText) && (
             <Row>
-              <ButtonItem layout="below" disabled={locked} onClick={fixLaunchOptions}>
-                Fix launch options
+              <ButtonItem layout="below" disabled={locked || launchOk !== false} onClick={fixLaunchOptions}>
+                {fixText ?? "Fix launch options"}
               </ButtonItem>
             </Row>
           )}
@@ -772,20 +795,20 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           </ButtonItem>
         </Row>
         <Row>
-          <ButtonItem layout="below" disabled={locked} onClick={() => load(true)}>
-            Rescan game files
+          <ButtonItem layout="below" disabled={locked} onClick={rescan}>
+            {rescanText ?? "Rescan game files"}
           </ButtonItem>
         </Row>
         {otherTools.length === 0 && resetButton}
-        {detail.backups.files > 0 && (
+        {(detail.backups.files > 0 || backupsText) && (
           <Row>
             <ButtonItem
               layout="below"
-              disabled={locked}
+              disabled={locked || !detail.backups.files}
               description={`${detail.backups.files} file${detail.backups.files === 1 ? "" : "s"}, ${formatSize(detail.backups.bytes)}`}
               onClick={doDeleteBackups}
             >
-              Delete backups
+              {backupsText ?? "Delete backups"}
             </ButtonItem>
           </Row>
         )}
