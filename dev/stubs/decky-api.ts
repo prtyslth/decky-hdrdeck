@@ -51,3 +51,13 @@ export async function openFilePicker() {
 }
 
 export const definePlugin = (fn: any) => fn;
+
+// Routes the plugin registers; dev/entry.tsx shows the one Navigation.Navigate picked.
+export const routerHook = {
+  addRoute(path: string, component: any) {
+    ((window as any).__routes ??= {})[path] = component;
+  },
+  removeRoute(path: string) {
+    delete (window as any).__routes?.[path];
+  },
+};

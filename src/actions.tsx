@@ -1,0 +1,134 @@
+// Plugin-wide actions, started from the full-screen page (and the panel's update notice).
+import { ConfirmModal, showModal } from "@decky/ui";
+import { checkPluginUpdate, deleteBackups, refreshCatalog, resetCandidates, updateAll, updateReshade } from "./backend";
+import { copyText } from "./clipboard";
+import { formatSize, invalidateDetails, invalidateModChoices } from "./GameDetail";
+import { resetWithOptions } from "./reset";
+import { ResetAllModal, ResetChoice } from "./ResetAllModal";
+import { bumpData, notify, plural, progressSignal } from "./store";
+import { checkReshadeVersion, guarded, loadGames, loadOverview, reloadAll } from "./useDeck";
+
+export function confirm(title: string, description: string, ok: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    showModal(
+      <ConfirmModal
+        strTitle={title}
+        strDescription={description}
+        strOKButtonText={ok}
+        onOK={() => resolve(true)}
+        onCancel={() => resolve(false)}
+      />,
+    );
+  });
+}
+
+export async function copyInstallUrl(url: string) {
+  if (await copyText(url)) notify("Install URL copied");
+  else notify("Could not copy the URL", `Could not copy. The install URL is ${url}`);
+}
+
+export const downloadReshade = () =>
+  guarded(async () => {
+    const res = await updateReshade();
+    if (res.ok) notify(`ReShade ${res.version} is ready`);
+    else notify("ReShade download failed", res.error ?? "The ReShade download failed.");
+    await loadOverview();
+  });
+
+export const updateAllGames = () =>
+  guarded(async () => {
+    const res = await updateAll();
+    const failed = res.results.filter((r) => !r.ok);
+    if (failed.length)
+      notify(
+        `${failed.length} of ${res.results.length} updates failed`,
+        failed.map((f) => `${f.name}: ${f.error}`).join(" "),
+      );
+    else notify(`Updated ${plural(res.results.length, "game")}`);
+    reloadAll();
+  });
+
+export const refreshModList = () =>
+  guarded(async () => {
+    await refreshCatalog();
+    invalidateModChoices();
+    await loadOverview();
+    await loadGames(true);
+    bumpData();
+    checkReshadeVersion(true);
+  });
+
+export const checkForUpdates = () =>
+  guarded(async () => {
+    const res = await checkPluginUpdate(true);
+    if (res.update_available) notify(`HDRDeck ${res.latest} is available`);
+    else if (res.latest) notify("HDRDeck is up to date");
+    else notify("Update check failed", `Could not check for updates: ${res.error}`);
+    await loadOverview();
+  });
+
+/** "Reset all games": the user picks the games and what to reset; nothing is locked until they confirm. */
+export async function resetAllGames(manageLaunchOptions: boolean) {
+  let games;
+  try {
+    games = await resetCandidates();
+  } catch (e) {
+    notify("Could not list the games", `Could not list the games: ${e}`);
+    return;
+  }
+  const choice = await new Promise<ResetChoice | null>((resolve) => {
+    showModal(<ResetAllModal games={games} onDone={resolve} />);
+  });
+  if (!choice) return;
+  const picked = games.filter((g) => choice.appids.includes(g.appid));
+  await guarded(async () => {
+    let failed = 0;
+    let modded = 0;
+    let cleared = 0;
+    let proton = 0;
+    for (const [i, game] of picked.entries()) {
+      progressSignal.set({ appid: game.appid, message: `Resetting ${game.name}`, fraction: i / Math.max(1, picked.length) });
+      const mods = choice.mods && game.modded;
+      if (!mods && !choice.launchOptions && !choice.proton) continue;
+      const outcome = await resetWithOptions(
+        game.appid,
+        { mods, launchOptions: choice.launchOptions, proton: choice.proton },
+        manageLaunchOptions,
+      ).catch(() => null);
+      if (!outcome?.ok) failed += 1;
+      if (mods) modded += 1;
+      if (outcome?.launchCleared) cleared += 1;
+      if (outcome?.protonReset) proton += 1;
+    }
+    notify(
+      failed ? `Reset ${plural(picked.length, "game")}, ${failed} failed` : `Reset ${plural(picked.length, "game")}`,
+      [
+        modded && `removed mods from ${plural(modded, "game")}`,
+        choice.launchOptions && `cleared the launch options of ${plural(cleared, "game")}`,
+        choice.proton && `reset the compatibility tool of ${plural(proton, "game")}`,
+      ]
+        .filter(Boolean)
+        .join(", ")
+        .replace(/^./, (c) => c.toUpperCase()) + ".",
+    );
+    invalidateDetails();
+    reloadAll();
+  });
+}
+
+export async function deleteAllBackups(files: number, bytes: number) {
+  const ok = await confirm(
+    "Delete all backups",
+    `Deletes ${plural(files, "backed-up file")} (${formatSize(bytes)}) of all games: ` +
+      "files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall can then no longer put them back.",
+    "Delete",
+  );
+  if (!ok) return;
+  await guarded(async () => {
+    const res = await deleteBackups(null);
+    if (res.ok) notify(`Deleted ${plural(res.files ?? 0, "backed-up file")}`);
+    else notify("Could not delete the backups", res.error ?? "Could not delete the backups.");
+    invalidateDetails();
+    reloadAll();
+  });
+}

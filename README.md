@@ -34,7 +34,7 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
    https://github.com/prtyslth/decky-hdrdeck/releases/latest/download/decky-hdrdeck.zip
    ```
 
-To update, do the same again: the URL always points to the newest build. HDRDeck checks GitHub for a newer release, shows **HDRDeck update available** when there is one, and has a **Copy install URL** button (also under HDRDeck → Updates) so you can paste the URL into Decky. Decky remembers the last URL, and your settings and per-game installs are kept.
+To update, do the same again: the URL always points to the newest build. HDRDeck checks GitHub for a newer release, shows **HDRDeck update available** when there is one, and has a **Copy install URL** button (also on the **Updates** page) so you can paste the URL into Decky. Decky remembers the last URL, and your settings and per-game installs are kept.
 
 Every push to `main` builds, tests and publishes a new release automatically (`.github/workflows/build.yml`). The URL only works while the repository is public; Decky cannot sign in to GitHub. Without that, download `decky-hdrdeck.zip` from a release (or build it, see below) and use **Install Plugin from ZIP** instead.
 
@@ -43,7 +43,16 @@ Every push to `main` builds, tests and publishes a new release automatically (`.
 1. Open the Quick Access Menu (`…` button) → **HDRDeck**.
 2. Pick a game. A game that's running is selected automatically. The list is grouped into *Installed by HDRDeck*, *Other mods installed*, *RenoDX mod available* and *Other games*.
 3. Press **Install ReShade and RenoDX**, then start the game.
-4. Open the overlay: hold **L1 + R1** and press **☰** (the Menu button right of the screen), or press the **Home** key. RenoDX's settings are in the *Add-ons* tab. ReShade doesn't hide the controller from the game, so the game still reacts to the buttons while the menu is open: pause it first. If that gets in the way, turn **Open ReShade with the controller** off under Settings and bind Home to a back button in the game's Steam Input layout (Keyboard → Home).
+4. Open the overlay: hold **L1 + R1** and press **☰** (the Menu button right of the screen), or press the **Home** key. RenoDX's settings are in the *Add-ons* tab. ReShade doesn't hide the controller from the game, so the game still reacts to the buttons while the menu is open: pause it first. If that gets in the way, turn **Open ReShade with the controller** off on the **Settings** page and bind Home to a back button in the game's Steam Input layout (Keyboard → Home).
+
+The Quick Access panel only holds the selected game. The gear next to the panel's title (or **All games and settings** at the bottom) opens HDRDeck as a full screen, with these pages:
+
+- **Games**: every game in groups, with the running game on top. Select a game for the same controls as in the panel; **B** goes back to the list.
+- **Updates**: ReShade, the RenoDX mod list and HDRDeck itself, and **Update all** for every installed game.
+- **Settings**: launch options, RHI's game fixes, the controller shortcut and which games are listed.
+- **Other plugins**: which of your HDRDeck games MAKO, lsfg-vk or Decky Framegen get in the way of, and what HDRDeck checks for.
+- **Reset and backups**: **Reset all games…** and **Delete all backups**.
+- **Help**: the controls in the game, HDR, and a link to this manual.
 
 With HDR turned on in Steam's display settings (Steam Deck OLED or an HDR monitor), games get HDR output without any extra launch option.
 
@@ -83,7 +92,7 @@ Mods HDRDeck didn't install are listed in the game's entry (**Other mods in this
 - **Launch options:** if a game already had `WINEDLLOVERRIDES="dxgi=n,b"` (or the override HDRDeck needs) before the install, uninstall leaves it in place.
 - **OptiScaler / HelixSR Scaler:** see below.
 
-When an install finds such files, it asks: **Move to backup** (uninstall puts them back) or **Delete them**. Backups live in `~/homebrew/data/decky-hdrdeck/backups/`. **Delete backups** (per game, under Advanced options) and **Delete all backups** (HDRDeck → Advanced) remove them; uninstall can then no longer restore those files.
+When an install finds such files, it asks: **Move to backup** (uninstall puts them back) or **Delete them**. Backups live in `~/homebrew/data/decky-hdrdeck/backups/`. **Delete backups** (per game, under Advanced options) and **Delete all backups** (on the **Reset and backups** page) remove them; uninstall can then no longer restore those files.
 
 ### Reset a game to its original state
 
@@ -100,7 +109,7 @@ Removing mods covers:
 - OptiScaler and HelixSR Scaler (files HelixSR replaced are put back from its backup), fakenvapi,
 - DXVK, VKD3D-Proton and dgVoodoo DLLs and configs, Special K, ENBSeries, Ultimate ASI Loader and its `.asi` plugins.
 
-A DLL only counts when its contents name the tool, so the game's own DLLs are never touched. Details lists every file found and why (for example `contains "crosire"` or `file name`). Removed files are moved to `~/homebrew/data/decky-hdrdeck/reset/`, not deleted. HDRDeck then removes the launch-option overrides for those DLLs and has Steam verify the game files, which restores anything a mod replaced. **Reset all games** (HDRDeck → Advanced) opens a list of your games to pick from; games with mods are preselected. It has the same three choices; with **Clear launch options** or **Reset Proton versions** on, the list shows every installed game.
+A DLL only counts when its contents name the tool, so the game's own DLLs are never touched. Details lists every file found and why (for example `contains "crosire"` or `file name`). Removed files are moved to `~/homebrew/data/decky-hdrdeck/reset/`, not deleted. HDRDeck then removes the launch-option overrides for those DLLs and has Steam verify the game files, which restores anything a mod replaced. **Reset all games** (on the **Reset and backups** page) opens a list of your games to pick from; games with mods are preselected. It has the same three choices; with **Clear launch options** or **Reset Proton versions** on, the list shows every installed game.
 
 ### Works with HelixSR and OptiScaler
 
@@ -123,7 +132,7 @@ These plugins start games through their own launcher (`mako-run %command%`, `~/.
 - **[Decky Framegen](https://github.com/xXJSONDeruloXx/Decky-Framegen)** copies OptiScaler into the game as `dxgi.dll` at every start and moves other proxy DLLs aside, ReShade included. HDRDeck installs ReShade only through that OptiScaler (as `ReShade64.dll` with `LoadReshade=true`, which Decky Framegen keeps): start the game once so OptiScaler is there, then install. If ReShade was installed first, the page asks you to start the game once and press **Update**.
 - `DXVK_HDR=0`, `ENABLE_GAMESCOPE_WSI=0` or `DISABLE_GAMESCOPE_WSI=1` in the launch options also turn HDR off; the page says so.
 
-**Reset game… → Clear launch options** also removes these launchers from the game, which turns the plugins off for it.
+The **Other plugins** page lists every game HDRDeck installed to where one of these gets in the way. **Reset game… → Clear launch options** also removes these launchers from the game, which turns the plugins off for it.
 
 ### If something doesn't work
 
@@ -143,7 +152,7 @@ These plugins start games through their own launcher (`mako-run %command%`, `~/.
 
 ## UI
 
-The panel only uses the Steam components that Decky exposes (`PanelSection`, `Field`, `ButtonItem`, `ToggleField`, `DropdownItem`, `ProgressBarWithInfo`, `ConfirmModal`), with no custom styles, colours or symbols, so it looks and behaves like the rest of the Quick Access Menu. Sections that open and close are focusable `Field` rows with a chevron icon.
+The plugin only uses the Steam components that Decky exposes, with no custom styles, colours or symbols. The Quick Access panel is built from `PanelSection`, `Field`, `ButtonItem`, `ToggleField`, `DropdownItem`, `ProgressBarWithInfo` and `ConfirmModal`, so it looks and behaves like the rest of the Quick Access Menu. The full screen is a Decky route (`/hdrdeck`) with Steam's `SidebarNavigation` and `DialogControlsSection`, laid out like Steam's own settings and Decky's settings page. Sections that open and close are focusable `Field` rows with a chevron icon.
 
 ## Develop
 
@@ -159,8 +168,8 @@ scripts/package.sh  # build + test + out/decky-hdrdeck.zip
 Layout:
 
 - `main.py`: Decky backend entry point (the `Plugin` class called from the frontend)
-- `py_modules/hdrdeck/`: `steam` (libraries), `gameinfo` + `pe` (exe, engine, API, bitness), `reshade` (download/extract), `renodx` (wiki parser, matching, RHI overrides), `installer`, `launchopts`, `ini`, `net`
-- `src/`: React UI (`index.tsx` for the QAM panel, `GameDetail.tsx` for per-game actions, `launchOptions.ts` for Steam launch options via `SteamClient`)
+- `py_modules/hdrdeck/`: `steam` (libraries), `gameinfo` + `pe` (exe, engine, API, bitness), `reshade` (download/extract), `renodx` (wiki parser, matching, RHI overrides), `installer`, `cleanup` (other mods, reset), `compat` (MAKO, lsfg-vk, Decky Framegen), `launchopts`, `selfupdate`, `ini`, `net`
+- `src/`: React UI (`QuickAccess.tsx` for the QAM panel, `page/` for the full-screen pages, `GameDetail.tsx` for the per-game controls both use, `store.ts` + `useDeck.ts` for state shared between them, `launchOptions.ts` for Steam launch options via `SteamClient`)
 - `tests/`: unit and end-to-end tests with synthetic PE files, a fake Steam library and a fake HTTP layer. `tests/fixtures/wiki-Mods.md` is a trimmed copy of the real wiki page. To check the parser against the live page, set `RDX_FULL_WIKI=/path/to/Mods.md`.
 - `dev/`: browser harness. It runs the unmodified UI code with plain-HTML stand-ins for Decky's components and a fake Steam client, against the real backend and a fake Steam library (see `dev/README.md`).
 

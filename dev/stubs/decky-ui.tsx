@@ -1,6 +1,6 @@
 // Plain-HTML stand-ins for the @decky/ui components the plugin uses, so the
 // real UI code can run in an ordinary browser (see dev/README.md).
-import { ReactNode, cloneElement, isValidElement } from "react";
+import { Children, ReactNode, cloneElement, isValidElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 export const staticClasses = { Title: "title" };
@@ -154,10 +154,68 @@ export function showModal(modal: ReactNode) {
 }
 
 export const Navigation = {
-  CloseSideMenus() {},
+  // The harness (dev/entry.tsx) shows the registered route and closes the panel.
+  Navigate(route: string) {
+    (window as any).__route = route;
+    window.dispatchEvent(new Event("hdrdeck-navigate"));
+  },
+  CloseSideMenus() {
+    window.dispatchEvent(new Event("hdrdeck-close-qam"));
+  },
   NavigateToExternalWeb(url: string) {
     (window as any).__navigated = url;
   },
+};
+
+// B (Escape here) goes to the closest Focusable with onCancelButton, like Steam's gamepad events.
+export const Focusable = ({ children, className, style, onCancelButton }: any) => (
+  <div
+    className={className}
+    style={style}
+    onKeyDown={
+      onCancelButton &&
+      ((e: any) => {
+        if (e.key !== "Escape") return;
+        e.stopPropagation();
+        onCancelButton(new CustomEvent("vgp_oncancel", { bubbles: true, cancelable: true }));
+      })
+    }
+  >
+    {children}
+  </div>
+);
+
+// Steam's settings sections, as used on full-screen pages.
+export const DialogControlsSectionHeader = ({ children }: any) => <h3 className="section-header">{children}</h3>;
+export const DialogControlsSection = ({ children }: any) => {
+  const header: any = Children.toArray(children).find((c: any) => c?.type === DialogControlsSectionHeader);
+  return (
+    <section className="dialog-section" data-section={header ? String(header.props.children) : undefined}>
+      {children}
+    </section>
+  );
+};
+
+// Steam's settings layout: a list of categories on the left, the chosen one on the right.
+export const SidebarNavigation = ({ title, showTitle, pages }: any) => {
+  const [current, setCurrent] = useState(0);
+  const visible = pages.filter((p: any) => p !== "separator" && p.visible !== false);
+  const page = visible[Math.min(current, visible.length - 1)];
+  return (
+    <div className="sidebar-nav">
+      <nav>
+        {showTitle && title && <h2>{title}</h2>}
+        {visible.map((p: any, i: number) => (
+          <button key={p.identifier ?? i} data-tab={p.identifier} aria-pressed={i === current} onClick={() => setCurrent(i)}>
+            {p.icon} {p.title}
+          </button>
+        ))}
+      </nav>
+      <div className="sidebar-page" data-page={page?.identifier}>
+        {page?.content}
+      </div>
+    </div>
+  );
 };
 
 export const Router = {

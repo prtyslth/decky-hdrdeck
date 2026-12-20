@@ -1,0 +1,121 @@
+// State shared by the Quick Access panel and the full-screen page. Both can be
+// mounted at once, and Steam re-creates the panel whenever it opens or a dialog
+// or dropdown shows, so nothing here lives inside a component.
+import { Router } from "@decky/ui";
+import { toaster } from "@decky/api";
+import { useEffect, useState } from "react";
+import { GameSummary, Overview } from "./backend";
+
+export const TITLE = "HDRDeck";
+export const PAGE_ROUTE = "/hdrdeck";
+
+export interface Signal<T> {
+  get(): T;
+  set(value: T): void;
+  subscribe(listener: () => void): () => void;
+}
+
+function signal<T>(initial: T): Signal<T> {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  return {
+    get: () => value,
+    set(next: T) {
+      value = next;
+      listeners.forEach((listener) => listener());
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+/** The current value of a signal; the component re-renders when it changes. */
+export function useSignal<T>(s: Signal<T>): T {
+  const [value, setValue] = useState(s.get());
+  useEffect(() => {
+    setValue(s.get()); // it may have changed between the render and now
+    return s.subscribe(() => setValue(s.get()));
+  }, [s]);
+  return value;
+}
+
+export interface ProgressEvent {
+  appid: number;
+  message: string;
+  fraction: number | null;
+}
+
+/** An action started from the panel or the page is running; every button is locked meanwhile. */
+export const running = signal(false);
+export const overviewSignal = signal<Overview | null>(null);
+export const gamesSignal = signal<GameSummary[] | null>(null);
+/** The game list is being (re)scanned. */
+export const scanning = signal(false);
+export const progressSignal = signal<ProgressEvent | null>(null);
+export const latestReshadeSignal = signal<string | null>(null);
+/** The full text of the last plugin-wide action whose toast was shortened. */
+export const lastActionSignal = signal<string | null>(null);
+/** Bumped after anything changed, so every open view re-reads its game. */
+export const dataVersion = signal(0);
+
+export function bumpData() {
+  dataVersion.set(dataVersion.get() + 1);
+}
+
+/** Steam shows one line of a toast's body: keep `body` short and pass the details as `full`. */
+export function notify(body: string, full?: string) {
+  toaster.toast({ title: TITLE, body });
+  if (full) lastActionSignal.set(full);
+}
+
+export function ago(ts: number): string {
+  if (!ts) return "never";
+  const minutes = Math.round((Date.now() / 1000 - ts) / 60);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
+}
+
+export function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+/** App id of the game that is running right now, if any. */
+export function runningAppId(): number | null {
+  try {
+    return Number(Router?.MainRunningApp?.appid ?? 0) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Whether a game passes the "Only games with a RenoDX mod" filter (games with mods always do). */
+export function hasMod(g: GameSummary): boolean {
+  return g.mod_kind !== "none" || g.installed || g.other_mods.length > 0;
+}
+
+/** The game list in groups: HDRDeck installs, other mods, games with a RenoDX mod, the rest. */
+export function groupGames(games: GameSummary[]): [string, GameSummary[]][] {
+  const rest = games.filter((g) => !g.installed && !g.other_mods.length);
+  const groups: [string, GameSummary[]][] = [
+    ["Installed by HDRDeck", games.filter((g) => g.installed)],
+    ["Other mods installed", games.filter((g) => !g.installed && g.other_mods.length)],
+    ["RenoDX mod available", rest.filter((g) => g.mod_kind !== "none")],
+    ["Other games", rest.filter((g) => g.mod_kind === "none")],
+  ];
+  return groups.filter(([, list]) => list.length);
+}
+
+/** One line about a game's mods, for lists. */
+export function gameStatus(g: GameSummary): string {
+  if (g.installed) return g.addon_installed ? "ReShade and RenoDX" : "ReShade without a RenoDX mod";
+  if (g.other_mods.length) return `Other mods: ${g.other_mods.join(", ")}`;
+  if (g.mod_kind === "named") return g.mod_downloadable ? "RenoDX mod available" : "RenoDX mod, manual download";
+  if (g.mod_kind === "generic") return "Generic RenoDX mod for its engine";
+  return "ReShade only";
+}

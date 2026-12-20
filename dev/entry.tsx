@@ -1,5 +1,5 @@
 // Mounts the real plugin UI in a browser with a fake Steam client around it.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import definePlugin from "../src/index";
 
@@ -33,20 +33,45 @@ const plugin = definePlugin();
 
 function Shell() {
   const [open, setOpen] = useState(true);
+  const [route, setRoute] = useState<string | null>(null);
+  useEffect(() => {
+    // Navigation.Navigate / CloseSideMenus in the @decky/ui stub.
+    const onNavigate = () => setRoute(w.__route ?? null);
+    const onClose = () => setOpen(false);
+    window.addEventListener("hdrdeck-navigate", onNavigate);
+    window.addEventListener("hdrdeck-close-qam", onClose);
+    return () => {
+      window.removeEventListener("hdrdeck-navigate", onNavigate);
+      window.removeEventListener("hdrdeck-close-qam", onClose);
+    };
+  }, []);
+  const Page = route ? w.__routes?.[route] : null;
   return (
-    <>
-      <button id="toggle-qam" onClick={() => setOpen(!open)}>
-        {open ? "Close" : "Open"} Quick Access Menu
-      </button>
-      {open && (
-        <div id="qam">
-          <div className="titlebar">
-            {plugin.icon} {plugin.titleView}
+    <div className="shell">
+      <div>
+        <button id="toggle-qam" onClick={() => setOpen(!open)}>
+          {open ? "Close" : "Open"} Quick Access Menu
+        </button>
+        {Page && (
+          <button id="close-page" onClick={() => setRoute(null)}>
+            Close page
+          </button>
+        )}
+        {open && (
+          <div id="qam">
+            <div className="titlebar">
+              {plugin.icon} {plugin.titleView}
+            </div>
+            {plugin.content}
           </div>
-          {plugin.content}
+        )}
+      </div>
+      {Page && (
+        <div id="page" data-route={route}>
+          <Page />
         </div>
       )}
-    </>
+    </div>
   );
 }
 
