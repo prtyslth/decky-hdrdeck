@@ -183,6 +183,8 @@ export interface ActionResult {
   ok: boolean;
   error?: string;
   message?: string;
+  /** Update found nothing newer and left the game alone. */
+  up_to_date?: boolean;
   warnings?: string[];
   status?: InstallStatus;
   launch_dll?: string | null;
@@ -220,7 +222,7 @@ export interface Compat {
 
 export interface UpdateAllResult {
   ok: boolean;
-  results: { appid: number; name: string; ok: boolean; error?: string }[];
+  results: { appid: number; name: string; ok: boolean; error?: string; up_to_date?: boolean }[];
 }
 
 export const getOverview = callable<[], Overview>("get_overview");

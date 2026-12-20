@@ -536,7 +536,7 @@ class Plugin:
                 parts = [f"{maker} {status.get('reshade_version')} as {status.get('dll_name')}"]
                 if status.get("addon_file"):
                     parts.append(status["addon_file"])
-                result["message"] = f"{app.name}: " + " + ".join(parts)
+                result["message"] = f"{app.name}: " + ("already up to date (" + " + ".join(parts) + ")" if result.get("up_to_date") else " + ".join(parts))
                 if result.get("replaced"):
                     result["message"] += (f". Replaced the game's {', '.join(result['replaced'])} "
                                           "(kept as a backup; uninstall puts it back)")
@@ -582,6 +582,7 @@ class Plugin:
             renodx=keep_addon,
             discard_conflicts=bool(discard),
             launchers=launchopts.launchers(launch_options or ""),
+            only_if_newer=True,
         )
         return await self._do_install(int(appid), opts)
 
@@ -645,7 +646,10 @@ class Plugin:
             if appid not in self.apps:
                 continue  # game currently not installed (or its SD card is out)
             res = await self.update(appid)
-            results.append({"appid": appid, "name": self.apps[appid].name, "ok": bool(res.get("ok")), "error": res.get("error")})
+            results.append({
+                "appid": appid, "name": self.apps[appid].name, "ok": bool(res.get("ok")),
+                "error": res.get("error"), "up_to_date": bool(res.get("up_to_date")),
+            })
         return {"ok": all(r["ok"] for r in results), "results": results}
 
     async def remove_addon(self, appid: int) -> Dict[str, Any]:

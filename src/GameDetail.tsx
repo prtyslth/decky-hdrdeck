@@ -28,7 +28,7 @@ import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
 import { ResetGameModal } from "./ResetGameModal";
-import { activeActionSignal, onButton, progressSignal, useButtonText, useSignal } from "./store";
+import { activeActionSignal, onButton, progressSignal, setButtonText, useButtonText, useSignal } from "./store";
 
 /** The mod list for the "HDR mod" dropdown, one group per kind of mod. */
 function modGroups(choices: { data: string; label: string }[]): DropdownOption[] {
@@ -166,11 +166,18 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const [compat, setCompat] = useState<Compat | null>(cachedCompat.get(appid) ?? null);
   const alive = useRef(true);
   // Quick actions show their outcome on their button instead of in a toast.
-  const buttonId = { fix: `fix-launch-${appid}`, rescan: `rescan-${appid}`, backups: `delete-backups-${appid}`, log: `check-log-${appid}` };
+  const buttonId = {
+    fix: `fix-launch-${appid}`,
+    rescan: `rescan-${appid}`,
+    backups: `delete-backups-${appid}`,
+    log: `check-log-${appid}`,
+    update: `update-${appid}`,
+  };
   const fixText = useButtonText(buttonId.fix);
   const rescanText = useButtonText(buttonId.rescan);
   const backupsText = useButtonText(buttonId.backups);
   const logText = useButtonText(buttonId.log);
+  const updateText = useButtonText(buttonId.update);
   const [logCheck, setLogCheck] = useState(logChecks.get(appid) ?? null);
   // Findings from before an install, update or reset no longer apply.
   const clearLogCheck = () => {
@@ -289,6 +296,12 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       const res = await action();
       if (!res.ok) {
         report(`${verb} failed`, res.error ?? `${verb} failed`);
+        return;
+      }
+      if (res.up_to_date) {
+        // Nothing changed: say so on the button, no toast.
+        setButtonText(buttonId.update, "Up to date", 4000);
+        note("Up to date", res.message ?? "Already up to date.");
         return;
       }
       const parts = [res.message ?? `${verb} complete`];
@@ -702,7 +715,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         <>
           <Row>
             <ButtonItem layout="below" disabled={locked} onClick={doUpdate} description={actionBar("update")}>
-              {actionText("update", "Update")}
+              {actionText("update", updateText ?? "Update")}
             </ButtonItem>
           </Row>
           {!status.addon_file && match.downloadable && (

@@ -156,6 +156,28 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(os.path.isdir(os.path.join(self.plugin.runtime_dir, "backups")))
         self.assertIsNone((await self.plugin.get_overview())["busy"])
 
+    async def test_update_only_changes_what_is_newer(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        game = self.game_dir()
+        files = {f: os.path.getmtime(os.path.join(game, f)) for f in os.listdir(game)}
+        os.utime(os.path.join(game, "dxgi.dll"), (1000, 1000))
+        files["dxgi.dll"] = 1000
+        result = await self.plugin.update(1245620)
+        self.assertTrue(result["ok"] and result["up_to_date"], result)
+        self.assertIn("already up to date", result["message"])
+        self.assertEqual({f: os.path.getmtime(os.path.join(game, f)) for f in os.listdir(game)}, files)  # nothing rewritten
+        self.assertNotIn("dxgi.dll.part", os.listdir(os.path.join(self.plugin.installer.data_dir, "downloads")))
+
+        # A new build of the mod is installed.
+        self.http.routes[self.elden_url] = addon(True, b"elden v2")
+        result = await self.plugin.update(1245620)
+        self.assertTrue(result["ok"], result)
+        self.assertFalse(result.get("up_to_date"))
+        addon_file = self.plugin.installer.status(1245620)["addon_file"]
+        self.assertIn(b"elden v2", self.read(os.path.join(game, addon_file)))
+        all_results = (await self.plugin.update_all())["results"]
+        self.assertEqual([(r["name"], r["up_to_date"]) for r in all_results], [("ELDEN RING", True)])
+
     async def test_update_backs_up_a_replaced_dll(self):
         self.assertTrue((await self.plugin.install(1245620))["ok"])
         dll = os.path.join(self.game_dir(), "dxgi.dll")

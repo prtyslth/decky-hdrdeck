@@ -476,8 +476,9 @@ try {
   step = "update all";
   await openFullPage("updates");
   await pageButton("Update all").click();
-  await pageButton("Updated 1 game").waitFor();
-  check(true, "update all works and says so on its button");
+  // Nothing changed since the install, so nothing is downloaded again.
+  await pageButton("All up to date").waitFor();
+  check(true, "update all skips games that are already current and says so on its button");
   await pageButton("Check").click();
   await pageButton("0.4.0-build.7 available").waitFor();
   check(true, "the update check answers on its button");
