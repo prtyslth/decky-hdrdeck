@@ -1,4 +1,4 @@
-import { ButtonItem, ConfirmModal, Field, Navigation, showModal } from "@decky/ui";
+import { ButtonItem, ConfirmModal, DropdownOption, Field, Navigation, showModal } from "@decky/ui";
 import { Dropdown } from "./Dropdown";
 import { openFilePicker, toaster } from "@decky/api";
 import { useEffect, useRef, useState } from "react";
@@ -27,6 +27,17 @@ import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
 import { ResetGameModal } from "./ResetGameModal";
 import { onButton, useButtonText } from "./store";
+
+/** The mod list for the "HDR mod" dropdown, one group per kind of mod. */
+function modGroups(choices: { data: string; label: string }[]): DropdownOption[] {
+  const isLuma = (c: { data: string }) => c.data.startsWith("luma:") || c.data.startsWith("luma-generic:");
+  const groups: DropdownOption[] = [];
+  const renodx = choices.filter((c) => !isLuma(c));
+  const luma = choices.filter(isLuma).map((c) => ({ data: c.data, label: c.label.replace(/^Luma: /, "") }));
+  if (renodx.length) groups.push({ label: `RenoDX mods (${renodx.length})`, options: renodx });
+  if (luma.length) groups.push({ label: `Luma mods (${luma.length})`, options: luma });
+  return groups;
+}
 
 let cachedModChoices: { data: string; label: string }[] | null = null;
 // Steam re-creates the Quick Access panel when a dropdown menu opens or the
@@ -468,15 +479,18 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       (status.installed ? (status.addon_file ? ` with ${status.addon_file}` : `, without a ${mod} mod`) : "")
     : "Not supported for this game";
   const alternative = detail.alternative;
-  const alternativeRow = alternative && (
+  // The other kind of mod for this game (Luma next to RenoDX, or the other way round), one press away.
+  const alternativeRow = alternative && detail.alternative_id && !keepOwn && detail.prefs.mod_choice !== "none" && (
     <Row>
-      <Field
+      <ButtonItem
+        layout="below"
         label="Also available"
-        description={
-          `${modWord(alternative.kind)} mod: ${alternative.title}${alternative.downloadable ? "" : " (manual download)"}. ` +
-          'To use it, pick it under Advanced options, "HDR mod".'
-        }
-      />
+        description={`${modWord(alternative.kind)} mod: ${alternative.title}${alternative.downloadable ? "" : " (manual download)"}`}
+        disabled={locked}
+        onClick={() => changePref({ mod_choice: detail.alternative_id })}
+      >
+        {`Use the ${modWord(alternative.kind)} mod instead`}
+      </ButtonItem>
     </Row>
   );
   const otherTools = [...new Set(detail.other_mods.map((f) => f.tool))];
@@ -514,6 +528,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           {keepOwn ? "Your own" : match.kind === "none" ? "None found" : match.title}
         </Field>
       </Row>
+      {alternativeRow}
       <Row>
         <Field
           label="ReShade"
@@ -545,7 +560,15 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           <Field
             label="Other mods in this game"
             description={
-              `${otherTools.join(", ")}. ` +
+              // The files themselves, so it is clear what was found (e.g. a ReShade.log left behind).
+              otherTools
+                .map((tool) => {
+                  const files = detail.other_mods.filter((f) => f.tool === tool);
+                  const names = files.slice(0, 4).map((f) => f.rel + (f.is_dir ? "/" : ""));
+                  return `${tool}: ${names.join(", ")}${files.length > 4 ? ` and ${files.length - 4} more` : ""}`;
+                })
+                .join("; ") +
+              ". " +
               (otherRenodx.length && !keepOwn
                 ? "Installing a RenoDX mod moves the other one to a backup. To keep using yours, pick \"Keep my own RenoDX mod\" under Advanced options. "
                 : "") +
@@ -591,7 +614,6 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           />
         </Row>
       )}
-      {match.kind === "none" && !keepOwn && detail.prefs.mod_choice !== "none" && alternativeRow}
 
       {!status.installed && (
         <>
@@ -696,7 +718,6 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             />
           </Row>
         ) : null}
-        {match.kind !== "none" && alternativeRow}
         {detail.loader && (
           <Row>
             <Field
@@ -748,13 +769,13 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             layout="below"
             label="HDR mod"
             menuLabel="HDR mod"
-            description="RenoDX mods come first; Luma mods are listed at the end"
             disabled={locked}
             rgOptions={[
               { data: "auto", label: "Automatic" },
               { data: "none", label: "None (ReShade only)" },
               ...(otherRenodx.length || keepOwn ? [{ data: "keep", label: "Keep my own RenoDX mod" }] : []),
-              ...(modChoices ?? []),
+              // Every mod is in a group of its kind, so Luma is not at the end of a long list.
+              ...modGroups(modChoices ?? []),
             ]}
             selectedOption={detail.prefs.mod_choice ?? "auto"}
             onChange={(o) => changePref({ mod_choice: o.data })}

@@ -5,6 +5,7 @@ import {
   DialogButtonSecondary,
   DialogFooter,
   DialogHeader,
+  Focusable,
   ModalRoot,
   ToggleField,
 } from "@decky/ui";
@@ -66,13 +67,17 @@ export function ResetGameModal({ name, mods, launchOptions, launchers = [], onDo
         />
       </DialogBody>
       <DialogFooter>
-        <DialogButtonPrimary
-          disabled={!choice.mods && !choice.launchOptions && !choice.proton}
-          onClick={() => finish(choice)}
-        >
-          Reset
-        </DialogButtonPrimary>
-        <DialogButtonSecondary onClick={() => finish(null)}>Cancel</DialogButtonSecondary>
+        {/* Side by side with a gap, like Steam's own two-button dialogs. */}
+        <Focusable flow-children="horizontal" style={{ display: "flex", gap: "12px" }}>
+          <DialogButtonPrimary
+            style={{ flex: 1 }}
+            disabled={!choice.mods && !choice.launchOptions && !choice.proton}
+            onClick={() => finish(choice)}
+          >
+            Reset
+          </DialogButtonPrimary>
+          <DialogButtonSecondary style={{ flex: 1 }} onClick={() => finish(null)}>Cancel</DialogButtonSecondary>
+        </Focusable>
       </DialogFooter>
     </ModalRoot>
   );
