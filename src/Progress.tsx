@@ -1,4 +1,5 @@
-import { Field, PanelSectionRow, ProgressBar } from "@decky/ui";
+import { Field, ProgressBar } from "@decky/ui";
+import { Row } from "./layout";
 
 interface Props {
   /** What is happening; wraps onto more lines if it is long. */
@@ -15,10 +16,10 @@ interface Props {
 export function Progress({ label, fraction }: Props) {
   const known = typeof fraction === "number";
   return (
-    <PanelSectionRow>
+    <Row>
       <Field label={label} childrenLayout="below" childrenContainerWidth="max">
         <ProgressBar indeterminate={!known} nProgress={known ? Math.round(fraction * 100) : undefined} />
       </Field>
-    </PanelSectionRow>
+    </Row>
   );
 }

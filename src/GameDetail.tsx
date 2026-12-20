@@ -1,13 +1,4 @@
-import {
-  ButtonItem,
-  ConfirmModal,
-  DropdownItem,
-  Field,
-  Navigation,
-  PanelSection,
-  PanelSectionRow,
-  showModal,
-} from "@decky/ui";
+import { ButtonItem, ConfirmModal, DropdownItem, Field, Navigation, showModal } from "@decky/ui";
 import { openFilePicker, toaster } from "@decky/api";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -29,6 +20,7 @@ import {
 } from "./backend";
 import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions } from "./launchOptions";
 import { Collapsible } from "./Collapsible";
+import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
 import { ResetGameModal } from "./ResetGameModal";
@@ -196,23 +188,23 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
 
   if (error) {
     return (
-      <PanelSection title="Game">
-        <PanelSectionRow>
+      <Section title="Game">
+        <Row>
           <Field label="Could not read this game" description={error} />
-        </PanelSectionRow>
-        <PanelSectionRow>
+        </Row>
+        <Row>
           <ButtonItem layout="below" onClick={() => load()}>
             Retry
           </ButtonItem>
-        </PanelSectionRow>
-      </PanelSection>
+        </Row>
+      </Section>
     );
   }
   if (!detail) {
     return (
-      <PanelSection title="Game">
+      <Section title="Game">
         <Progress label="Reading game files…" />
-      </PanelSection>
+      </Section>
     );
   }
 
@@ -455,30 +447,30 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         .join(" ")
     : "";
   const resetButton = (
-    <PanelSectionRow>
+    <Row>
       <ButtonItem layout="below" disabled={locked} onClick={doReset}>
         Reset game…
       </ButtonItem>
-    </PanelSectionRow>
+    </Row>
   );
 
   return (
-    <PanelSection title={truncate(detail.name, 40)}>
-      <PanelSectionRow>
+    <Section title={truncate(detail.name, 40)}>
+      <Row>
         <Field label="RenoDX mod" description={modByline || undefined}>
           {keepOwn ? "Your own" : match.kind === "none" ? "None found" : match.title}
         </Field>
-      </PanelSectionRow>
-      <PanelSectionRow>
+      </Row>
+      <Row>
         <Field
           label="ReShade"
           description={reshadeAs + (detail.reshade_update ? ". A newer ReShade is available, use Update." : "")}
         >
           {status.installed ? status.reshade_version : "Not installed"}
         </Field>
-      </PanelSectionRow>
+      </Row>
       {hdr && (
-        <PanelSectionRow>
+        <Row>
           <DropdownItem
             layout="below"
             label="In-game HDR"
@@ -493,10 +485,10 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             selectedOption={hdr.choice}
             onChange={(o) => changePref({ hdr_path: o.data })}
           />
-        </PanelSectionRow>
+        </Row>
       )}
       {otherTools.length > 0 && (
-        <PanelSectionRow>
+        <Row>
           <Field
             label="Other mods in this game"
             description={
@@ -509,63 +501,63 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           >
             {`${detail.other_mods.length} file${detail.other_mods.length === 1 ? "" : "s"}`}
           </Field>
-        </PanelSectionRow>
+        </Row>
       )}
       {launchOk === false && (
-        <PanelSectionRow>
+        <Row>
           <Field label="Launch options missing" description={detail.launch_hint} />
-        </PanelSectionRow>
+        </Row>
       )}
       {compatWarnings.map((n) => (
-        <PanelSectionRow key={`c${n.id}`}>
+        <Row key={`c${n.id}`}>
           <Field label={n.title} description={n.text} />
-        </PanelSectionRow>
+        </Row>
       ))}
       {status.missing_files?.length ? (
-        <PanelSectionRow>
+        <Row>
           <Field
             label="Files missing"
             description={`${status.missing_files.join(", ")} (removed by a game update?). Use Update to restore them.`}
           />
-        </PanelSectionRow>
+        </Row>
       ) : null}
       {detail.warnings.map((w, i) => (
-        <PanelSectionRow key={`w${i}`}>
+        <Row key={`w${i}`}>
           <Field label="Note" description={truncate(w, 400)} />
-        </PanelSectionRow>
+        </Row>
       ))}
       {match.kind !== "none" && !match.downloadable && (
-        <PanelSectionRow>
+        <Row>
           <Field
             label="Manual download"
             description='This mod has no direct download. Get the .addon64 or .addon32 file from its page, then use "Install addon from file" under Advanced options.'
           />
-        </PanelSectionRow>
+        </Row>
       )}
 
       {!status.installed && (
         <>
-          <PanelSectionRow>
+          <Row>
             <ButtonItem layout="below" disabled={locked || !detail.dll_name || !match.downloadable} onClick={() => doInstall(true)}>
               Install ReShade and RenoDX
             </ButtonItem>
-          </PanelSectionRow>
-          <PanelSectionRow>
+          </Row>
+          <Row>
             <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={() => doInstall(false)}>
               Install ReShade only
             </ButtonItem>
-          </PanelSectionRow>
+          </Row>
         </>
       )}
       {status.installed && (
         <>
-          <PanelSectionRow>
+          <Row>
             <ButtonItem layout="below" disabled={locked} onClick={doUpdate}>
               Update
             </ButtonItem>
-          </PanelSectionRow>
+          </Row>
           {!status.addon_file && match.downloadable && (
-            <PanelSectionRow>
+            <Row>
               <ButtonItem
                 layout="below"
                 disabled={locked}
@@ -576,32 +568,32 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               >
                 Add RenoDX mod
               </ButtonItem>
-            </PanelSectionRow>
+            </Row>
           )}
           {status.addon_file && (
-            <PanelSectionRow>
+            <Row>
               <ButtonItem layout="below" disabled={locked} onClick={() => run("Remove", () => removeAddon(appid))}>
                 Remove RenoDX mod
               </ButtonItem>
-            </PanelSectionRow>
+            </Row>
           )}
           {launchOk === false && (
-            <PanelSectionRow>
+            <Row>
               <ButtonItem layout="below" disabled={locked} onClick={fixLaunchOptions}>
                 Fix launch options
               </ButtonItem>
-            </PanelSectionRow>
+            </Row>
           )}
-          <PanelSectionRow>
+          <Row>
             <ButtonItem layout="below" disabled={locked} onClick={doUninstall}>
               Uninstall
             </ButtonItem>
-          </PanelSectionRow>
+          </Row>
         </>
       )}
       {otherTools.length > 0 && resetButton}
       {externalPage && (
-        <PanelSectionRow>
+        <Row>
           <ButtonItem
             layout="below"
             onClick={() => {
@@ -611,28 +603,28 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           >
             Open mod page
           </ButtonItem>
-        </PanelSectionRow>
+        </Row>
       )}
 
       {lastAction && (
-        <PanelSectionRow>
+        <Row>
           <Field label="Last action" description={truncate(lastAction, 600)} />
-        </PanelSectionRow>
+        </Row>
       )}
 
       <Collapsible id="game-details" label="Details">
-        <PanelSectionRow>
+        <Row>
           <Field label="Graphics" description={scan.engine === "unknown" ? undefined : scan.engine_label}>
             {`${scan.api_label}, ${bits}`}
           </Field>
-        </PanelSectionRow>
+        </Row>
         {match.notes && (
-          <PanelSectionRow>
+          <Row>
             <Field label="Mod notes" description={truncate(match.notes)} />
-          </PanelSectionRow>
+          </Row>
         )}
         {detail.loader && (
-          <PanelSectionRow>
+          <Row>
             <Field
               label={detail.loader.label}
               description={
@@ -640,44 +632,44 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
                 (settings.reshade_gamepad ? "L1 + R1 + ☰ (or Home) opens ReShade." : "Home opens ReShade.")
               }
             />
-          </PanelSectionRow>
+          </Row>
         )}
         {compatInfo.map((n) => (
-          <PanelSectionRow key={`c${n.id}`}>
+          <Row key={`c${n.id}`}>
             <Field label={n.title} description={n.text} />
-          </PanelSectionRow>
+          </Row>
         ))}
         {detail.other_mods.slice(0, MAX_FILE_ROWS).map((f) => (
-          <PanelSectionRow key={`m${f.rel}`}>
+          <Row key={`m${f.rel}`}>
             <Field
               label={truncate(`${f.rel}${f.is_dir ? "/" : ""}`, 60)}
               description={[f.tool, f.reason && `found by ${f.reason}`].filter(Boolean).join(", ")}
             />
-          </PanelSectionRow>
+          </Row>
         ))}
         {detail.other_mods.length > MAX_FILE_ROWS && (
-          <PanelSectionRow>
+          <Row>
             <Field
               label={`${detail.other_mods.length - MAX_FILE_ROWS} more mod files`}
               description={truncate(detail.other_mods.slice(MAX_FILE_ROWS).map((f) => `${f.rel} (${f.tool})`).join(", "), 400)}
             />
-          </PanelSectionRow>
+          </Row>
         )}
         {detail.notes.map((n, i) => (
-          <PanelSectionRow key={`n${i}`}>
+          <Row key={`n${i}`}>
             <Field label="Note" description={truncate(n, 400)} />
-          </PanelSectionRow>
+          </Row>
         ))}
-        <PanelSectionRow>
+        <Row>
           <Field label="Game folder" description={detail.install_path} />
-        </PanelSectionRow>
-        <PanelSectionRow>
+        </Row>
+        <Row>
           <Field label="Executable" description={scan.exe ?? "Not found"} />
-        </PanelSectionRow>
+        </Row>
       </Collapsible>
 
       <Collapsible id="game-advanced" label="Advanced options">
-        <PanelSectionRow>
+        <Row>
           <DropdownItem
             layout="below"
             label="RenoDX mod"
@@ -692,8 +684,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             selectedOption={detail.prefs.mod_choice ?? "auto"}
             onChange={(o) => changePref({ mod_choice: o.data })}
           />
-        </PanelSectionRow>
-        <PanelSectionRow>
+        </Row>
+        <Row>
           <DropdownItem
             layout="below"
             label="ReShade DLL name"
@@ -707,8 +699,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             selectedOption={detail.prefs.dll_name ?? "auto"}
             onChange={(o) => changePref({ dll_name: o.data })}
           />
-        </PanelSectionRow>
-        <PanelSectionRow>
+        </Row>
+        <Row>
           <DropdownItem
             layout="below"
             label="Install folder"
@@ -722,20 +714,20 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             selectedOption={detail.prefs.subpath ?? "auto"}
             onChange={(o) => changePref({ subpath: o.data })}
           />
-        </PanelSectionRow>
-        <PanelSectionRow>
+        </Row>
+        <Row>
           <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={doLocalAddon}>
             Install addon from file
           </ButtonItem>
-        </PanelSectionRow>
-        <PanelSectionRow>
+        </Row>
+        <Row>
           <ButtonItem layout="below" disabled={locked} onClick={() => load(true)}>
             Rescan game files
           </ButtonItem>
-        </PanelSectionRow>
+        </Row>
         {otherTools.length === 0 && resetButton}
         {detail.backups.files > 0 && (
-          <PanelSectionRow>
+          <Row>
             <ButtonItem
               layout="below"
               disabled={locked}
@@ -744,9 +736,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             >
               Delete backups
             </ButtonItem>
-          </PanelSectionRow>
+          </Row>
         )}
       </Collapsible>
-    </PanelSection>
+    </Section>
   );
 }

@@ -1,6 +1,7 @@
-import { Field, PanelSectionRow } from "@decky/ui";
+import { Field } from "@decky/ui";
 import { ReactNode, useState } from "react";
 import { FaChevronDown, FaChevronRight } from "react-icons/fa";
+import { Row } from "./layout";
 
 // Steam re-creates the Quick Access panel when a dropdown opens or the menu is
 // reopened, so which sections are open is remembered outside the component.
@@ -24,7 +25,7 @@ export function Collapsible({ id, label, description, defaultOpen = false, child
   };
   return (
     <>
-      <PanelSectionRow>
+      <Row>
         <Field
           label={label}
           description={description}
@@ -35,7 +36,7 @@ export function Collapsible({ id, label, description, defaultOpen = false, child
         >
           {open ? <FaChevronDown /> : <FaChevronRight />}
         </Field>
-      </PanelSectionRow>
+      </Row>
       {open && children}
     </>
   );

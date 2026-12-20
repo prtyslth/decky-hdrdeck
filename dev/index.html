@@ -16,7 +16,19 @@
       .description { color: #8b929a; font-size: 12px; margin-top: 2px; }
       progress { width: 100%; }
       aside { width: 420px; }
-      #toggle-qam { width: auto; margin-bottom: 8px; }
+      #toggle-qam, #close-page { width: auto; margin: 0 8px 8px 0; }
+      .shell { display: flex; gap: 16px; align-items: flex-start; }
+      #page { width: 760px; background: #1b2028; border-radius: 4px; }
+      .sidebar-nav { display: flex; min-height: 600px; }
+      .sidebar-nav nav { width: 200px; background: #14181e; padding: 8px; }
+      .sidebar-nav nav h2 { font-size: 18px; margin: 8px 4px 12px; }
+      .sidebar-nav nav button { text-align: left; background: transparent; margin-bottom: 2px; }
+      .sidebar-nav nav button[aria-pressed="true"] { background: #3d4450; }
+      .sidebar-page { flex: 1; padding: 8px 16px; }
+      .dialog-section { border-bottom: 1px solid #32353c; padding-bottom: 8px; }
+      .dialog-section .item { padding: 6px 0; }
+      .titlebar .title { display: flex; align-items: center; width: 100%; gap: 8px; }
+      .titlebar .title button { width: 40px; }
       pre, li { font-size: 12px; white-space: pre-wrap; word-break: break-word; }
       .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.7); display: flex; align-items: center; justify-content: center; }
       .modal { background: #23262e; padding: 16px; width: 380px; }

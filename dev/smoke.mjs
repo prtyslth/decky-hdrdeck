@@ -36,7 +36,7 @@ const check = (condition, message) => {
 };
 
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 820, height: 1500 }, permissions: ["clipboard-read", "clipboard-write"] });
+const page = await browser.newPage({ viewport: { width: 1600, height: 1500 }, permissions: ["clipboard-read", "clipboard-write"] });
 const problems = [];
 page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
 page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
@@ -45,9 +45,27 @@ const qam = page.locator("#qam");
 const section = (title) => qam.locator(`section[data-section="${title}"]`);
 const gameSelect = qam.locator('[data-dropdown$="games"] select, [data-dropdown$="game"] select');
 const button = (name) => qam.getByRole("button", { name, exact: true });
+// The full-screen page (a Decky route), with its categories in a sidebar.
+const fullPage = page.locator("#page");
+const pageSection = (title) => fullPage.locator(`section[data-section="${title}"]`);
+const pageButton = (name) => fullPage.getByRole("button", { name, exact: true });
+const showQam = async () => {
+  if (!(await qam.count())) await page.locator("#toggle-qam").click();
+  await qam.waitFor();
+};
+const openFullPage = async (tab, via = "All games and settings") => {
+  if (!(await fullPage.count())) {
+    await showQam();
+    if (via === "gear") await qam.locator(".titlebar button").click();
+    else await button(via).click();
+    await fullPage.waitFor();
+  }
+  await fullPage.locator(`nav [data-tab="${tab}"]`).click();
+  await fullPage.locator(`[data-page="${tab}"]`).waitFor();
+};
 // Toggles are controlled components: some only flip after the backend answered.
-const setToggle = async (label, on) => {
-  const input = qam.locator(".toggle", { hasText: label }).locator("input");
+const setToggle = async (label, on, root = qam) => {
+  const input = root.locator(".toggle", { hasText: label }).locator("input");
   if ((await input.isChecked()) !== on) await input.click();
   await page.waitForFunction(([el, want]) => el.checked === want, [await input.elementHandle(), on]);
 };
@@ -75,7 +93,7 @@ const confirmModal = async (title, okText) => {
 // Collapsible sections: a focusable Field with the section's label.
 const expander = (label) => qam.locator(`[data-field="${label}"][role="button"]`);
 const setOpen = async (label, open) => {
-  const visible = { "Advanced options": '[data-dropdown="RenoDX mod"]', Details: '[data-field="Game folder"]', Settings: ".toggle >> text=Set Steam launch options", Updates: "text=Refresh mod list and rescan games", Advanced: "text=Reset all games", Help: '[data-field="In-game menu"]' }[label];
+  const visible = { "Advanced options": '[data-dropdown="RenoDX mod"]', Details: '[data-field="Game folder"]' }[label];
   const isOpen = (await qam.locator(visible).count()) > 0;
   if (isOpen !== open) await expander(label).click();
   await qam.locator(visible).first().waitFor({ state: open ? "visible" : "detached" });
@@ -99,10 +117,8 @@ try {
   check((await groupOf("ELDEN RING")) === "RenoDX mod available" && (await groupOf("DOOM Eternal")) === "Other games", "games are grouped by mod availability");
   check((await groupOf("Cyberpunk 2077")) === "Other mods installed", "games with other mods get their own group");
   check(!labels.some((l) => /Hades|Proton/.test(l)), "native Linux games and Proton are hidden");
-  check(!(await qam.locator('[data-field="Set Steam launch options"], .toggle', { hasText: "Set Steam launch options" }).count()), "settings start collapsed");
-  await section("HDRDeck").getByText("RenoDX mods").first().waitFor();
-  await setOpen("Updates", true);
-  check((await section("HDRDeck").innerText()).includes("Latest version: 6.6.2"), "latest ReShade version is shown");
+  check(!(await qam.locator(".toggle", { hasText: "Set Steam launch options" }).count()), "settings are not in the panel");
+  check(!(await qam.getByText("Refresh mod list and rescan games").count()), "neither are updates: the panel is about the game");
   await section("HDRDeck").getByText("HDRDeck update available").waitFor();
   check((await section("HDRDeck").innerText()).includes("Version 0.4.0-build.7 is out (you have 0.4.0-build.5)"), "a newer HDRDeck release is announced");
   await button("Copy install URL").first().click();
@@ -148,17 +164,31 @@ try {
   check(eldenIni().includes("[INPUT]\nGamepadNavigation=1"), "ReShade.ini lets the controller open ReShade");
   await shot("3-installed");
 
-  step = "settings";
-  await setOpen("Settings", true);
-  check(!(await section("HDRDeck").innerText()).includes("DXVK_HDR"), "there is no HDR toggle: Steam sets DXVK_HDR itself");
-  await setToggle("Open ReShade with the controller", false);
+  step = "full page";
+  await openFullPage("settings", "gear");
+  check(!(await qam.count()), "the header's gear opens the full-screen page and closes the panel");
+  check(!(await fullPage.innerText()).includes("DXVK_HDR"), "there is no HDR toggle: Steam sets DXVK_HDR itself");
+  await setToggle("Open ReShade with the controller", false, fullPage);
   await eventually(() => !eldenIni().includes("GamepadNavigation"), "turning the controller setting off takes the entry out of ReShade.ini");
-  await setToggle("Open ReShade with the controller", true);
+  await setToggle("Open ReShade with the controller", true, fullPage);
   await eventually(() => eldenIni().includes("GamepadNavigation=1"), "turning it on puts it back");
-  await setOpen("Help", true);
-  check((await section("HDRDeck").innerText()).includes("Hold L1 + R1 and press ☰ to open ReShade"), "help explains the controller shortcut");
-  await setOpen("Help", false);
-  await setOpen("Settings", false);
+  await openFullPage("help");
+  check((await fullPage.innerText()).includes("Hold L1 + R1 and press ☰ to open ReShade"), "help explains the controller shortcut");
+  await openFullPage("updates");
+  check((await pageSection("ReShade").innerText()).includes("Latest version: 6.6.2"), "latest ReShade version is shown");
+  await openFullPage("games");
+  const installedGroup = pageSection("Installed by HDRDeck (1)");
+  check((await installedGroup.innerText()).includes("ReShade and RenoDX"), "the page lists every game with what is installed");
+  await installedGroup.getByText("ELDEN RING", { exact: true }).click();
+  await pageSection("ELDEN RING").getByText("Installed as dxgi.dll", { exact: false }).first().waitFor();
+  check(true, "a game opens from the list, with the same actions as in the panel");
+  await shot("3b-page-game");
+  await pageButton("Back to all games").click();
+  await installedGroup.waitFor();
+  check(true, "and goes back to the list");
+  await shot("3c-page-games");
+  await page.locator("#close-page").click();
+  await showQam();
 
   step = "advanced";
   await setOpen("Advanced options", true);
@@ -314,6 +344,14 @@ try {
   await section("Lies of P").getByText("MAKO hides HDR", { exact: true }).waitFor();
   check((await section("Lies of P").innerText()).includes("Enable HDR (Restart)"), "MAKO hiding HDR from the game is explained");
   await shot("8-mako");
+  await openFullPage("compat");
+  const compatGames = pageSection("Games with HDRDeck");
+  await compatGames.getByText("Lies of P", { exact: true }).waitFor();
+  check((await compatGames.innerText()).includes("MAKO hides HDR"), "Other plugins lists the games where another plugin hides HDR");
+  check((await compatGames.innerText()).includes("No problems in the other games"), "and says which games are fine");
+  await shot("8b-other-plugins");
+  await page.locator("#close-page").click();
+  await showQam();
   await page.evaluate(() => {
     delete window.__launchOptions[19680];
     delete window.__launchOptions[1086940];
@@ -332,31 +370,29 @@ try {
   await shot("5-uninstalled");
 
   step = "update all";
-  await button("Update all installed games").click();
+  await openFullPage("updates");
+  await pageButton("Update all").click();
   await waitToast("Updated 1 game");
   check(true, "update all works");
 
   step = "reset all";
-  await setOpen("Advanced", true);
+  await openFullPage("reset");
   const resetDialog = page.locator(".modal", { hasText: "Reset Proton versions" });
   const dialogToggle = async (label, on) => {
     const input = resetDialog.locator(".toggle", { hasText: label }).first().locator("input");
     if ((await input.isChecked()) !== on) await input.click();
   };
-  // Cancelling, even after Steam re-created the panel behind the dialog, must not leave the panel locked.
-  await button("Reset all games").click();
+  // Cancelling must not leave anything locked, in the page or the panel.
+  await pageButton("Reset…").click();
   await resetDialog.waitFor();
-  await page.evaluate(() => document.getElementById("toggle-qam").click()); // the dialog covers the page
-  await qam.waitFor({ state: "detached" });
-  await page.evaluate(() => document.getElementById("toggle-qam").click());
   await resetDialog.getByRole("button", { name: "Cancel", exact: true }).click();
   await resetDialog.waitFor({ state: "detached" });
   await page.waitForTimeout(1500);
-  check(!(await button("Reset all games").isDisabled()) && (await qam.locator(".progress").count()) === 0, "cancelling the dialog leaves nothing locked");
+  check(!(await pageButton("Reset…").isDisabled()) && (await page.locator(".progress").count()) === 0, "cancelling the dialog leaves nothing locked");
 
   await page.evaluate((id) => (window.__launchOptions[id] = "-skipintro"), ELDEN);
   await page.evaluate(() => (window.__launchOptions[19680] = "-dx9"));
-  await button("Reset all games").click();
+  await pageButton("Reset…").click();
   await resetDialog.waitFor();
   check((await resetDialog.locator(".toggle", { hasText: "Lies of P" }).locator("input").isChecked()), "games with mods are preselected");
   check((await resetDialog.locator(".toggle", { hasText: "ELDEN RING" }).count()) === 0, "without Steam settings only games with mods are listed");
