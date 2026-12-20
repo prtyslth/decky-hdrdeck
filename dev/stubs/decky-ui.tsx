@@ -1,6 +1,6 @@
 // Plain-HTML stand-ins for the @decky/ui components the plugin uses, so the
 // real UI code can run in an ordinary browser (see dev/README.md).
-import { Children, ReactNode, cloneElement, forwardRef, isValidElement, useState } from "react";
+import { Children, ReactNode, cloneElement, forwardRef, isValidElement, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 export const staticClasses = { Title: "title" };
@@ -175,9 +175,17 @@ export function showModal(modal: ReactNode) {
 }
 
 export const Navigation = {
-  // The harness (dev/entry.tsx) shows the registered route and closes the panel.
+  // The harness (dev/entry.tsx) shows the registered route and closes the panel. Like Steam's
+  // router it keeps a history: B (or NavigateBack) goes back one route, past the first closes.
   Navigate(route: string) {
-    (window as any).__route = route;
+    const w = window as any;
+    if (w.__route) (w.__history ??= []).push(w.__route);
+    w.__route = route;
+    window.dispatchEvent(new Event("hdrdeck-navigate"));
+  },
+  NavigateBack() {
+    const w = window as any;
+    w.__route = (w.__history ?? []).pop() ?? null;
     window.dispatchEvent(new Event("hdrdeck-navigate"));
   },
   CloseSideMenus() {
@@ -253,8 +261,26 @@ export const Router = {
 };
 
 // Steam's dialog building blocks (used by custom modals).
-export const ModalRoot = ({ children, onCancel, closeModal }: any) => (
-  <div className="modal" role="dialog">
+export const ModalRoot = ({ children, onCancel, closeModal }: any) => {
+  // Steam moves the focus into a dialog when it opens.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const first = box.current?.querySelector<HTMLElement>('input, button:not([hidden]), [tabindex="0"]');
+    first?.focus();
+  }, []);
+  return (
+  <div
+    ref={box}
+    className="modal"
+    role="dialog"
+    // Like Steam: B closes the dialog and goes no further.
+    onKeyDown={(e) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      closeModal?.();
+      onCancel?.();
+    }}
+  >
     {children}
     <button
       data-modal="dismiss"
@@ -265,7 +291,8 @@ export const ModalRoot = ({ children, onCancel, closeModal }: any) => (
       }}
     />
   </div>
-);
+  );
+};
 export const DialogHeader = ({ children }: any) => <h3>{children}</h3>;
 export const DialogBody = ({ children }: any) => <div className="dialog-body">{children}</div>;
 export const DialogBodyText = ({ children }: any) => <p>{children}</p>;
@@ -277,3 +304,9 @@ export const DialogButton = ({ children, onClick, disabled }: any) => (
 );
 export const DialogButtonPrimary = DialogButton;
 export const DialogButtonSecondary = DialogButton;
+
+// The current route's parameters, from the registered pattern that matches it (dev/entry.tsx).
+export function useParams<T>(): T {
+  const w = window as any;
+  return (w.__params ?? {}) as T;
+}

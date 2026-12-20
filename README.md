@@ -49,7 +49,7 @@ Every push to `main` builds, tests and publishes a new release automatically (`.
 
 The Quick Access panel only holds the selected game. The gear next to the panel's title (or **All games and settings** at the bottom) opens HDRDeck as a full screen, with these pages:
 
-- **Games**: every game in groups, with the running game on top. Select a game for the same controls as in the panel; **B** goes back to the list.
+- **Games**: every game in groups, with the running game on top. A game opens on its own page (route `/hdrdeck-game/<appid>`) with the same controls as in the panel; **B** goes back to the list.
 - **Updates**: ReShade, the RenoDX and Luma mod lists and HDRDeck itself, and **Update all** for every installed game.
 - **Settings**: launch options, RHI's game fixes, the controller shortcut and which games are listed.
 - **Other plugins**: which of your HDRDeck games MAKO, lsfg-vk or Decky Framegen get in the way of, and what HDRDeck checks for.
@@ -176,7 +176,7 @@ Start the game once, then press **Check last launch** in the game's entry. HDRDe
 
 ## UI
 
-The plugin only uses the Steam components that Decky exposes, with no custom styles, colours or symbols. The Quick Access panel is built from `PanelSection`, `Field`, `ButtonItem`, `ToggleField`, `DropdownItem`, `ProgressBarWithInfo` and `ConfirmModal`, so it looks and behaves like the rest of the Quick Access Menu. The full screen is a Decky route (`/hdrdeck`) with Steam's `SidebarNavigation` and `DialogControlsSection`, laid out like Steam's own settings and Decky's settings page. Sections that open and close are focusable `Field` rows with a chevron icon. Quick actions (copy the install URL, check for updates, refresh the mod lists, download ReShade, update all, fix launch options, rescan, delete backups) answer on their own button for a few seconds ("Copied", "Up to date", "Updated 3 games"), with details in the *Last action* row when something failed. Install, uninstall and reset, which can finish after the menu is closed, still report with a short toast.
+The plugin only uses the Steam components that Decky exposes, with no custom styles, colours or symbols. The Quick Access panel is built from `PanelSection`, `Field`, `ButtonItem`, `ToggleField`, `DropdownItem`, `ProgressBarWithInfo` and `ConfirmModal`, so it looks and behaves like the rest of the Quick Access Menu. The panel picks its game from a list in a Steam dialog (`ModalRoot`). The full screen is a Decky route (`/hdrdeck`) with Steam's `SidebarNavigation` and `DialogControlsSection`, laid out like Steam's own settings and Decky's settings page. Sections that open and close are focusable `Field` rows with a chevron icon. Quick actions (copy the install URL, check for updates, refresh the mod lists, download ReShade, update all, fix launch options, rescan, delete backups) answer on their own button for a few seconds ("Copied", "Up to date", "Updated 3 games"), with details in the *Last action* row when something failed. Install, uninstall and reset, which can finish after the menu is closed, still report with a short toast.
 
 ## Develop
 

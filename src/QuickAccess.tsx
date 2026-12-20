@@ -1,28 +1,18 @@
 // The Quick Access panel: the current game, and a way to the full-screen page.
-import { ButtonItem, DropdownOption, Field, Navigation, ToggleField } from "@decky/ui";
-import { Dropdown } from "./Dropdown";
-import { gameLabel } from "./GameIcon";
+import { ButtonItem, Field, Navigation, ToggleField } from "@decky/ui";
 import { useEffect, useMemo, useState } from "react";
 import { BUTTON, copyInstallUrl } from "./actions";
-import { GameSummary } from "./backend";
 import { GameDetail } from "./GameDetail";
+import { GamePicker } from "./GamePicker";
 import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
-import { PAGE_ROUTE, bumpData, groupGames, hasMod, runningAppId, useButtonText } from "./store";
+import { PAGE_ROUTE, bumpData, hasMod, runningAppId, useButtonText } from "./store";
 import { loadGames, loadOverview, useDeck } from "./useDeck";
 
 // The panel is re-mounted every time it opens; remember what the user picked.
 let lastSelected: number | null = null;
 let lastAutoSelected: number | null = null;
 let onlyWithMods = false;
-
-/** Steam-style grouped game list for the dropdown. */
-function gameOptions(games: GameSummary[]): DropdownOption[] {
-  const option = (g: GameSummary) => ({ data: g.appid, label: gameLabel(g.appid, g.name) });
-  const groups = groupGames(games);
-  if (groups.length === 1) return groups[0][1].map(option);
-  return groups.map(([label, list]) => ({ label, options: list.map(option) }));
-}
 
 /** Opens the full-screen HDRDeck page (all games, updates, settings). */
 export function openPage() {
@@ -79,14 +69,11 @@ export function QuickAccess() {
         ) : (
           <>
             <Row>
-              <Dropdown
-                layout="below"
+              <GamePicker
                 label={`${visible.length} game${visible.length === 1 ? "" : "s"}`}
-                menuLabel="Select a game"
-                strDefaultLabel="Select a game"
-                rgOptions={gameOptions(visible)}
-                selectedOption={selected}
-                onChange={(o) => select(o.data)}
+                games={visible}
+                selected={selected}
+                onPick={select}
               />
             </Row>
             <Row>

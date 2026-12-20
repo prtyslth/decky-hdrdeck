@@ -1,7 +1,7 @@
 // Mounts the real plugin UI in a browser with a fake Steam client around it.
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Focusable } from "@decky/ui";
+import { Focusable, Navigation } from "@decky/ui";
 import definePlugin from "../src/index";
 
 const w = window as any;
@@ -39,6 +39,18 @@ w.appStore = {
 
 const plugin = definePlugin();
 
+function matchRoute(route: string): { component: any; params: Record<string, string> } | null {
+  for (const [pattern, component] of Object.entries<any>(w.__routes ?? {})) {
+    const names: string[] = [];
+    const re = new RegExp(
+      "^" + pattern.replace(/:([A-Za-z]+)/g, (_m: string, n: string) => (names.push(n), "([^/]+)")) + "(?:/.*)?$",
+    );
+    const m = route.match(re);
+    if (m) return { component, params: Object.fromEntries(names.map((n, i) => [n, m[i + 1]])) };
+  }
+  return null;
+}
+
 function Shell() {
   const [open, setOpen] = useState(true);
   const [route, setRoute] = useState<string | null>(null);
@@ -53,7 +65,10 @@ function Shell() {
       window.removeEventListener("hdrdeck-close-qam", onClose);
     };
   }, []);
-  const Page = route ? w.__routes?.[route] : null;
+  // Like react-router without exact: a pattern matches the route or a route below it.
+  const match = route ? matchRoute(route) : null;
+  w.__params = match?.params ?? {};
+  const Page = match?.component ?? null;
   return (
     <div className="shell">
       <div>
@@ -61,7 +76,14 @@ function Shell() {
           {open ? "Close" : "Open"} Quick Access Menu
         </button>
         {Page && (
-          <button id="close-page" onClick={() => setRoute(null)}>
+          <button
+            id="close-page"
+            onClick={() => {
+              w.__history = [];
+              w.__route = null;
+              setRoute(null);
+            }}
+          >
             Close page
           </button>
         )}
@@ -78,7 +100,14 @@ function Shell() {
         )}
       </div>
       {Page && (
-        <div id="page" data-route={route}>
+        <div
+          id="page"
+          data-route={route}
+          // A B that nothing on the page stopped goes back one route, as in Steam.
+          onKeyDown={(e) => {
+            if (e.key === "Escape") Navigation.NavigateBack();
+          }}
+        >
           <Page />
         </div>
       )}
