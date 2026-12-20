@@ -262,7 +262,8 @@ class Plugin:
         decky.logger.info("HDRDeck backend started")
         try:
             # Installs made before the setting existed get it too (entries the user set stay).
-            await self._run(self.installer.apply_gamepad, bool(self.settings["reshade_gamepad"]))
+            async with self.lock:
+                await self._run(self.installer.apply_gamepad, bool(self.settings["reshade_gamepad"]))
         except Exception:
             decky.logger.exception("Could not apply the controller setting to ReShade.ini")
 
@@ -298,7 +299,8 @@ class Plugin:
         self.catalog.use_manifest = bool(self.settings["use_rhi_manifest"])
         self._save_settings()
         if self.settings["reshade_gamepad"] != gamepad:
-            await self._run(self.installer.apply_gamepad, bool(self.settings["reshade_gamepad"]))
+            async with self.lock:  # not while an install writes the same ReShade.ini
+                await self._run(self.installer.apply_gamepad, bool(self.settings["reshade_gamepad"]))
         return await self.get_overview()
 
     async def list_games(self, force: bool = False) -> List[Dict[str, Any]]:
@@ -486,9 +488,11 @@ class Plugin:
         """Other launchers in the game's launch options (MAKO, lsfg-vk, Decky Framegen) and what they mean for HDR."""
         app = await self._app(int(appid))
         status = self.installer.status(app.appid)
-        target = status.get("target_dir") or (await self._scan(app)).target_dir
+        scan = await self._scan(app)
+        target = status.get("target_dir") or scan.target_dir
         found = gameinfo.detect_optiscaler(target) if target and os.path.isdir(target) else None
-        return compat.notes(self.home, app.appid, options, status, bool(found and found.get("dll")))
+        is64 = status["bits"] == 64 if status.get("bits") in (32, 64) else scan.is64 is not False
+        return compat.notes(self.home, app.appid, options, status, bool(found and found.get("dll")), is64)
 
     async def delete_backups(self, appid: Optional[int] = None) -> Dict[str, Any]:
         """Deletes backed-up files of other installs and files removed by "Reset game"."""

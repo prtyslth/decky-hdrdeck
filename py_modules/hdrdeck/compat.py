@@ -24,6 +24,11 @@ FGMOD_PROXIES = ("dxgi.dll", "winmm.dll", "dbghelp.dll", "version.dll", "wininet
 # Launch-option variables that switch HDR off for a game.
 HDR_OFF_ENV = (("DXVK_HDR", "0"), ("ENABLE_GAMESCOPE_WSI", "0"), ("DISABLE_GAMESCOPE_WSI", "1"))
 
+FGMOD_32BIT = (
+    "Decky Framegen replaces ReShade's DLL at every start, and its OptiScaler cannot load ReShade in 32-bit games. "
+    "Remove Decky Framegen from the launch options to use ReShade in this game."
+)
+
 LAUNCHER_NAMES = {
     "mako": "MAKO",
     "lsfg": "lsfg-vk",
@@ -92,12 +97,14 @@ def lsfg_hdr_off(home: str, appid: int) -> Optional[List[str]]:
     return [label for key, label in labels.items() if state.get(key) is True]
 
 
-def notes(home: str, appid: int, options: Optional[str], status: Dict[str, Any], optiscaler: bool) -> Dict[str, Any]:
+def notes(
+    home: str, appid: int, options: Optional[str], status: Dict[str, Any], optiscaler: bool, is64: bool = True
+) -> Dict[str, Any]:
     """What other launchers and launch options mean for this game.
 
     `status` is the installer status, `optiscaler` whether OptiScaler or
-    HelixSR Scaler is in the game folder now. Each note is
-    {"id", "level": "warning" | "info", "title", "text"}.
+    HelixSR Scaler is in the game folder now, `is64` the game's bitness. Each
+    note is {"id", "level": "warning" | "info", "title", "text"}.
     """
     opts = options or ""
     found = launchopts.launchers(opts)
@@ -149,7 +156,9 @@ def notes(home: str, appid: int, options: Optional[str], status: Dict[str, Any],
 
     if "fgmod" in found:
         dll = status.get("dll_name") or ""
-        if status.get("installed") and status.get("mode") == "optiscaler":
+        if not is64:
+            add("fgmod", "warning", "Decky Framegen and ReShade clash", FGMOD_32BIT)
+        elif status.get("installed") and status.get("mode") == "optiscaler":
             add("fgmod", "info", "Starts through Decky Framegen", "Its OptiScaler loads ReShade in this game.")
         elif status.get("installed"):
             aside = f" and moves {dll} aside, so ReShade does not load" if dll.lower() in FGMOD_PROXIES else ""
@@ -177,13 +186,15 @@ def notes(home: str, appid: int, options: Optional[str], status: Dict[str, Any],
     return {"launchers": list(dict.fromkeys(names)), "notes": result}
 
 
-def fgmod_blocks(loader: bool) -> Optional[str]:
+def fgmod_blocks(loader: bool, is64: bool = True) -> Optional[str]:
     """Why ReShade cannot go into a game that starts through Decky Framegen yet, or None.
 
     Decky Framegen backs up or deletes every proxy DLL in FGMOD_PROXIES at each
     start and puts OptiScaler in as dxgi.dll, so ReShade only survives when
-    OptiScaler loads it (as ReShade64.dll).
+    OptiScaler loads it (as ReShade64.dll, 64-bit games only).
     """
+    if not is64:
+        return FGMOD_32BIT
     if loader:
         return None
     return (

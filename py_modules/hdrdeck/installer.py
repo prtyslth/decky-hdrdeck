@@ -275,7 +275,7 @@ class Installer:
             raise InstallError("ReShade cannot hook this game's graphics API. You can force a DLL name under Advanced.")
         if opts.reshade and "fgmod" in opts.launchers:
             # Decky Framegen swaps proxy DLLs at every start; only its OptiScaler can load ReShade.
-            blocked = compat.fgmod_blocks(bool(loader))
+            blocked = compat.fgmod_blocks(bool(loader), is64)
             if blocked:
                 raise InstallError(blocked)
         if scan.is64 is None and opts.reshade:

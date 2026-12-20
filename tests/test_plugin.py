@@ -1,6 +1,7 @@
 """End-to-end: main.Plugin against a fake Steam library and fake internet."""
 
 import importlib
+import json
 import os
 import sys
 import tempfile
@@ -538,6 +539,26 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         text = self.reshade_ini()
         self.assertNotIn("GamepadNavigation", text)
         self.assertIn("EffectSearchPaths=.\\reshade-shaders\\Shaders", text)
+
+    async def test_upgrade_from_an_older_version(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        await self.plugin._unload()
+        # What 0.4.x left behind: no controller setting, no entry in ReShade.ini, no "gamepad" in installs.json.
+        write(self.plugin.settings_path, json.dumps({"manage_launch_options": True, "use_rhi_manifest": True, "games": {}}))
+        with open(self.plugin.installer.state_path) as fh:
+            state = json.load(fh)
+        del state["1245620"]["ini"]["gamepad"]
+        write(self.plugin.installer.state_path, json.dumps(state))
+        write(os.path.join(self.game_dir(), "ReShade.ini"), self.reshade_ini().replace("GamepadNavigation=1\n", ""))
+
+        self.plugin = sys.modules["main"].Plugin()
+        for obj in (self.plugin, self.plugin.reshade, self.plugin.catalog, self.plugin.installer):
+            obj.http = self.http
+        await self.plugin._main()
+        self.assertIn("GamepadNavigation=1", self.reshade_ini())
+        self.assertTrue((await self.plugin.update(1245620))["ok"])
+        await self.plugin.set_settings({"reshade_gamepad": False})
+        self.assertNotIn("GamepadNavigation", self.reshade_ini())
 
     async def test_existing_installs_get_the_controller_entry_at_start(self):
         self.assertTrue((await self.plugin.install(1245620))["ok"])

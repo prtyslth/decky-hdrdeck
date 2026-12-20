@@ -157,6 +157,12 @@ class CompatTests(unittest.TestCase):
     def test_fgmod_blocks_until_its_optiscaler_is_there(self):
         self.assertIn("Start the game once", compat.fgmod_blocks(False))
         self.assertIsNone(compat.fgmod_blocks(True))
+        self.assertIn("32-bit", compat.fgmod_blocks(False, is64=False))  # its OptiScaler is 64-bit only
+
+    def test_fgmod_in_32bit_games(self):
+        result = compat.notes(self.home, APPID, "~/fgmod/fgmod %command%", {"installed": False}, False, is64=False)
+        self.assertEqual(result["notes"][0]["title"], "Decky Framegen and ReShade clash")
+        self.assertIn("Remove Decky Framegen", result["notes"][0]["text"])
 
     # -- launch options -------------------------------------------------------
     def test_hdr_off_in_launch_options(self):

@@ -43,7 +43,7 @@ Every push to `main` builds, tests and publishes a new release automatically (`.
 1. Open the Quick Access Menu (`…` button) → **HDRDeck**.
 2. Pick a game. A game that's running is selected automatically. The list is grouped into *Installed by HDRDeck*, *Other mods installed*, *RenoDX mod available* and *Other games*.
 3. Press **Install ReShade and RenoDX**, then start the game.
-4. Open the overlay: hold **L1 + R1** and press **☰** (the Menu button right of the screen), or press the **Home** key. RenoDX's settings are in the *Add-ons* tab. The game may react to ☰ as well; to avoid that, turn **Open ReShade with the controller** off under Settings and bind Home to a back button in the game's Steam Input layout (Keyboard → Home).
+4. Open the overlay: hold **L1 + R1** and press **☰** (the Menu button right of the screen), or press the **Home** key. RenoDX's settings are in the *Add-ons* tab. ReShade doesn't hide the controller from the game, so the game still reacts to the buttons while the menu is open: pause it first. If that gets in the way, turn **Open ReShade with the controller** off under Settings and bind Home to a back button in the game's Steam Input layout (Keyboard → Home).
 
 With HDR turned on in Steam's display settings (Steam Deck OLED or an HDR monitor), games get HDR output without any extra launch option.
 

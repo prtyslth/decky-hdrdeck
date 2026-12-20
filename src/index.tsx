@@ -552,7 +552,8 @@ function Content() {
               <PanelSectionRow>
                 <ToggleField
                   label="Open ReShade with the controller"
-                  description="Hold L1 + R1 and press ☰ to open the ReShade menu, then move around in it with the controller. The game may react to ☰ too."
+                  description="Hold L1 + R1 and press ☰ to open the ReShade menu, then move around in it with the controller. The game still gets the button presses, so pause it first."
+                  disabled={locked}
                   checked={settings.reshade_gamepad}
                   onChange={(v) => changeSetting({ reshade_gamepad: v })}
                 />

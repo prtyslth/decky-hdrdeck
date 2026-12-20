@@ -299,12 +299,16 @@ try {
   );
   await page.evaluate(() => (window.__launchOptions[19680] = "~/fgmod/fgmod %command%"));
   await selectGame("Alice: Madness Returns");
-  await section("Alice: Madness Returns").getByText("Start the game once first", { exact: true }).waitFor();
+  await section("Alice: Madness Returns").getByText("Decky Framegen and ReShade clash", { exact: true }).waitFor();
   check(true, "Decky Framegen in the launch options is spotted");
   await button("Install ReShade only").click();
-  await waitToast("Start the game once, then install");
+  await waitToast("cannot load ReShade in 32-bit games");
   const aliceDir = path.join(home, ".local/share/Steam/steamapps/common/Alice Madness Returns/Binaries/Win32");
   check(!existsSync(path.join(aliceDir, "d3d9.dll")), "ReShade does not go where Decky Framegen would replace it");
+  await page.evaluate(() => (window.__launchOptions[1086940] = "~/fgmod/fgmod %command%"));
+  await selectGame("Baldur's Gate 3");
+  await section("Baldur's Gate 3").getByText("Start the game once first", { exact: true }).waitFor();
+  check(true, "64-bit games are told to start once so Decky Framegen's OptiScaler can load ReShade");
   await page.evaluate(() => (window.__launchOptions[1627720] = "/home/deck/.local/bin/mako-run %command%"));
   await selectGame("Lies of P");
   await section("Lies of P").getByText("MAKO hides HDR", { exact: true }).waitFor();
@@ -312,6 +316,7 @@ try {
   await shot("8-mako");
   await page.evaluate(() => {
     delete window.__launchOptions[19680];
+    delete window.__launchOptions[1086940];
     delete window.__launchOptions[1627720];
   });
 
