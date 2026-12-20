@@ -31,6 +31,17 @@ class FindModsTests(unittest.TestCase):
     def test_clean_game(self):
         self.assertEqual(self.found(), {})
 
+    def test_reasons(self):
+        write(os.path.join(self.bin, "d3d11.dll"), dll(b"crosire reshade"))
+        write(os.path.join(self.bin, "ReShade.ini"), "[GENERAL]\n")
+        write(os.path.join(self.bin, "renodx-game.addon64"), addon(True))
+        reasons = {os.path.basename(f.rel): f.reason for f in cleanup.find_mods(self.root, [self.bin])}
+        self.assertEqual(reasons, {
+            "d3d11.dll": 'contains "crosire"',
+            "ReShade.ini": "file name",
+            "renodx-game.addon64": "ReShade add-on",
+        })
+
     def test_everything(self):
         b = self.bin
         write(os.path.join(b, "d3d11.dll"), dll(b"crosire reshade"))

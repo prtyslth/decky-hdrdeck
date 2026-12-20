@@ -10,6 +10,7 @@ import {
   ToggleField,
 } from "@decky/ui";
 import { useState } from "react";
+import { ResetOptions } from "./reset";
 
 export interface ResetGame {
   appid: number;
@@ -18,10 +19,8 @@ export interface ResetGame {
   modded: boolean;
 }
 
-export interface ResetChoice {
+export interface ResetChoice extends ResetOptions {
   appids: number[];
-  /** Also clear launch options and the forced compatibility tool. */
-  steamSettings: boolean;
 }
 
 interface Props {
@@ -33,7 +32,9 @@ interface Props {
 /** Lets the user pick which games "Reset all games" touches. Games with mods are preselected. */
 export function ResetAllModal({ games, onDone, closeModal }: Props) {
   const [selected, setSelected] = useState(() => new Set(games.filter((g) => g.modded).map((g) => g.appid)));
-  const [steamSettings, setSteamSettings] = useState(false);
+  const [opts, setOpts] = useState<ResetOptions>({ mods: true, launchOptions: false, proton: false });
+  const set = (part: Partial<ResetOptions>) => setOpts({ ...opts, ...part });
+  const steamSettings = opts.launchOptions || opts.proton;
   const finish = (choice: ResetChoice | null) => {
     onDone(choice);
     closeModal?.();
@@ -44,7 +45,7 @@ export function ResetAllModal({ games, onDone, closeModal }: Props) {
     else next.delete(appid);
     setSelected(next);
   };
-  // Without the Steam settings only games with mods have anything to reset.
+  // Only removing mods: only games with mods have anything to reset.
   const listed = steamSettings ? games : games.filter((g) => g.modded);
   const chosen = listed.filter((g) => selected.has(g.appid));
   const plural = (n: number) => `${n} game${n === 1 ? "" : "s"}`;
@@ -54,16 +55,24 @@ export function ResetAllModal({ games, onDone, closeModal }: Props) {
     <ModalRoot onCancel={() => onDone(null)} closeModal={closeModal}>
       <DialogHeader>Reset all games</DialogHeader>
       <DialogBody>
-        <DialogBodyText>
-          Removes ReShade, RenoDX and every other mod (OptiScaler, HelixSR, Luma, DXVK, dgVoodoo, Special K, ENB, ASI
-          loaders) from the selected games. Settings made in those mods are lost. Removed files are moved to HDRDeck's
-          data folder, and Steam verifies those games.
-        </DialogBodyText>
+        <DialogBodyText>Choose what to put back to default, then the games.</DialogBodyText>
         <ToggleField
-          label="Also reset Steam settings"
-          description="Clears the launch options and the forced compatibility tool (Proton version), so the games run with Steam's defaults. This cannot be undone."
-          checked={steamSettings}
-          onChange={setSteamSettings}
+          label="Remove mods"
+          description="ReShade, RenoDX and every other mod (OptiScaler, HelixSR, Luma, DXVK, dgVoodoo, Special K, ENB, ASI loaders). Files are moved to HDRDeck's data folder, then Steam verifies the games. Settings made in those mods are lost."
+          checked={opts.mods}
+          onChange={(on) => set({ mods: on })}
+        />
+        <ToggleField
+          label="Clear launch options"
+          description="Empties the launch options. This cannot be undone."
+          checked={opts.launchOptions}
+          onChange={(on) => set({ launchOptions: on })}
+        />
+        <ToggleField
+          label="Reset Proton versions"
+          description="Removes forced compatibility tools, so the games run with Steam's default. Games with a Linux version switch back to it."
+          checked={opts.proton}
+          onChange={(on) => set({ proton: on })}
         />
         <DialogButton onClick={() => setSelected(new Set(listed.map((g) => g.appid)))}>Select all</DialogButton>
         <DialogButton onClick={() => setSelected(new Set())}>Select none</DialogButton>
@@ -80,8 +89,8 @@ export function ResetAllModal({ games, onDone, closeModal }: Props) {
       </DialogBody>
       <DialogFooter>
         <DialogButtonPrimary
-          disabled={chosen.length === 0}
-          onClick={() => finish({ appids: chosen.map((g) => g.appid), steamSettings })}
+          disabled={chosen.length === 0 || (!opts.mods && !steamSettings)}
+          onClick={() => finish({ appids: chosen.map((g) => g.appid), ...opts })}
         >
           {`Reset ${plural(chosen.length)}`}
         </DialogButtonPrimary>

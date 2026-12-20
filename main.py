@@ -18,7 +18,7 @@ from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
 from hdrdeck.selfupdate import UpdateChecker
 from hdrdeck.util import find_case_insensitive, load_json, save_json
 
-SCAN_VERSION = 6
+SCAN_VERSION = 7
 RESHADE_CHECK_TTL = 6 * 3600
 # Earlier versions could add DXVK_HDR=1; Steam sets it itself when HDR is on.
 LEGACY_ENV = ("DXVK_HDR",)
