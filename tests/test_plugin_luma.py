@@ -157,6 +157,26 @@ class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["restored"], ["nvngx_dlss.dll"])
         self.assertEqual(sorted(os.listdir(self.mafia)), ["mafia3definitiveedition.exe", "nvngx_dlss.dll"])
 
+    async def test_deleting_backups_keeps_replaced_game_files(self):
+        write(self.path("dxgi.dll"), build_pe(True, dll=True, marker=b"crosire manual"))  # a backup that may go
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        self.assertEqual((await self.plugin.get_game(MAFIA))["backups"]["files"], 1)  # the game's own DLL doesn't count
+        self.assertEqual((await self.plugin.delete_backups(MAFIA))["files"], 1)
+        self.assertEqual((await self.plugin.delete_backups(None))["files"], 0)
+        rec = self.plugin.installer.state[str(MAFIA)]
+        self.assertEqual(([b["original"] for b in rec["backups"]], rec["moved_aside"]), (["nvngx_dlss.dll"], []))
+        result = await self.plugin.uninstall(MAFIA)
+        self.assertEqual(result["restored"], ["nvngx_dlss.dll"])
+        self.assertEqual(read(self.path("nvngx_dlss.dll")), b"game dlss")
+        self.assertNotIn("dxgi.dll", os.listdir(self.mafia))  # the deleted backup can't come back
+
+    async def test_optiscaler_keeps_luma_a_manual_choice(self):
+        write(self.path("dxgi.dll"), build_pe(True, dll=True, marker=b"HelixSR Scaler (OptiScaler)"))
+        write(self.path("OptiScaler.ini"), "[Plugins]\nLoadReshade=auto\n")
+        detail = await self.plugin.get_game(MAFIA, True)
+        self.assertEqual(detail["match"]["kind"], "none")
+        self.assertEqual(detail["alternative_id"], "luma:Mafia III")
+
     async def test_manual_luma_install_is_moved_aside_and_restored(self):
         write(self.path("dxgi.dll"), build_pe(True, dll=True, marker=b"crosire manual luma"))
         write(self.path("Luma-Mafia III.addon"), build_pe(True, dll=True, marker=b"manual addon"))
@@ -289,6 +309,15 @@ class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
         detail = await self.plugin.set_game_prefs(COCOON, {"mod_choice": "auto"})
         self.assertEqual((detail["match"]["title"], detail["match"]["reason"]), ("Hollow Knight: Silksong", "installed"))
         self.assertFalse(detail["match"]["manual"])
+
+        # Back to RenoDX: the Luma mod goes with all its files, and ReShade comes from reshade.me again.
+        await self.plugin.set_game_prefs(COCOON, {"mod_choice": "generic:unityengine"})
+        self.assertTrue((await self.plugin.install(COCOON))["ok"])
+        files = os.listdir(self.cocoon)
+        self.assertIn("renodx-unityengine.addon64", files)
+        self.assertFalse({"Luma", "Luma-Unity Engine.addon"} & set(files))
+        self.assertIn(b"crosire-64", read(os.path.join(self.cocoon, "dxgi.dll")))
+        self.assertEqual(self.plugin.installer.status(COCOON)["reshade_source"], "reshade.me")
 
 
 if __name__ == "__main__":

@@ -252,7 +252,8 @@ class Plugin:
         elif installed.get("kind") in ("named", "generic", "local"):
             match = renodx_match
         else:
-            blocker = luma.auto_blocker(luma_match, ov, app.name, scan.dll_name, scan.is64 is not False) if luma_match else None
+            loader = bool(scan.optiscaler and scan.optiscaler.get("dll"))
+            blocker = luma.auto_blocker(luma_match, ov, app.name, scan.dll_name, scan.is64 is not False, loader) if luma_match else None
             match = luma_match if luma_match and luma.prefer(renodx_match, luma_match, blocker) else renodx_match
 
         alternative: Optional[Match] = None

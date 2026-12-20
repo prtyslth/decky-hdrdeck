@@ -390,7 +390,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     const ok = await confirm(
       "Delete backups",
       `Deletes ${detail.backups.files} backed-up file${detail.backups.files === 1 ? "" : "s"} (${formatSize(detail.backups.bytes)}) of ${detail.name}: ` +
-        "files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall can then no longer put them back.",
+        "files of other installs that HDRDeck moved aside, and files removed by Reset game. Uninstall can then no longer put them back. " +
+        "The game's own files a Luma mod replaced are kept until the mod is removed.",
       "Delete",
     );
     if (!ok) return;

@@ -12,7 +12,7 @@ import shutil
 import time
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
 from . import compat, gameinfo, ini, luma, pe
 from .net import Http, HttpError
@@ -685,28 +685,66 @@ class Installer:
                 dirs.append(os.path.join(base, str(appid)))
         return [d for d in dirs if os.path.isdir(d)]
 
+    def _kept_backups(self, appid: Optional[int]) -> Set[str]:
+        """Backups of game files a Luma mod replaced: kept while it is installed, uninstall needs them."""
+        kept: Set[str] = set()
+        for key, rec in self.state.items():
+            if appid is None or key == str(appid):
+                for entry in rec.get("backups") or []:
+                    if entry.get("game_file") and entry.get("backup"):
+                        kept.add(os.path.realpath(entry["backup"]))
+        return kept
+
     def backup_info(self, appid: Optional[int] = None) -> Dict[str, int]:
-        """{"files": count, "bytes": size} of the backups of one game (or all games)."""
+        """{"files": count, "bytes": size} of the backups of one game (or all games) that can be deleted."""
         files = size = 0
+        kept = self._kept_backups(appid)
         for directory in self._backup_dirs(appid):
-            for base, _dirs, names in os.walk(directory):
+            for base, dirs, names in os.walk(directory):
+                dirs[:] = [d for d in dirs if os.path.realpath(os.path.join(base, d)) not in kept]
                 for name in names:
+                    path = os.path.join(base, name)
+                    if os.path.realpath(path) in kept:
+                        continue
                     files += 1
                     try:
-                        size += os.lstat(os.path.join(base, name)).st_size
+                        size += os.lstat(path).st_size
                     except OSError:
                         pass
         return {"files": files, "bytes": size}
 
+    def _delete_except(self, path: str, kept: Set[str]) -> None:
+        """Deletes a file or folder, except the kept backups inside it."""
+        real = os.path.realpath(path)
+        if real in kept:
+            return
+        if os.path.isdir(path) and not os.path.islink(path) and any(k.startswith(real + os.sep) for k in kept):
+            for entry in os.listdir(path):
+                self._delete_except(os.path.join(path, entry), kept)
+            try:
+                os.rmdir(path)
+            except OSError:
+                pass  # still holds kept backups
+        elif os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            self._remove(path)
+
     def delete_backups(self, appid: Optional[int] = None) -> Dict[str, int]:
-        """Deletes the backups of one game (or all games). Uninstall then has nothing to restore."""
+        """Deletes the backups of one game (or all games). Uninstall then has nothing to restore.
+
+        The game's own files that an installed Luma mod replaced stay: without
+        them, uninstalling the mod would leave the game without those files.
+        """
         info = self.backup_info(appid)
+        kept = self._kept_backups(appid)
         for directory in self._backup_dirs(appid):
-            shutil.rmtree(directory, ignore_errors=True)
+            self._delete_except(directory, kept)
         for key, rec in self.state.items():
             if appid is None or key == str(appid):
-                rec["backups"] = []
-                rec["moved_aside"] = []
+                rec["backups"] = [e for e in rec.get("backups") or [] if e.get("game_file")]
+                left = {e.get("original") for e in rec["backups"]}
+                rec["moved_aside"] = [n for n in rec.get("moved_aside") or [] if n in left]
         self._save()
         return info
 

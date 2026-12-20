@@ -91,6 +91,7 @@ class MatchTests(unittest.TestCase):
         self.assertIsNone(luma.auto_blocker(mafia, self.ov, "Mafia III: Definitive Edition", "dxgi.dll", True))
         self.assertEqual(luma.auto_blocker(mafia, self.ov, "Mafia III: Definitive Edition", "d3d9.dll", True), "not DX10/11/12")
         self.assertEqual(luma.auto_blocker(mafia, self.ov, "Mafia III: Definitive Edition", "dxgi.dll", False), "no download")
+        self.assertEqual(luma.auto_blocker(mafia, self.ov, "Mafia III: Definitive Edition", "dxgi.dll", True, loader=True), "OptiScaler installed")
         self.assertEqual(luma.auto_blocker(self.match("Blue Reflection: Second Light"), self.ov, "x", "dxgi.dll", True), "work in progress")
         self.assertEqual(luma.auto_blocker(self.match("Abzu"), self.ov, "Abzu", "dxgi.dll", True), "generic mod")
         ff7 = self.match("FINAL FANTASY VII REMAKE INTERGRADE")

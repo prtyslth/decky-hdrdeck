@@ -94,11 +94,12 @@ HDRDeck writes the choice into `ReShade.ini` right away (with RHI's per-game ren
 - is finished (not marked work in progress),
 - has a download on Luma's GitHub releases for the game's bitness,
 - is for a DirectX 10, 11 or 12 game,
-- doesn't need dgVoodoo and has no install warning in RHI's manifest.
+- doesn't need dgVoodoo and has no install warning in RHI's manifest,
+- and the game has no OptiScaler or HelixSR Scaler (Luma zips can bring their own `nvngx_dlss.dll`, so there it stays your choice).
 
 Luma's generic Unreal Engine mod is never picked by itself (RenoDX's Unreal Engine Extended is), but you can pick it, and any other Luma mod, under Advanced options, **HDR mod**: Luma's mods are at the end of the list. When a game has both kinds of mod, the other one is shown as **Also available**. Once a mod is installed, Automatic keeps that kind of mod, so an update never swaps RenoDX for Luma or back.
 
-**What gets installed.** A Luma release zip holds the add-on (`Luma-<game>.addon`), a `Luma` folder with its shaders, and a build of ReShade the add-on was made for. ReShade refuses add-ons made for a newer ReShade, and Luma pins its own, so HDRDeck installs that build instead of the one from reshade.me and doesn't offer ReShade updates for the game while the mod is installed. **Update** installs the mod's current release, ReShade build included. Some zips also bring DLLs for the game folder, like a newer `nvngx_dlss.dll`. If the game has its own copy, that copy is always kept as a backup (even when you choose **Delete them**), and uninstalling or removing the mod puts it back, unless a game update replaced the file in the meantime.
+**What gets installed.** A Luma release zip holds the add-on (`Luma-<game>.addon`), a `Luma` folder with its shaders, and a build of ReShade the add-on was made for. ReShade refuses add-ons made for a newer ReShade, and Luma pins its own, so HDRDeck installs that build instead of the one from reshade.me and doesn't offer ReShade updates for the game while the mod is installed. **Update** installs the mod's current release, ReShade build included. Some zips also bring DLLs for the game folder, like a newer `nvngx_dlss.dll`. If the game has its own copy, that copy is always kept as a backup (even when you choose **Delete them** or delete the backups), and uninstalling or removing the mod puts it back, unless a game update replaced the file in the meantime.
 
 **Not installed:** Luma mods that are only on Nexus Mods, work-in-progress mods, mods that need dgVoodoo (RHI lists Borderlands 2, Borderlands: The Pre-Sequel, Medal of Honor: Airborne, The Witcher 2 and Vanquish), and wiki links to files the current release doesn't have. The game's entry says why and links to the mod page.
 

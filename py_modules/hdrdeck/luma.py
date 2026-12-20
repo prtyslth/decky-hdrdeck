@@ -273,12 +273,16 @@ def install_warning(overrides: Overrides, game_name: str) -> str:
     return str(value.get("luma") or "") if isinstance(value, dict) else ""
 
 
-def auto_blocker(match: Match, overrides: Overrides, game_name: str, dll_name: Optional[str], is64: bool) -> Optional[str]:
+def auto_blocker(
+    match: Match, overrides: Overrides, game_name: str, dll_name: Optional[str], is64: bool, loader: bool = False
+) -> Optional[str]:
     """Why Automatic does not pick this Luma mod; None when it may.
 
     Automatic only installs finished mods with a GitHub download for the game's
-    bitness, in DX10/11/12 games, without dgVoodoo or a warning from RHI.
-    Everything else stays a manual choice.
+    bitness, in DX10/11/12 games, without dgVoodoo or a warning from RHI, and
+    not next to OptiScaler / HelixSR Scaler (`loader`): Luma zips can bring
+    their own nvngx_dlss.dll, and that combination is untested. Everything
+    else stays a manual choice.
     """
     if match.generic_id:
         return "generic mod"
@@ -292,6 +296,8 @@ def auto_blocker(match: Match, overrides: Overrides, game_name: str, dll_name: O
         return "warning"
     if dll_name != "dxgi.dll":
         return "not DX10/11/12"
+    if loader:
+        return "OptiScaler installed"
     return None
 
 
