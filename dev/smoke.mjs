@@ -216,6 +216,9 @@ try {
   const modSelect = qam.locator('[data-dropdown="HDR mod"] select');
   await modSelect.locator("option", { hasText: "Cyberpunk 2077" }).waitFor({ state: "attached" });
   check((await modSelect.locator("option").count()) > 20, "mod list is offered for manual choice");
+  const modGroups = await modSelect.locator("optgroup").evaluateAll((gs) => gs.map((g) => g.label.replace(/ \(\d+\)$/, "")));
+  check(modGroups.join() === "RenoDX mods,Luma mods", "the mod list is split into RenoDX and Luma groups");
+  check((await modSelect.locator('optgroup[label^="Luma"] option', { hasText: "Mafia III" }).count()) === 1, "Luma mods are listed without a prefix in their group");
   await modSelect.selectOption({ label: "None (ReShade only)" });
   await section("ELDEN RING").getByText("None found").waitFor();
   check(true, "manual mod choice is applied");
@@ -259,6 +262,7 @@ try {
   text = await section("Cyberpunk 2077").innerText();
   check(text.includes("Will be installed as ReShade64.dll, loaded by HelixSR Scaler"), "HelixSR Scaler is detected and will load ReShade");
   check(text.includes("Other mods in this game") && text.includes("HelixSR"), "other mods are listed");
+  check(/HelixSR: [^ ;]+\.[a-z]+/i.test(text), `the other-mods row names the files it found (${text.match(/HelixSR: [^\n]*/)?.[0]})`);
   await setOpen("Details", true);
   check((await section("Cyberpunk 2077").innerText()).includes("Insert opens its menu, L1 + R1 + ☰ (or Home) opens ReShade"), "hotkeys of both menus are explained");
   check((await section("Cyberpunk 2077").innerText()).includes("found by"), "details say why each mod file was detected");

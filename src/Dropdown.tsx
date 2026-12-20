@@ -9,15 +9,20 @@ import { useRef } from "react";
  * swallows the B that closes the open menu. Other B presses go back as usual.
  */
 export function Dropdown(props: DropdownItemProps) {
+  const box = useRef<HTMLDivElement>(null);
   const open = useRef(false);
   return (
     <Focusable
+      ref={box}
       onCancelButton={(evt) => {
-        // Not evt.target: the menu is a separate popup, so where the press seems to come from
-        // is not reliable. Picking an option clears the flag too.
-        if (!open.current) return;
+        // A press from the menu (or a submenu of it) comes from outside this element: the menu is
+        // a popup. The flag covers the press that closes the menu in case Steam sends it from the
+        // dropdown itself. Picking an option clears the flag too.
+        const target = evt.target as Node | null;
+        const fromHere = !!target && typeof target.nodeType === "number" && !!box.current?.contains(target);
+        const swallow = open.current || !fromHere;
         open.current = false;
-        evt.stopPropagation();
+        if (swallow) evt.stopPropagation();
       }}
     >
       <DropdownItem

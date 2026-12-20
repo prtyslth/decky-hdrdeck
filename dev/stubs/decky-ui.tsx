@@ -1,6 +1,6 @@
 // Plain-HTML stand-ins for the @decky/ui components the plugin uses, so the
 // real UI code can run in an ordinary browser (see dev/README.md).
-import { Children, ReactNode, cloneElement, isValidElement, useState } from "react";
+import { Children, ReactNode, cloneElement, forwardRef, isValidElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 export const staticClasses = { Title: "title" };
@@ -168,8 +168,9 @@ export const Navigation = {
 };
 
 // B (Escape here) goes to the closest Focusable with onCancelButton, like Steam's gamepad events.
-export const Focusable = ({ children, className, style, onCancelButton }: any) => (
+export const Focusable = forwardRef<HTMLDivElement, any>(({ children, className, style, onCancelButton }, ref) => (
   <div
+    ref={ref}
     className={className}
     style={style}
     onKeyDown={
@@ -179,13 +180,15 @@ export const Focusable = ({ children, className, style, onCancelButton }: any) =
         // Like Steam: B goes on to the next Focusable out unless a handler stops it.
         const evt = new CustomEvent("vgp_oncancel", { bubbles: true, cancelable: true });
         evt.stopPropagation = () => e.stopPropagation();
+        // Steam sends it to the focused element.
+        Object.defineProperty(evt, "target", { value: e.target });
         onCancelButton(evt);
       })
     }
   >
     {children}
   </div>
-);
+));
 
 // Steam's settings sections, as used on full-screen pages.
 export const DialogControlsSectionHeader = ({ children }: any) => <h3 className="section-header">{children}</h3>;
