@@ -21,7 +21,7 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 | Installs RenoDX | Downloads the `.addon64` / `.addon32` that matches the game's bitness and places it next to ReShade. |
 | Sets launch options only when needed | Proton loads a `dxgi.dll`, `d3d9.dll`, `d3d11.dll` or `d3d12.dll` from the game folder by itself (they are native DLLs there, from DXVK and VKD3D-Proton), so most games need no launch option. For names Wine provides itself (`dinput8.dll`, `opengl32.dll`, `winmm.dll`, …), or with `PROTON_USE_WINED3D=1`, it adds e.g. `WINEDLLOVERRIDES="dinput8=n,b" %command%`. Your existing options are kept, and only the plugin's own entry is removed on uninstall. |
 | Installs safely | Downloads and checks finish before the game folder is touched, so a failed download leaves the game as it was. Every file is tracked. Files of an existing install that would clash are moved to a backup or deleted, as you choose (see below). |
-| Resets games | **Reset game to original state** removes ReShade, RenoDX, Luma and other add-ons, OptiScaler / HelixSR Scaler, DXVK, VKD3D-Proton, dgVoodoo, Special K, ENBSeries and ASI loaders, then has Steam verify the game files. |
+| Resets games | **Reset game…** lets you pick: remove mods, clear launch options, reset the Proton version. Removing mods takes out ReShade, RenoDX, Luma and other add-ons, OptiScaler / HelixSR Scaler, DXVK, VKD3D-Proton, dgVoodoo, Special K, ENBSeries and ASI loaders, then has Steam verify the game files. |
 
 ## Install
 
@@ -85,14 +85,20 @@ When an install finds such files, it asks: **Move to backup** (uninstall puts th
 
 ### Reset a game to its original state
 
-**Reset game to original state** (in the game's entry when other mods are found, otherwise under Advanced options) removes HDRDeck's install and every mod tool it recognises in the game folder and next to the game's executables:
+**Reset game…** (in the game's entry when other mods are found, otherwise under Advanced options) asks what to put back to default:
+
+- **Remove mods** (preselected when mods were found): HDRDeck's install and every mod tool it recognises in the game folder and next to the game's executables, listed below.
+- **Clear launch options**: empties the game's launch options (the dialog shows what they are now).
+- **Reset Proton version**: removes a forced compatibility tool, so the game runs with Steam's default. A game with a Linux version switches back to it.
+
+Removing mods covers:
 
 - ReShade under any DLL name, `ReShade.ini`, presets, logs and `reshade-shaders`,
 - ReShade add-ons: RenoDX, Luma (with its `Luma` folder), Display Commander and others,
 - OptiScaler and HelixSR Scaler (files HelixSR replaced are put back from its backup), fakenvapi,
 - DXVK, VKD3D-Proton and dgVoodoo DLLs and configs, Special K, ENBSeries, Ultimate ASI Loader and its `.asi` plugins.
 
-A DLL only counts when its contents name the tool, so the game's own DLLs are never touched. Removed files are moved to `~/homebrew/data/decky-hdrdeck/reset/`, not deleted. HDRDeck then removes the launch-option overrides for those DLLs and has Steam verify the game files, which restores anything a mod replaced. **Reset all games** (HDRDeck → Advanced) opens a list of your games to pick from; games with mods are preselected. Turn on **Also reset Steam settings** to clear the launch options and the forced compatibility tool (Proton version) of the picked games too, so they run with Steam's defaults (the list then shows every installed game).
+A DLL only counts when its contents name the tool, so the game's own DLLs are never touched. Details lists every file found and why (for example `contains "crosire"` or `file name`). Removed files are moved to `~/homebrew/data/decky-hdrdeck/reset/`, not deleted. HDRDeck then removes the launch-option overrides for those DLLs and has Steam verify the game files, which restores anything a mod replaced. **Reset all games** (HDRDeck → Advanced) opens a list of your games to pick from; games with mods are preselected. It has the same three choices; with **Clear launch options** or **Reset Proton versions** on, the list shows every installed game.
 
 ### Works with HelixSR and OptiScaler
 
@@ -111,7 +117,7 @@ HelixSR's FSR drop-in mode (it only replaces the game's FSR 3.1 file) doesn't ov
 - **No ReShade banner when the game starts:** if the game's entry says launch options are missing, press **Fix launch options**. Otherwise the DLL is probably in the wrong folder: pick the folder of the real game `.exe` under Advanced options.
 - **ReShade loads but RenoDX doesn't show up:** look at `ReShade.log` in the game's install folder. It lists every add-on it loaded or rejected.
 - **The plugin itself misbehaves:** its log is in `~/homebrew/logs/decky-hdrdeck/`.
-- **The game no longer starts:** press **Uninstall**. That removes the plugin's files, restores anything it moved, and cleans up the launch options. If other mods are involved too, use **Reset game to original state**.
+- **The game no longer starts:** press **Uninstall**. That removes the plugin's files, restores anything it moved, and cleans up the launch options. If other mods are involved too, use **Reset game…**.
 
 ## Limitations
 

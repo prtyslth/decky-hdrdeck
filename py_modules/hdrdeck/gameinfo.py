@@ -283,19 +283,24 @@ def parse_api_override(value: str) -> List[str]:
     return apis
 
 
-def identify_dll(path: str, limit: int = 96 * 1024 * 1024) -> str:
-    """Best-effort guess which tool a proxy DLL belongs to."""
+def identify_dll_signature(path: str, limit: int = 96 * 1024 * 1024) -> Tuple[str, str]:
+    """(tool, the text that gave it away) for a proxy DLL; ("unknown", "") if none."""
     try:
         if os.path.getsize(path) > limit:
-            return "unknown"
+            return "unknown", ""
         with open(path, "rb") as fh:
             data = fh.read()
     except OSError:
-        return "unknown"
+        return "unknown", ""
     for needle, label in _DLL_SIGNATURES:
         if needle.encode("ascii") in data or needle.encode("utf-16-le") in data:
-            return label
-    return "unknown"
+            return label, needle
+    return "unknown", ""
+
+
+def identify_dll(path: str, limit: int = 96 * 1024 * 1024) -> str:
+    """Best-effort guess which tool a proxy DLL belongs to."""
+    return identify_dll_signature(path, limit)[0]
 
 
 # RenoDX add-ons that are tools, meant to run next to a game's RenoDX mod.

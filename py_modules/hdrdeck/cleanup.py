@@ -62,6 +62,7 @@ class ModFile:
     rel: str  # relative to the game root, "/" separated
     tool: str
     is_dir: bool = False
+    reason: str = ""  # why the file was attributed to the tool, shown in the details
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -129,13 +130,10 @@ def _scan_dir(directory: str, root: str, out: Dict[str, ModFile]) -> None:
     optiscaler = gameinfo.detect_optiscaler(directory)
     helixsr = bool(optiscaler and optiscaler["label"] == "HelixSR Scaler")
 
-    def add(name: str, tool: str) -> None:
+    def add(name: str, tool: str, reason: str) -> None:
         if helixsr and tool == "OptiScaler":
             tool = "HelixSR"  # HelixSR Scaler is HelixSR's build of OptiScaler
-        path = os.path.join(directory, name)
-        rel = _rel(path, root)
-        if rel and rel.lower() not in out:
-            out[rel.lower()] = ModFile(rel, tool, os.path.isdir(path) and not os.path.islink(path))
+        _add_path(os.path.join(directory, name), root, tool, out, reason)
 
     # Proxy DLLs and wrappers, by their contents.
     proxy_tools: Dict[str, str] = {}
@@ -144,48 +142,49 @@ def _scan_dir(directory: str, root: str, out: Dict[str, ModFile]) -> None:
         if not real or not os.path.isfile(os.path.join(directory, real)):
             continue
         if optiscaler and real == optiscaler.get("dll"):
-            tool = "HelixSR" if helixsr else "OptiScaler"
+            tool, reason = ("HelixSR" if helixsr else "OptiScaler"), "loaded by OptiScaler.ini"
         elif name.startswith("specialk"):
-            tool = "Special K"
+            tool, reason = "Special K", "file name"
         else:
-            tool = gameinfo.identify_dll(os.path.join(directory, real))
+            tool, needle = gameinfo.identify_dll_signature(os.path.join(directory, real))
+            reason = f'contains "{needle}"'
         if tool in _DLL_TOOLS or tool == "HelixSR":
             proxy_tools[real] = tool
-            add(real, tool)
+            add(real, tool, reason)
 
     # fakenvapi (shipped with OptiScaler) only when its config is there too.
     if "fakenvapi.ini" in lower and "nvapi64.dll" in lower:
-        add(lower["nvapi64.dll"], "OptiScaler")
+        add(lower["nvapi64.dll"], "OptiScaler", "next to fakenvapi.ini")
 
     for tool, names in NAMED_FILES.items():
         for name in names:
             real = lower.get(name.lower())
             if real and os.path.isfile(os.path.join(directory, real)):
-                add(real, tool)
+                add(real, tool, "file name")
     for tool, names in NAMED_DIRS.items():
         for name in names:
             real = lower.get(name.lower())
             if real and os.path.isdir(os.path.join(directory, real)):
-                add(real, tool)
+                add(real, tool, "folder name")
     if helixsr:
         for path in _helixsr_listed(directory):
-            _add_path(path, root, "HelixSR", out)
+            _add_path(path, root, "HelixSR", out, "listed in " + gameinfo.HELIXSR_SCALER_FILES)
 
     # Special K keeps its settings in "<proxy name>.ini" (dxgi.ini, d3d11.ini, ...).
     for real, tool in proxy_tools.items():
         if tool == "Special K":
             ini_name = lower.get(os.path.splitext(real)[0].lower() + ".ini")
             if ini_name:
-                add(ini_name, "Special K")
+                add(ini_name, "Special K", "Special K settings")
 
     # ReShade add-ons.
     for entry in entries:
         if entry.lower().endswith(ADDON_EXTS) and os.path.isfile(os.path.join(directory, entry)):
-            add(entry, addon_tool(entry))
+            add(entry, addon_tool(entry), "ReShade add-on")
     # Luma keeps its shaders next to its add-on.
     if any(addon_tool(e) == "Luma" for e in entries if e.lower().endswith(ADDON_EXTS)) and "luma" in lower:
         if os.path.isdir(os.path.join(directory, lower["luma"])):
-            add(lower["luma"], "Luma")
+            add(lower["luma"], "Luma", "next to the Luma add-on")
 
     # ASI loader plugins (only when a loader DLL is present).
     if "Ultimate ASI Loader" in proxy_tools.values():
@@ -200,19 +199,19 @@ def _scan_dir(directory: str, root: str, out: Dict[str, ModFile]) -> None:
             for name in names:
                 path = os.path.join(sub_dir, name)
                 if name.lower().endswith(".asi") and os.path.isfile(path):
-                    _add_path(path, root, "Ultimate ASI Loader", out)
+                    _add_path(path, root, "Ultimate ASI Loader", out, "ASI plugin")
 
     # DXVK's shader caches are only worth removing with DXVK itself.
     if "DXVK" in proxy_tools.values():
         for entry in entries:
             if entry.lower().endswith(".dxvk-cache"):
-                add(entry, "DXVK")
+                add(entry, "DXVK", "DXVK shader cache")
 
 
-def _add_path(path: str, root: str, tool: str, out: Dict[str, ModFile]) -> None:
+def _add_path(path: str, root: str, tool: str, out: Dict[str, ModFile], reason: str = "") -> None:
     rel = _rel(path, root)
     if rel and rel.lower() not in out:
-        out[rel.lower()] = ModFile(rel, tool, os.path.isdir(path) and not os.path.islink(path))
+        out[rel.lower()] = ModFile(rel, tool, os.path.isdir(path) and not os.path.islink(path), reason)
 
 
 def find_mods(root: str, dirs: Iterable[str]) -> List[ModFile]:
@@ -229,7 +228,7 @@ def find_mods(root: str, dirs: Iterable[str]) -> List[ModFile]:
         _scan_dir(directory, root, out)
         backup = find_case_insensitive(directory, HELIXSR_BACKUP)
         if backup and os.path.isdir(backup):
-            _add_path(backup, root, "HelixSR", out)
+            _add_path(backup, root, "HelixSR", out, "HelixSR's backup folder")
     # Files inside a folder that is removed as a whole need no entry of their own.
     dir_rels = [f.rel.lower() + "/" for f in out.values() if f.is_dir]
     files = [f for f in out.values() if not any(f.rel.lower().startswith(d) for d in dir_rels)]

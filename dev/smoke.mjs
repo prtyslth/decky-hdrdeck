@@ -202,6 +202,7 @@ try {
   check(text.includes("Other mods in this game") && text.includes("HelixSR"), "other mods are listed");
   await setOpen("Details", true);
   check((await section("Cyberpunk 2077").innerText()).includes("Insert opens its menu, Home opens ReShade"), "hotkeys of both menus are explained");
+  check((await section("Cyberpunk 2077").innerText()).includes("found by"), "details say why each mod file was detected");
   await setOpen("Details", false);
   await button("Install ReShade and RenoDX").click(); // no "existing DLL" dialog: HelixSR's dxgi.dll stays
   await waitToast("Cyberpunk 2077: ReShade 6.6.2 as ReShade64.dll + renodx-");
@@ -219,9 +220,41 @@ try {
   check(existsSync(path.join(cpDir, "dxgi.dll")) && existsSync(path.join(cpDir, "HelixSR/helixsr.dll")), "HelixSR is still installed");
 
   step = "reset game";
-  await button("Reset game to original state").click();
-  await confirmModal("Reset game to original state", "Reset");
+  const gameDialog = page.locator(".modal", { hasText: "Reset Cyberpunk 2077" });
+  const gameToggle = async (label, on) => {
+    const input = gameDialog.locator(".toggle", { hasText: label }).first().locator("input");
+    if ((await input.isChecked()) !== on) await input.click();
+  };
+  await page.evaluate((id) => (window.__launchOptions[id] = "-windowed"), CP);
+  // Cancelling while Steam re-creates the panel behind the dialog leaves nothing locked.
+  await button("Reset game…").click();
+  await gameDialog.waitFor();
+  check((await gameDialog.innerText()).includes("Now: -windowed"), "the dialog shows the current launch options");
+  check(await gameDialog.locator(".toggle", { hasText: "Remove mods" }).locator("input").isChecked(), "removing mods is preselected");
+  await page.evaluate(() => document.getElementById("toggle-qam").click());
+  await qam.waitFor({ state: "detached" });
+  await page.evaluate(() => document.getElementById("toggle-qam").click());
+  await gameDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await gameDialog.waitFor({ state: "detached" });
+  await page.waitForTimeout(1000);
+  check(!(await button("Reset game…").isDisabled()) && (await qam.locator(".progress").count()) === 0, "cancelling the game reset leaves nothing locked");
+  // Only the Proton version.
+  await button("Reset game…").click();
+  await gameDialog.waitFor();
+  await gameToggle("Remove mods", false);
+  check(await gameDialog.getByRole("button", { name: "Reset", exact: true }).isDisabled(), "nothing picked, nothing to reset");
+  await gameToggle("Reset Proton version", true);
+  await gameDialog.getByRole("button", { name: "Reset", exact: true }).click();
+  await waitToast("ompatibility tool set to Steam's default");
+  check((await page.evaluate(() => window.__compatTools ?? {}))[CP] === "", "the compatibility tool was reset");
+  check(existsSync(path.join(cpDir, "dxgi.dll")) && (await launchOptions())[CP] === "-windowed", "mods and launch options were left alone");
+  // Mods and launch options.
+  await button("Reset game…").click();
+  await gameDialog.waitFor();
+  await gameToggle("Clear launch options", true);
+  await gameDialog.getByRole("button", { name: "Reset", exact: true }).click();
   await waitToast("Steam is verifying the game files");
+  check(((await launchOptions())[CP] ?? "") === "", "the launch options were cleared");
   check(!existsSync(path.join(cpDir, "dxgi.dll")) && !existsSync(path.join(cpDir, "HelixSR")) && !existsSync(path.join(cpDir, "OptiScaler.ini")), "reset removed HelixSR Scaler");
   check((await page.evaluate(() => window.__verified ?? [])).includes(CP), "Steam was asked to verify the game");
   await section("Cyberpunk 2077").getByText("Other mods in this game").waitFor({ state: "detached" });
@@ -259,7 +292,7 @@ try {
 
   step = "reset all";
   await setOpen("Advanced", true);
-  const resetDialog = page.locator(".modal", { hasText: "Also reset Steam settings" });
+  const resetDialog = page.locator(".modal", { hasText: "Reset Proton versions" });
   const dialogToggle = async (label, on) => {
     const input = resetDialog.locator(".toggle", { hasText: label }).first().locator("input");
     if ((await input.isChecked()) !== on) await input.click();
@@ -281,7 +314,8 @@ try {
   await resetDialog.waitFor();
   check((await resetDialog.locator(".toggle", { hasText: "Lies of P" }).locator("input").isChecked()), "games with mods are preselected");
   check((await resetDialog.locator(".toggle", { hasText: "ELDEN RING" }).count()) === 0, "without Steam settings only games with mods are listed");
-  await dialogToggle("Also reset Steam settings", true);
+  await dialogToggle("Clear launch options", true);
+  await dialogToggle("Reset Proton versions", true);
   await resetDialog.getByRole("button", { name: "Select none", exact: true }).click();
   await dialogToggle("ELDEN RING", true);
   await dialogToggle("Lies of P", true);

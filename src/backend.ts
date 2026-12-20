@@ -60,6 +60,8 @@ export interface ModFile {
   rel: string;
   tool: string;
   is_dir: boolean;
+  /** Why the file was attributed to the tool, e.g. `contains "crosire"` or "file name". */
+  reason?: string;
 }
 
 export interface Match {

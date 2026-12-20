@@ -24,10 +24,11 @@ import {
   uninstall,
   update,
 } from "./backend";
-import { applyLaunchOptions, clearLaunchOptions, launchOptionsUpToDate } from "./launchOptions";
+import { applyLaunchOptions, clearLaunchOptions, launchOptionsUpToDate, readLaunchOptions } from "./launchOptions";
 import { Collapsible } from "./Collapsible";
 import { Progress } from "./Progress";
-import { resetAndVerify } from "./reset";
+import { ResetOptions, resetWithOptions } from "./reset";
+import { ResetGameModal } from "./ResetGameModal";
 
 let cachedModChoices: { data: string; label: string }[] | null = null;
 // Steam re-creates the Quick Access panel when a dropdown menu opens or the
@@ -45,6 +46,9 @@ export function invalidateDetails() {
 export function invalidateModChoices() {
   cachedModChoices = null;
 }
+
+/** Mod files listed one per row under Details; the rest are summed up. */
+const MAX_FILE_ROWS = 12;
 
 function truncate(text: string, max = 280): string {
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
@@ -328,22 +332,19 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   };
 
   const doReset = async () => {
-    const files = detail.reset_files;
     const ours = status.installed ? ["HDRDeck's ReShade install"] : [];
-    const tools = [...new Set(files.map((f) => f.tool))];
-    const list = [...ours, ...tools].join(", ") || "nothing found";
-    const ok = await confirm(
-      "Reset game to original state",
-      `Removes every mod from ${detail.name}: ${list}. ` +
-        "Removed files are moved to HDRDeck's data folder, not deleted. Then Steam verifies the game files, " +
-        "which puts back game files a mod replaced. Settings you made in those mods are lost.",
-      "Reset",
-    );
-    if (!ok) return;
+    const mods = [...ours, ...new Set(detail.reset_files.map((f) => f.tool))].join(", ");
+    const launchOptions = await readLaunchOptions(appid);
+    // Ask first; the panel is only locked once the user confirmed.
+    const choice = await new Promise<ResetOptions | null>((resolve) => {
+      showModal(<ResetGameModal name={detail.name} mods={mods} launchOptions={launchOptions} onDone={resolve} />);
+    });
+    if (!choice) return;
     setBusy(true);
     try {
-      const outcome = await resetAndVerify(appid, settings.manage_launch_options);
-      report(outcome.ok ? (outcome.verified ? "Reset, Steam verifies the files" : "Reset done") : "Reset incomplete (see notes)", outcome.message + ".");
+      const outcome = await resetWithOptions(appid, choice, settings.manage_launch_options);
+      const short = !outcome.ok ? "Reset incomplete (see notes)" : outcome.verified ? "Reset, Steam verifies the files" : "Reset done";
+      report(short, outcome.message + ".");
     } catch (e) {
       report("Reset failed", `Reset failed: ${e}`);
     } finally {
@@ -407,7 +408,6 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     : "Not supported for this game";
   const otherTools = [...new Set(detail.other_mods.map((f) => f.tool))];
   const otherRenodx = detail.other_mods.filter((f) => f.tool === "RenoDX").map((f) => f.rel.split("/").pop());
-  const canReset = status.installed || detail.reset_files.length > 0;
   const hdr = detail.hdr;
   const hdrWord = (path: "game" | "sdr") => (path === "game" ? "On" : "Off");
   const hdrHelp = hdr
@@ -426,8 +426,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     : "";
   const resetButton = (
     <PanelSectionRow>
-      <ButtonItem layout="below" disabled={locked || !canReset} onClick={doReset}>
-        Reset game to original state
+      <ButtonItem layout="below" disabled={locked} onClick={doReset}>
+        Reset game…
       </ButtonItem>
     </PanelSectionRow>
   );
@@ -604,11 +604,19 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             />
           </PanelSectionRow>
         )}
-        {detail.other_mods.length > 0 && (
+        {detail.other_mods.slice(0, MAX_FILE_ROWS).map((f) => (
+          <PanelSectionRow key={`m${f.rel}`}>
+            <Field
+              label={truncate(`${f.rel}${f.is_dir ? "/" : ""}`, 60)}
+              description={[f.tool, f.reason && `found by ${f.reason}`].filter(Boolean).join(", ")}
+            />
+          </PanelSectionRow>
+        ))}
+        {detail.other_mods.length > MAX_FILE_ROWS && (
           <PanelSectionRow>
             <Field
-              label="Other mod files"
-              description={truncate(detail.other_mods.map((f) => `${f.rel}${f.is_dir ? "/" : ""} (${f.tool})`).join(", "), 600)}
+              label={`${detail.other_mods.length - MAX_FILE_ROWS} more mod files`}
+              description={truncate(detail.other_mods.slice(MAX_FILE_ROWS).map((f) => `${f.rel} (${f.tool})`).join(", "), 400)}
             />
           </PanelSectionRow>
         )}

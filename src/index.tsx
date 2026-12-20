@@ -32,10 +32,9 @@ import {
 import { GameDetail, formatSize, invalidateDetails, invalidateModChoices } from "./GameDetail";
 import { Collapsible } from "./Collapsible";
 import { Progress } from "./Progress";
-import { resetAndVerify } from "./reset";
+import { resetWithOptions } from "./reset";
 import { ResetAllModal, ResetChoice } from "./ResetAllModal";
 import { copyText } from "./clipboard";
-import { readLaunchOptions } from "./launchOptions";
 
 const TITLE = "HDRDeck";
 
@@ -65,22 +64,6 @@ function notify(body: string, full?: string) {
     panelLastAction = full;
     onPanelLastAction?.(full);
   }
-}
-
-/** Back to Steam's defaults: no launch options, no forced compatibility tool. */
-async function resetSteamSettings(appid: number): Promise<boolean> {
-  let changed = false;
-  const options = await readLaunchOptions(appid);
-  if (options) {
-    SteamClient.Apps.SetAppLaunchOptions(appid, "");
-    changed = true;
-  }
-  try {
-    SteamClient.Apps.SpecifyCompatTool(appid, "");
-  } catch (e) {
-    console.error("[HDRDeck] SpecifyCompatTool failed", e);
-  }
-  return changed;
 }
 
 async function copyInstallUrl(url: string) {
@@ -303,23 +286,31 @@ function Content() {
       let failed = 0;
       let modded = 0;
       let cleared = 0;
+      let proton = 0;
       for (const [i, game] of picked.entries()) {
         setProgress({ appid: game.appid, message: `Resetting ${game.name}`, fraction: i / Math.max(1, picked.length) });
-        if (game.modded) {
-          modded += 1;
-          const outcome = await resetAndVerify(game.appid, !!settings?.manage_launch_options).catch(() => null);
-          if (!outcome?.ok) failed += 1;
-        }
-        if (choice.steamSettings && (await resetSteamSettings(game.appid).catch(() => false))) cleared += 1;
+        const mods = choice.mods && game.modded;
+        if (!mods && !choice.launchOptions && !choice.proton) continue;
+        const outcome = await resetWithOptions(
+          game.appid,
+          { mods, launchOptions: choice.launchOptions, proton: choice.proton },
+          !!settings?.manage_launch_options,
+        ).catch(() => null);
+        if (!outcome?.ok) failed += 1;
+        if (mods) modded += 1;
+        if (outcome?.launchCleared) cleared += 1;
+        if (outcome?.protonReset) proton += 1;
       }
       notify(
         failed ? `Reset ${plural(picked.length)}, ${failed} failed` : `Reset ${plural(picked.length)}`,
         [
-          modded && (failed ? `Removed mods from ${modded - failed} of ${plural(modded)}, ${failed} failed` : `Removed mods from ${plural(modded)}`),
-          choice.steamSettings && `cleared the launch options of ${plural(cleared)} and reset the compatibility tool of ${plural(picked.length)}`,
+          modded && `removed mods from ${plural(modded)}`,
+          choice.launchOptions && `cleared the launch options of ${plural(cleared)}`,
+          choice.proton && `reset the compatibility tool of ${plural(proton)}`,
         ]
           .filter(Boolean)
-          .join(", ") + ".",
+          .join(", ")
+          .replace(/^./, (c) => c.toUpperCase()) + ".",
       );
       invalidateDetails();
       reloadAll();
