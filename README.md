@@ -157,8 +157,10 @@ The **Other plugins** page lists every game HDRDeck installed to where one of th
 
 ### If something doesn't work
 
+Start the game once, then press **Check last launch** in the game's entry. HDRDeck reads `ReShade.log` from that launch and explains what it finds: ReShade not starting (with Steam's last-played time it can tell that apart from "not started yet"), the RenoDX or Luma mod not loading and why (missing file, wrong bitness, a missing DLL, turned off in ReShade's Add-ons tab, or a mod that failed to start, often because it doesn't support this game version), a second ReShade from another tool, a ReShade build without add-on support, and other errors in the log. It also shows which ReShade ran, from which DLL, with which graphics API. The patterns come from ReShade's own source code. Problems that leave no trace in the log (the picture just looks wrong) can't be found this way.
+
 - **No ReShade banner when the game starts:** if the game's entry says launch options are missing, press **Fix launch options**. Otherwise the DLL is probably in the wrong folder: pick the folder of the real game `.exe` under Advanced options.
-- **ReShade loads but the RenoDX or Luma mod doesn't show up:** look at `ReShade.log` in the game's install folder. It lists every add-on it loaded or rejected.
+- **ReShade loads but the RenoDX or Luma mod doesn't show up:** **Check last launch** says why. The full `ReShade.log` is next to ReShade in the game's folder.
 - **The plugin itself misbehaves:** its log is in `~/homebrew/logs/decky-hdrdeck/`.
 - **The game no longer starts:** press **Uninstall**. That removes the plugin's files, restores anything it moved, and cleans up the launch options. If other mods are involved too, use **Reset game…**.
 

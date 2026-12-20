@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import decky
 
-from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, luma, steam
+from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, logcheck, luma, steam
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
 from hdrdeck.renodx import CatalogStore, Match, match_game
@@ -536,7 +536,7 @@ class Plugin:
                 parts = [f"{maker} {status.get('reshade_version')} as {status.get('dll_name')}"]
                 if status.get("addon_file"):
                     parts.append(status["addon_file"])
-                result["message"] = f"{app.name}: " + " + ".join(parts)
+                result["message"] = f"{app.name}: " + ("already up to date (" + " + ".join(parts) + ")" if result.get("up_to_date") else " + ".join(parts))
                 if result.get("replaced"):
                     result["message"] += (f". Replaced the game's {', '.join(result['replaced'])} "
                                           "(kept as a backup; uninstall puts it back)")
@@ -582,8 +582,38 @@ class Plugin:
             renodx=keep_addon,
             discard_conflicts=bool(discard),
             launchers=launchopts.launchers(launch_options or ""),
+            only_if_newer=True,
         )
         return await self._do_install(int(appid), opts)
+
+    async def check_log(self, appid: int, last_played: float = 0) -> Dict[str, Any]:
+        """Reads ReShade's log of the last launch and lists what went wrong.
+
+        `last_played` is Steam's last-played time (epoch seconds) from the frontend, to
+        tell "not started since the install" apart from "ReShade did not load".
+        """
+        app = await self._app(int(appid))
+        status = self.installer.status(app.appid)
+        scan = await self._scan(app)
+        dirs = [d for d in (status.get("target_dir"), scan.target_dir) if d]
+        if scan.exe:
+            dirs.append(os.path.dirname(os.path.join(scan.root, scan.exe)))
+        installed = bool(status.get("installed"))
+        loader = status.get("loader") if status.get("mode") == "optiscaler" else None
+        ctx = {
+            "installed": installed,
+            "dll": gameinfo.RESHADE_VIA_OPTISCALER if loader else status.get("dll_name"),
+            "bits": status.get("bits"),
+            "addon_file": status.get("addon_file"),
+            "addon_kind": {"luma": "Luma"}.get(status.get("addon_kind") or "", "RenoDX") if status.get("addon_file") else None,
+            "changed_at": max(float(status.get("installed_at") or 0), float(status.get("updated_at") or 0)),
+            "last_played": float(last_played or 0),
+            "loader": loader,
+        }
+        result = await self._run(logcheck.check, dirs, ctx)
+        if result.get("log"):
+            result["log"] = os.path.relpath(result["log"], app.install_path).replace(os.sep, "/")
+        return result
 
     async def get_compat(self, appid: int, options: Optional[str] = None) -> Dict[str, Any]:
         """Other launchers in the game's launch options (MAKO, lsfg-vk, Decky Framegen) and what they mean for HDR."""
@@ -616,7 +646,10 @@ class Plugin:
             if appid not in self.apps:
                 continue  # game currently not installed (or its SD card is out)
             res = await self.update(appid)
-            results.append({"appid": appid, "name": self.apps[appid].name, "ok": bool(res.get("ok")), "error": res.get("error")})
+            results.append({
+                "appid": appid, "name": self.apps[appid].name, "ok": bool(res.get("ok")),
+                "error": res.get("error"), "up_to_date": bool(res.get("up_to_date")),
+            })
         return {"ok": all(r["ok"] for r in results), "results": results}
 
     async def remove_addon(self, appid: int) -> Dict[str, Any]:

@@ -1,10 +1,11 @@
-import { ButtonItem, ConfirmModal, DropdownOption, Field, Navigation, showModal } from "@decky/ui";
+import { ButtonItem, ConfirmModal, DropdownOption, Field, Navigation, ProgressBar, showModal } from "@decky/ui";
 import { Dropdown } from "./Dropdown";
 import { openFilePicker, toaster } from "@decky/api";
 import { useEffect, useRef, useState } from "react";
 import {
   ActionResult,
   Compat,
+  checkLog,
   deleteBackups,
   GameDetail as Detail,
   Settings,
@@ -14,6 +15,7 @@ import {
   install,
   installAddonOnly,
   launchOptionsOk,
+  LogCheck,
   Match,
   removeAddon,
   setGamePrefs,
@@ -26,7 +28,7 @@ import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
 import { ResetGameModal } from "./ResetGameModal";
-import { onButton, useButtonText } from "./store";
+import { activeActionSignal, onButton, progressSignal, setButtonText, useButtonText, useSignal } from "./store";
 
 /** The mod list for the "HDR mod" dropdown, one group per kind of mod. */
 function modGroups(choices: { data: string; label: string }[]): DropdownOption[] {
@@ -47,6 +49,8 @@ const cachedDetails = new Map<number, Detail>();
 const cachedCompat = new Map<number, Compat>();
 /** The full outcome of the last action per game; toasts only have room for a short line. */
 const lastActions = new Map<number, string>();
+// The last "Check last launch" result per game (the panel re-mounts often).
+const logChecks = new Map<number, LogCheck>();
 
 /** Forgets the remembered game details, e.g. after every game was reset. */
 export function invalidateDetails() {
@@ -162,10 +166,39 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const [compat, setCompat] = useState<Compat | null>(cachedCompat.get(appid) ?? null);
   const alive = useRef(true);
   // Quick actions show their outcome on their button instead of in a toast.
-  const buttonId = { fix: `fix-launch-${appid}`, rescan: `rescan-${appid}`, backups: `delete-backups-${appid}` };
+  const buttonId = {
+    fix: `fix-launch-${appid}`,
+    rescan: `rescan-${appid}`,
+    backups: `delete-backups-${appid}`,
+    log: `check-log-${appid}`,
+    update: `update-${appid}`,
+  };
   const fixText = useButtonText(buttonId.fix);
   const rescanText = useButtonText(buttonId.rescan);
   const backupsText = useButtonText(buttonId.backups);
+  const logText = useButtonText(buttonId.log);
+  const updateText = useButtonText(buttonId.update);
+  const [logCheck, setLogCheck] = useState(logChecks.get(appid) ?? null);
+  // Findings from before an install, update or reset no longer apply.
+  const clearLogCheck = () => {
+    logChecks.delete(appid);
+    if (alive.current) setLogCheck(null);
+  };
+  // The button that started the running action shows its progress, so it is in view where the focus is.
+  const active = useSignal(activeActionSignal);
+  const progress = useSignal(progressSignal);
+  const startAction = (button: string) => activeActionSignal.set({ appid, button });
+  const endAction = () => activeActionSignal.set(null);
+  const isActive = (button: string) => active?.appid === appid && active.button === button;
+  const fraction = progress?.appid === appid && typeof progress.fraction === "number" ? progress.fraction : null;
+  const progressText = (progress?.appid === appid ? progress.message : null) ?? "Working…";
+  /** A button's text, or the progress while its action runs. */
+  const actionText = (button: string, text: string) =>
+    isActive(button) ? progressText.replace(/^.*?: /, "") + (fraction !== null ? ` ${Math.round(fraction * 100)}%` : "") : text;
+  const actionBar = (button: string) =>
+    isActive(button) ? (
+      <ProgressBar indeterminate={fraction === null} nProgress={fraction !== null ? Math.round(fraction * 100) : undefined} />
+    ) : undefined;
 
   useEffect(() => {
     alive.current = true;
@@ -255,12 +288,20 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   };
 
   /** Runs a backend action, then fixes up launch options and reports the outcome. */
-  const run = async (verb: string, action: () => Promise<ActionResult>) => {
+  const run = async (verb: string, action: () => Promise<ActionResult>, button?: string) => {
     setBusy(true);
+    clearLogCheck();
+    if (button) startAction(button);
     try {
       const res = await action();
       if (!res.ok) {
         report(`${verb} failed`, res.error ?? `${verb} failed`);
+        return;
+      }
+      if (res.up_to_date) {
+        // Nothing changed: say so on the button, no toast.
+        setButtonText(buttonId.update, "Up to date", 4000);
+        note("Up to date", res.message ?? "Already up to date.");
         return;
       }
       const parts = [res.message ?? `${verb} complete`];
@@ -285,6 +326,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     } catch (e) {
       report(`${verb} failed`, `${verb} failed: ${e}`);
     } finally {
+      endAction();
       setBusy(false);
       await load();
       onChanged();
@@ -307,6 +349,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   };
 
   const doInstall = async (renodx: boolean) => {
+    const button = renodx ? "install" : "install-only";
     const conflicts = await confirmMoves(renodx);
     if (!conflicts) return;
     if (scan.anticheat.length) {
@@ -318,14 +361,14 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       if (!ok) return;
     }
     const options = await readLaunchOptions(appid);
-    await run("Install", () => install(appid, renodx, null, conflicts === "delete", options));
+    await run("Install", () => install(appid, renodx, null, conflicts === "delete", options), button);
   };
 
   const doUpdate = async () => {
     const conflicts = await confirmMoves(!!status.addon_file && status.addon_kind !== "local");
     if (!conflicts) return;
     const options = await readLaunchOptions(appid);
-    await run("Update", () => update(appid, conflicts === "delete", options));
+    await run("Update", () => update(appid, conflicts === "delete", options), "update");
   };
 
   const doLocalAddon = async () => {
@@ -343,6 +386,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     const options = status.installed ? null : await readLaunchOptions(appid);
     await run("Install", () =>
       status.installed ? installAddonOnly(appid, picked, discard) : install(appid, true, picked, discard, options),
+      "local-addon",
     );
   };
 
@@ -354,6 +398,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     );
     if (!ok) return;
     setBusy(true);
+    clearLogCheck();
+    startAction("uninstall");
     try {
       const res = await uninstall(appid);
       if (!res.ok) {
@@ -374,6 +420,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     } catch (e) {
       report("Uninstall failed", `Uninstall failed: ${e}`);
     } finally {
+      endAction();
       setBusy(false);
       await load();
       onChanged();
@@ -398,6 +445,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     });
     if (!choice) return;
     setBusy(true);
+    clearLogCheck();
+    startAction("reset");
     try {
       const outcome = await resetWithOptions(appid, choice, settings.manage_launch_options);
       const short = !outcome.ok ? "Reset incomplete (see notes)" : outcome.verified ? "Reset, Steam verifies the files" : "Reset done";
@@ -405,6 +454,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     } catch (e) {
       report("Reset failed", `Reset failed: ${e}`);
     } finally {
+      endAction();
       setBusy(false);
       await load(true);
       onChanged();
@@ -446,6 +496,17 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       onChanged();
     }
   };
+
+  const doCheckLog = () =>
+    onButton(buttonId.log, "Checking…", async () => {
+      // Steam's last-played time tells "not started since the install" from "ReShade did not load".
+      const overview = (window as any).appStore?.GetAppOverviewByAppID?.(appid);
+      const result = await checkLog(appid, Number(overview?.rt_last_time_played ?? 0));
+      logChecks.set(appid, result);
+      if (alive.current) setLogCheck(result);
+      const problems = result.findings.filter((f) => f.level === "error" || f.level === "warning").length;
+      return problems ? `${problems} problem${problems === 1 ? "" : "s"} found` : "No problems found";
+    });
 
   const fixLaunchOptions = async () => {
     await onButton(buttonId.fix, "Fixing…", async () => {
@@ -515,14 +576,25 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     : "";
   const resetButton = (
     <Row>
-      <ButtonItem layout="below" disabled={locked} onClick={doReset}>
-        Reset game…
+      <ButtonItem layout="below" disabled={locked} onClick={doReset} description={actionBar("reset")}>
+        {actionText("reset", "Reset game…")}
       </ButtonItem>
     </Row>
   );
 
   return (
     <Section title={truncate(detail.name, 40)}>
+      {scan.anticheat.length > 0 && (
+        // First thing in the game, before any button: mods here can get the account banned.
+        <Row>
+          <Field
+            label={`Anti-cheat: ${scan.anticheat.join(", ")}`}
+            description="ReShade with add-ons can be blocked or get you banned in online modes. Only use it offline or in single-player."
+          >
+            Ban risk online
+          </Field>
+        </Row>
+      )}
       <Row>
         <Field label={`${mod} mod`} description={modByline || undefined}>
           {keepOwn ? "Your own" : match.kind === "none" ? "None found" : match.title}
@@ -597,7 +669,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           />
         </Row>
       ) : null}
-      {detail.warnings.map((w, i) => (
+      {detail.warnings.filter((w) => !(scan.anticheat.length && w.startsWith("Anti-cheat detected"))).map((w, i) => (
         <Row key={`w${i}`}>
           <Field label="Note" description={truncate(w, 400)} />
         </Row>
@@ -622,13 +694,19 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               layout="below"
               disabled={locked || !detail.dll_name || !match.downloadable || !!detail.blocked}
               onClick={() => doInstall(true)}
+              description={actionBar("install")}
             >
-              {`Install ReShade and ${mod}`}
+              {actionText("install", `Install ReShade and ${mod}`)}
             </ButtonItem>
           </Row>
           <Row>
-            <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={() => doInstall(false)}>
-              Install ReShade only
+            <ButtonItem
+              layout="below"
+              disabled={locked || !detail.dll_name}
+              onClick={() => doInstall(false)}
+              description={actionBar("install-only")}
+            >
+              {actionText("install-only", "Install ReShade only")}
             </ButtonItem>
           </Row>
         </>
@@ -636,8 +714,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       {status.installed && (
         <>
           <Row>
-            <ButtonItem layout="below" disabled={locked} onClick={doUpdate}>
-              Update
+            <ButtonItem layout="below" disabled={locked} onClick={doUpdate} description={actionBar("update")}>
+              {actionText("update", updateText ?? "Update")}
             </ButtonItem>
           </Row>
           {!status.addon_file && match.downloadable && (
@@ -647,17 +725,23 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
                 disabled={locked || !!detail.blocked}
                 onClick={async () => {
                   const conflicts = await confirmMoves(true);
-                  if (conflicts) await run("Install", () => installAddonOnly(appid, null, conflicts === "delete"));
+                  if (conflicts) await run("Install", () => installAddonOnly(appid, null, conflicts === "delete"), "add-mod");
                 }}
+                description={actionBar("add-mod")}
               >
-                {`Add ${mod} mod`}
+                {actionText("add-mod", `Add ${mod} mod`)}
               </ButtonItem>
             </Row>
           )}
           {status.addon_file && (
             <Row>
-              <ButtonItem layout="below" disabled={locked} onClick={() => run("Remove", () => removeAddon(appid))}>
-                {`Remove ${modWord(status.addon_kind)} mod`}
+              <ButtonItem
+                layout="below"
+                disabled={locked}
+                onClick={() => run("Remove", () => removeAddon(appid), "remove-mod")}
+                description={actionBar("remove-mod")}
+              >
+                {actionText("remove-mod", `Remove ${modWord(status.addon_kind)} mod`)}
               </ButtonItem>
             </Row>
           )}
@@ -669,10 +753,42 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             </Row>
           )}
           <Row>
-            <ButtonItem layout="below" disabled={locked} onClick={doUninstall}>
-              Uninstall
+            <ButtonItem layout="below" disabled={locked} onClick={doUninstall} description={actionBar("uninstall")}>
+              {actionText("uninstall", "Uninstall")}
             </ButtonItem>
           </Row>
+        </>
+      )}
+      {(status.installed || otherTools.length > 0) && (
+        <>
+          <Row>
+            <ButtonItem
+              layout="below"
+              label={logCheck ? undefined : "Mod not working?"}
+              description={logCheck ? undefined : "Reads ReShade's log of the last launch and explains what went wrong"}
+              disabled={locked || !!logText}
+              onClick={doCheckLog}
+            >
+              {logText ?? "Check last launch"}
+            </ButtonItem>
+          </Row>
+          {logCheck?.reshade && (
+            <Row>
+              <Field
+                label="Last launch"
+                description={
+                  `ReShade ${logCheck.reshade.version} (${logCheck.reshade.bits}-bit) from ${logCheck.reshade.dll}` +
+                  (logCheck.apis.length ? `, ${logCheck.apis.join(" and ")}` : "") +
+                  `. Log from ${logCheck.when}: ${logCheck.log}`
+                }
+              />
+            </Row>
+          )}
+          {logCheck?.findings.map((f, i) => (
+            <Row key={`log-${i}`}>
+              <Field label={f.title} description={f.text} />
+            </Row>
+          ))}
         </>
       )}
       {otherTools.length > 0 && resetButton}
@@ -812,8 +928,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           />
         </Row>
         <Row>
-          <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={doLocalAddon}>
-            Install addon from file
+          <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={doLocalAddon} description={actionBar("local-addon")}>
+            {actionText("local-addon", "Install addon from file")}
           </ButtonItem>
         </Row>
         <Row>

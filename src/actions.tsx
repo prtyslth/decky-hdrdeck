@@ -59,7 +59,11 @@ export const updateAllGames = () =>
       const res = await updateAll();
       reloadAll();
       const bad = res.results.filter((r) => !r.ok);
-      if (!bad.length) return `Updated ${plural(res.results.length, "game")}`;
+      if (!bad.length) {
+        const changed = res.results.filter((r) => !r.up_to_date).length;
+        if (!changed) return "All up to date";
+        return `Updated ${plural(changed, "game")}`;
+      }
       return failed(`${bad.length} of ${res.results.length} failed`, bad.map((f) => `${f.name}: ${f.error}`).join(" "));
     }),
   );

@@ -96,6 +96,8 @@ class InstallOptions:
     gamepad: bool = True
     # Launchers in front of %command% (launchopts.launchers), e.g. "fgmod".
     launchers: List[str] = field(default_factory=list)
+    # Update: leave the game alone when the download is what is installed already.
+    only_if_newer: bool = False
 
 
 class Installer:
@@ -248,6 +250,50 @@ class Installer:
             raise InstallError(f"Downloading {what} failed: {err}") from err
         return dest
 
+    def _up_to_date(
+        self,
+        appid: int,
+        old: Dict[str, Any],
+        opts: InstallOptions,
+        target: str,
+        dll_name: str,
+        loader: Optional[Dict[str, Any]],
+        version: Optional[str],
+        addon_source: Optional[str],
+        pkg: Optional[luma.Package],
+    ) -> bool:
+        """Would an update change nothing? Same place, ReShade version and mod file, nothing missing.
+
+        RenoDX mods have no version number, so the downloaded file is compared with the installed one.
+        """
+        old_rs = old.get("reshade") or {}
+        old_addon = old.get("addon") or {}
+        if os.path.realpath(old.get("target_dir") or "") != os.path.realpath(target):
+            return False
+        if opts.reshade:
+            if (old_rs.get("file") or "").lower() != dll_name.lower():
+                return False
+            if (old.get("mode") == "optiscaler") != bool(loader):
+                return False
+            source = "luma" if pkg else "reshade.me"
+            new_version = (pkg.reshade_version or "bundled") if pkg else version
+            if old_rs.get("version") != new_version or (old_rs.get("source") or "reshade.me") != source:
+                return False
+        if opts.renodx:
+            if not addon_source or not old_addon.get("sha256"):
+                return False
+            new_name = pkg.addon if pkg else os.path.basename(addon_source)
+            if (old_addon.get("file") or "").lower() != new_name.lower() or sha256_file(addon_source) != old_addon["sha256"]:
+                return False
+        # The files in the game must still be the ones installed (another mod may have replaced one).
+        for rec_part in (old_rs, old_addon):
+            if rec_part.get("file") and rec_part.get("sha256"):
+                current = find_case_insensitive(target, rec_part["file"])
+                if not current or not os.path.isfile(current) or sha256_file(current) != rec_part["sha256"]:
+                    return False
+        status = self.status(appid)
+        return not status.get("missing_files") and not status.get("problems")
+
     def _is_ours(self, path: str, rec: Dict[str, Any]) -> bool:
         """True if `path` is the ReShade DLL this plugin installed (or any ReShade DLL)."""
         rs = rec.get("reshade") or {}
@@ -384,6 +430,13 @@ class Installer:
                 if pkg:
                     shutil.rmtree(pkg.root, ignore_errors=True)
                 raise
+
+        if opts.only_if_newer and old and self._up_to_date(game.appid, old, opts, target, dll_name, loader, version, addon_source, pkg):
+            if addon_url and addon_source:
+                self._remove(addon_source)
+            if pkg:
+                shutil.rmtree(pkg.root, ignore_errors=True)
+            return {"ok": True, "up_to_date": True, "status": self.status(game.appid), "warnings": warnings}
 
         # ---- Phase 2: write to the game folder --------------------------------
         if progress:

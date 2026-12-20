@@ -1,8 +1,10 @@
 """Finding and removing other mod tools ("Reset game to original state")."""
 
 import os
+import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from helpers import addon, build_pe, write
 
@@ -41,6 +43,31 @@ class FindModsTests(unittest.TestCase):
             "ReShade.ini": "file name",
             "renodx-game.addon64": "ReShade add-on",
         })
+
+    def test_symlinked_files_of_another_tool_are_reset(self):
+        # Another tool links its ReShade into the game instead of copying it.
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        write(os.path.join(elsewhere, "ReShade64.dll"), dll(b"crosire reshade"))
+        write(os.path.join(elsewhere, "ReShade.ini"), "[GENERAL]\n")
+        os.symlink(os.path.join(elsewhere, "ReShade64.dll"), os.path.join(self.bin, "dxgi.dll"))
+        os.symlink(os.path.join(elsewhere, "ReShade.ini"), os.path.join(self.bin, "ReShade.ini"))
+        files = cleanup.find_mods(self.root, [self.bin])
+        self.assertEqual({os.path.basename(f.rel): f.tool for f in files}, {"dxgi.dll": "ReShade", "ReShade.ini": "ReShade"})
+        result = cleanup.reset(self.root, files, os.path.join(self.tmp.name, "quarantine"))
+        self.assertEqual((sorted(os.path.basename(r) for r in result["removed"]), result["failed"]), (["ReShade.ini", "dxgi.dll"], []))
+        self.assertFalse(os.path.lexists(os.path.join(self.bin, "dxgi.dll")))
+        # Only the links moved: the tool's own files are untouched.
+        self.assertTrue(os.path.isfile(os.path.join(elsewhere, "ReShade64.dll")))
+        self.assertTrue(os.path.islink(os.path.join(result["quarantine"], "Game", "Binaries", "Win64", "dxgi.dll")))
+
+    def test_reset_says_why_a_file_stayed(self):
+        write(os.path.join(self.bin, "ReShade.ini"), "[GENERAL]\n")
+        files = cleanup.find_mods(self.root, [self.bin])
+        denied = PermissionError(13, "Permission denied")
+        with mock.patch.object(cleanup.shutil, "move", side_effect=denied):
+            result = cleanup.reset(self.root, files, os.path.join(self.tmp.name, "quarantine"))
+        self.assertEqual(result["failed"], ["Game/Binaries/Win64/ReShade.ini (permission denied)"])
 
     def test_everything(self):
         b = self.bin

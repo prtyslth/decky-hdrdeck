@@ -56,6 +56,8 @@ export const gamesSignal = signal<GameSummary[] | null>(null);
 /** The game list is being (re)scanned. */
 export const scanning = signal(false);
 export const progressSignal = signal<ProgressEvent | null>(null);
+/** The game action running now and the button that started it, so that button can show the progress. */
+export const activeActionSignal = signal<{ appid: number; button: string } | null>(null);
 export const latestReshadeSignal = signal<string | null>(null);
 /** The full text of the last plugin-wide action whose toast was shortened. */
 export const lastActionSignal = signal<string | null>(null);

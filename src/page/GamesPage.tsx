@@ -3,6 +3,7 @@ import { useState } from "react";
 import { FaChevronRight } from "react-icons/fa";
 import { GameSummary } from "../backend";
 import { GameDetail } from "../GameDetail";
+import { GameIcon } from "../GameIcon";
 import { Section } from "../layout";
 import { Progress } from "../Progress";
 import { onGameChanged } from "../QuickAccess";
@@ -15,6 +16,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
   const [game, setGameState] = useState(pageState.game);
   const [filterMods, setFilterMods] = useState(pageState.onlyWithMods);
   const setGame = (appid: number | null) => {
+    if (appid === null) pageState.lastGame = pageState.game;
     pageState.game = appid;
     setGameState(appid);
   };
@@ -26,6 +28,8 @@ export function GamesPage({ deck }: { deck: Deck }) {
     return (
       <DialogBody>
         <Focusable
+          // The row that opened the game is gone, so the focus would fall back to the sidebar.
+          autoFocus
           onCancelButton={(evt) => {
             // B goes back to the list here; without this it could also leave HDRDeck.
             evt.stopPropagation();
@@ -60,9 +64,11 @@ export function GamesPage({ deck }: { deck: Deck }) {
     <Field
       key={g.appid}
       label={g.name}
+      icon={<GameIcon appid={g.appid} size={32} />}
       description={gameStatus(g)}
       focusable
       highlightOnFocus
+      preferredFocus={g.appid === pageState.lastGame}
       onActivate={() => setGame(g.appid)}
       childrenContainerWidth="min"
     >
@@ -70,8 +76,8 @@ export function GamesPage({ deck }: { deck: Deck }) {
     </Field>
   );
 
-  return (
-    <DialogBody>
+  const content = (
+    <>
       <StatusRows deck={deck} lastAction={false} />
       <Section>
         <ToggleField
@@ -104,6 +110,16 @@ export function GamesPage({ deck }: { deck: Deck }) {
           {list.map(row)}
         </Section>
       ))}
+    </>
+  );
+  return (
+    <DialogBody>
+      {pageState.lastGame !== null ? (
+        // Back from a game: the focus goes to its row (preferredFocus), not to the sidebar.
+        <Focusable autoFocus>{content}</Focusable>
+      ) : (
+        content
+      )}
     </DialogBody>
   );
 }

@@ -34,20 +34,40 @@ export const ToggleField = ({ label, description, checked, disabled, onChange }:
   </div>
 );
 
-export const DropdownItem = ({ label, description, rgOptions, selectedOption, strDefaultLabel, disabled, onChange, onMenuOpened }: any) => {
+// Labels can be elements (an icon and the name); <option> only takes text.
+const textOf = (node: any): string =>
+  node == null || typeof node === "boolean"
+    ? ""
+    : typeof node === "string" || typeof node === "number"
+      ? String(node)
+      : Array.isArray(node)
+        ? node.map(textOf).join("")
+        : isValidElement(node)
+          ? textOf((node.props as any).children)
+          : "";
+const hasIcon = (node: any): boolean =>
+  isValidElement(node) &&
+  (node.type === "img" || (typeof node.type !== "string" && (node.props as any).appid !== undefined) || Children.toArray((node.props as any).children).some(hasIcon));
+
+export const DropdownItem = ({ label, description, rgOptions, selectedOption, strDefaultLabel, disabled, onChange, onMenuOpened, onMenuWillOpen }: any) => {
+  // Focusing the <select> stands for opening Steam's menu (counted in window.__menuOpens).
+  const showMenu = () => {
+    (window as any).__menuOpens = ((window as any).__menuOpens ?? 0) + 1;
+    onMenuOpened?.();
+  };
   // Steam's dropdown supports groups ({ label, options }); flatten them for <select>.
   const flat: any[] = rgOptions.flatMap((o: any) => (o.options ? o.options.map((x: any) => ({ ...x, group: o.label })) : [o]));
   const index = flat.findIndex((o: any) => o.data === selectedOption);
   const groups: string[] = [...new Set<string>(flat.map((o: any) => o.group).filter(Boolean))];
   const opt = (o: any) => (
-    <option key={flat.indexOf(o)} value={flat.indexOf(o)}>
-      {o.label}
+    <option key={flat.indexOf(o)} value={flat.indexOf(o)} data-icon={hasIcon(o.label) ? "1" : undefined}>
+      {textOf(o.label)}
     </option>
   );
   return (
     <div className="item dropdown" data-dropdown={typeof label === "string" ? label : undefined}>
       <label>{label}</label>
-      <select disabled={!!disabled} value={index} onFocus={() => onMenuOpened?.()} onChange={(e) => onChange?.(flat[Number(e.target.value)])}>
+      <select disabled={!!disabled} value={index} onFocus={() => (onMenuWillOpen ? onMenuWillOpen(showMenu) : showMenu())} onChange={(e) => onChange?.(flat[Number(e.target.value)])}>
         {index < 0 && <option value={-1}>{strDefaultLabel ?? ""}</option>}
         {flat.filter((o: any) => !o.group).map(opt)}
         {groups.map((g) => (
@@ -61,7 +81,7 @@ export const DropdownItem = ({ label, description, rgOptions, selectedOption, st
   );
 };
 
-export const Field = ({ label, description, children, focusable, onActivate, childrenLayout }: any) => (
+export const Field = ({ label, description, children, focusable, onActivate, childrenLayout, icon }: any) => (
   <div
     className="item field"
     data-field={typeof label === "string" ? label : undefined}
@@ -70,6 +90,7 @@ export const Field = ({ label, description, children, focusable, onActivate, chi
     onClick={onActivate}
   >
     <div className="field-head">
+      {icon && <span className="icon">{icon}</span>}
       <label>{label}</label>
       {childrenLayout !== "below" && <span className="value">{children}</span>}
     </div>
@@ -202,9 +223,11 @@ export const DialogControlsSection = ({ children }: any) => {
 };
 
 // Steam's settings layout: a list of categories on the left, the chosen one on the right.
-export const SidebarNavigation = ({ title, showTitle, pages }: any) => {
+export const SidebarNavigation = ({ title, showTitle, pages, fnSetNavigateToPage }: any) => {
   const [current, setCurrent] = useState(0);
   const visible = pages.filter((p: any) => p !== "separator" && p.visible !== false);
+  // Steam hands out a function that switches to a page by its identifier.
+  fnSetNavigateToPage?.((id: string) => setCurrent(Math.max(0, visible.findIndex((p: any) => p.identifier === id))));
   const page = visible[Math.min(current, visible.length - 1)];
   return (
     <div className="sidebar-nav">

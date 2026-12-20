@@ -1,6 +1,7 @@
 // The Quick Access panel: the current game, and a way to the full-screen page.
 import { ButtonItem, DropdownOption, Field, Navigation, ToggleField } from "@decky/ui";
 import { Dropdown } from "./Dropdown";
+import { gameLabel } from "./GameIcon";
 import { useEffect, useMemo, useState } from "react";
 import { BUTTON, copyInstallUrl } from "./actions";
 import { GameSummary } from "./backend";
@@ -17,7 +18,7 @@ let onlyWithMods = false;
 
 /** Steam-style grouped game list for the dropdown. */
 function gameOptions(games: GameSummary[]): DropdownOption[] {
-  const option = (g: GameSummary) => ({ data: g.appid, label: g.name });
+  const option = (g: GameSummary) => ({ data: g.appid, label: gameLabel(g.appid, g.name) });
   const groups = groupGames(games);
   if (groups.length === 1) return groups[0][1].map(option);
   return groups.map(([label, list]) => ({ label, options: list.map(option) }));
