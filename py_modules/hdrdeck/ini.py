@@ -65,6 +65,14 @@ class IniFile:
         self.lines.insert(insert_at, line)
         return True
 
+    def remove(self, section: str, key: str) -> bool:
+        """Deletes a key. Returns True if the file content changed."""
+        idx = self._key_index(section, key)
+        if idx is None:
+            return False
+        del self.lines[idx]
+        return True
+
     def text(self) -> str:
         return self.newline.join(self.lines) + self.newline
 

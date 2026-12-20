@@ -19,6 +19,8 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 | Uses RHI's fixes (optional) | Reads RHI's public `manifest.json` for name mappings, install-folder, API, bitness and DLL-name overrides, snapshot URLs, `[renodx]` ini settings and pinned ReShade versions. |
 | Installs ReShade | Downloads `ReShade_Setup_<latest>_Addon.exe` from reshade.me (version from the download page, or GitHub tags as a fallback). The installer is just an EXE with a ZIP appended, so `ReShade64.dll` / `ReShade32.dll` are extracted directly and cached. It copies the DLL under the right name and writes a minimal `ReShade.ini` with RHI's defaults (no tutorial; Generic Depth and Effect Runtime Sync turned off). It never overwrites ini values you already set. |
 | Installs RenoDX | Downloads the `.addon64` / `.addon32` that matches the game's bitness and places it next to ReShade. |
+| Opens ReShade with the controller | Adds ReShade's hidden `GamepadNavigation=1` to `ReShade.ini`: hold **L1 + R1** and press **☰** to open the ReShade menu, then move around in it with the controller. A value you set yourself is kept, and turning the setting off takes back only the plugin's own entry. |
+| Checks other launchers | Spots MAKO, lsfg-vk and Decky Framegen in the game's launch options and says when they hide HDR from the game or would replace ReShade (see below). |
 | Sets launch options only when needed | Proton loads a `dxgi.dll`, `d3d9.dll`, `d3d11.dll` or `d3d12.dll` from the game folder by itself (they are native DLLs there, from DXVK and VKD3D-Proton), so most games need no launch option. For names Wine provides itself (`dinput8.dll`, `opengl32.dll`, `winmm.dll`, …), or with `PROTON_USE_WINED3D=1`, it adds e.g. `WINEDLLOVERRIDES="dinput8=n,b" %command%`. Your existing options are kept, and only the plugin's own entry is removed on uninstall. |
 | Installs safely | Downloads and checks finish before the game folder is touched, so a failed download leaves the game as it was. Every file is tracked. Files of an existing install that would clash are moved to a backup or deleted, as you choose (see below). |
 | Resets games | **Reset game…** lets you pick: remove mods, clear launch options, reset the Proton version. Removing mods takes out ReShade, RenoDX, Luma and other add-ons, OptiScaler / HelixSR Scaler, DXVK, VKD3D-Proton, dgVoodoo, Special K, ENBSeries and ASI loaders, then has Steam verify the game files. |
@@ -41,7 +43,7 @@ Every push to `main` builds, tests and publishes a new release automatically (`.
 1. Open the Quick Access Menu (`…` button) → **HDRDeck**.
 2. Pick a game. A game that's running is selected automatically. The list is grouped into *Installed by HDRDeck*, *Other mods installed*, *RenoDX mod available* and *Other games*.
 3. Press **Install ReShade and RenoDX**, then start the game.
-4. Open the overlay with the **Home** key. Bind Home to a back button in the game's Steam Input layout (Keyboard → Home). RenoDX's settings are in the *Add-ons* tab.
+4. Open the overlay: hold **L1 + R1** and press **☰** (the Menu button right of the screen), or press the **Home** key. RenoDX's settings are in the *Add-ons* tab. The game may react to ☰ as well; to avoid that, turn **Open ReShade with the controller** off under Settings and bind Home to a back button in the game's Steam Input layout (Keyboard → Home).
 
 With HDR turned on in Steam's display settings (Steam Deck OLED or an HDR monitor), games get HDR output without any extra launch option.
 
@@ -108,9 +110,20 @@ A DLL only counts when its contents name the tool, so the game's own DLLs are ne
 - It doesn't matter which you install first. If HDRDeck was there first, HelixSR goes in under another name (e.g. `winmm.dll`) and HDRDeck then asks you to press **Update**, which moves ReShade over to `ReShade64.dll` and keeps your RenoDX settings.
 - If a HelixSR update replaces `OptiScaler.ini`, or HelixSR is removed again, the game's entry says so, and **Update** fixes it.
 - Launch options: HelixSR Scaler as `dxgi.dll` needs none. Under another name it needs e.g. `WINEDLLOVERRIDES="winmm=n,b"`; HDRDeck adds it if it's missing, but never removes it.
-- In the game, **Insert** opens HelixSR Scaler's menu and **Home** opens ReShade/RenoDX.
+- In the game, **Insert** opens HelixSR Scaler's menu, and **L1 + R1 + ☰** or **Home** opens ReShade/RenoDX.
 
 HelixSR's FSR drop-in mode (it only replaces the game's FSR 3.1 file) doesn't overlap with ReShade at all. Only 64-bit games can use this; HelixSR is 64-bit only anyway.
+
+### MAKO, lsfg-vk and Decky Framegen
+
+These plugins start games through their own launcher (`mako-run %command%`, `~/.lsfg %command%`, `~/fgmod/fgmod %command%`). HDRDeck reads the game's launch options and the plugins' settings files (it never changes them) and shows what matters on the game's page:
+
+- **[MAKO](https://github.com/eugeniosegala/MAKO)** hides HDR from games unless **Enable HDR (Restart)** is on for the game's profile. HDRDeck reads `~/.config/mako-render/` and warns when it's off, because RenoDX then has no HDR output to work with.
+- **[Decky LSFG-VK](https://github.com/xXJSONDeruloXx/decky-lsfg-vk)** can turn HDR off per game (**Disable HDR**, **Disable Gamescope WSI**, both on by default for games added to its workarounds). HDRDeck reads `~/.config/lsfg-vk/workarounds.json` and warns when either is on.
+- **[Decky Framegen](https://github.com/xXJSONDeruloXx/Decky-Framegen)** copies OptiScaler into the game as `dxgi.dll` at every start and moves other proxy DLLs aside, ReShade included. HDRDeck installs ReShade only through that OptiScaler (as `ReShade64.dll` with `LoadReshade=true`, which Decky Framegen keeps): start the game once so OptiScaler is there, then install. If ReShade was installed first, the page asks you to start the game once and press **Update**.
+- `DXVK_HDR=0`, `ENABLE_GAMESCOPE_WSI=0` or `DISABLE_GAMESCOPE_WSI=1` in the launch options also turn HDR off; the page says so.
+
+**Reset game… → Clear launch options** also removes these launchers from the game, which turns the plugins off for it.
 
 ### If something doesn't work
 

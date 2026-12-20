@@ -5,7 +5,7 @@
 //
 // Exits non-zero on the first failed expectation or on any browser error.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,6 +81,11 @@ const setOpen = async (label, open) => {
   await qam.locator(visible).first().waitFor({ state: open ? "visible" : "detached" });
 };
 const state = async () => (await fetch(`${base}/state`)).json();
+// Waits for something outside the page (a file the backend writes).
+const eventually = async (fn, message) => {
+  for (let i = 0; i < 50 && !(await fn()); i++) await page.waitForTimeout(100);
+  check(await fn(), message);
+};
 const shot = (name) => page.screenshot({ path: path.join(shots, `${name}.png`), fullPage: true });
 
 try {
@@ -139,11 +144,20 @@ try {
   check(true, "game list puts the game under Installed");
   const gameDir = path.join((await state()).home, ".local/share/Steam/steamapps/common/ELDEN RING/Game");
   check(existsSync(path.join(gameDir, "ReShade.ini")), "files are in the game folder");
+  const eldenIni = () => readFileSync(path.join(gameDir, "ReShade.ini"), "utf8");
+  check(eldenIni().includes("[INPUT]\nGamepadNavigation=1"), "ReShade.ini lets the controller open ReShade");
   await shot("3-installed");
 
   step = "settings";
   await setOpen("Settings", true);
   check(!(await section("HDRDeck").innerText()).includes("DXVK_HDR"), "there is no HDR toggle: Steam sets DXVK_HDR itself");
+  await setToggle("Open ReShade with the controller", false);
+  await eventually(() => !eldenIni().includes("GamepadNavigation"), "turning the controller setting off takes the entry out of ReShade.ini");
+  await setToggle("Open ReShade with the controller", true);
+  await eventually(() => eldenIni().includes("GamepadNavigation=1"), "turning it on puts it back");
+  await setOpen("Help", true);
+  check((await section("HDRDeck").innerText()).includes("Hold L1 + R1 and press ☰ to open ReShade"), "help explains the controller shortcut");
+  await setOpen("Help", false);
   await setOpen("Settings", false);
 
   step = "advanced";
@@ -201,7 +215,7 @@ try {
   check(text.includes("Will be installed as ReShade64.dll, loaded by HelixSR Scaler"), "HelixSR Scaler is detected and will load ReShade");
   check(text.includes("Other mods in this game") && text.includes("HelixSR"), "other mods are listed");
   await setOpen("Details", true);
-  check((await section("Cyberpunk 2077").innerText()).includes("Insert opens its menu, Home opens ReShade"), "hotkeys of both menus are explained");
+  check((await section("Cyberpunk 2077").innerText()).includes("Insert opens its menu, L1 + R1 + ☰ (or Home) opens ReShade"), "hotkeys of both menus are explained");
   check((await section("Cyberpunk 2077").innerText()).includes("found by"), "details say why each mod file was detected");
   await setOpen("Details", false);
   await button("Install ReShade and RenoDX").click(); // no "existing DLL" dialog: HelixSR's dxgi.dll stays
@@ -225,11 +239,13 @@ try {
     const input = gameDialog.locator(".toggle", { hasText: label }).first().locator("input");
     if ((await input.isChecked()) !== on) await input.click();
   };
-  await page.evaluate((id) => (window.__launchOptions[id] = "-windowed"), CP);
+  const cpOptions = "~/.lsfg %command% -windowed";
+  await page.evaluate(([id, opts]) => (window.__launchOptions[id] = opts), [CP, cpOptions]);
   // Cancelling while Steam re-creates the panel behind the dialog leaves nothing locked.
   await button("Reset game…").click();
   await gameDialog.waitFor();
-  check((await gameDialog.innerText()).includes("Now: -windowed"), "the dialog shows the current launch options");
+  check((await gameDialog.innerText()).includes(`Now: ${cpOptions}`), "the dialog shows the current launch options");
+  check((await gameDialog.innerText()).includes("This also turns lsfg-vk off for this game"), "the dialog says which plugin clearing them turns off");
   check(await gameDialog.locator(".toggle", { hasText: "Remove mods" }).locator("input").isChecked(), "removing mods is preselected");
   await page.evaluate(() => document.getElementById("toggle-qam").click());
   await qam.waitFor({ state: "detached" });
@@ -247,7 +263,7 @@ try {
   await gameDialog.getByRole("button", { name: "Reset", exact: true }).click();
   await waitToast("ompatibility tool set to Steam's default");
   check((await page.evaluate(() => window.__compatTools ?? {}))[CP] === "", "the compatibility tool was reset");
-  check(existsSync(path.join(cpDir, "dxgi.dll")) && (await launchOptions())[CP] === "-windowed", "mods and launch options were left alone");
+  check(existsSync(path.join(cpDir, "dxgi.dll")) && (await launchOptions())[CP] === cpOptions, "mods and launch options were left alone");
   // Mods and launch options.
   await button("Reset game…").click();
   await gameDialog.waitFor();
@@ -273,6 +289,31 @@ try {
   await selectGame("Baldur's Gate 3");
   await section("Baldur's Gate 3").getByText("Will be installed as", { exact: false }).first().waitFor();
   check(!(await button("Install ReShade only").isDisabled()), "game with a DirectX and a Vulkan exe is supported");
+
+  step = "other launchers";
+  const home = (await state()).home;
+  mkdirSync(path.join(home, ".config/mako-render"), { recursive: true });
+  writeFileSync(
+    path.join(home, ".config/mako-render/profile-wrapper-settings.json"),
+    JSON.stringify({ version: 1, profiles: { mako: { disable_hdr_exposure: true } } }),
+  );
+  await page.evaluate(() => (window.__launchOptions[19680] = "~/fgmod/fgmod %command%"));
+  await selectGame("Alice: Madness Returns");
+  await section("Alice: Madness Returns").getByText("Start the game once first", { exact: true }).waitFor();
+  check(true, "Decky Framegen in the launch options is spotted");
+  await button("Install ReShade only").click();
+  await waitToast("Start the game once, then install");
+  const aliceDir = path.join(home, ".local/share/Steam/steamapps/common/Alice Madness Returns/Binaries/Win32");
+  check(!existsSync(path.join(aliceDir, "d3d9.dll")), "ReShade does not go where Decky Framegen would replace it");
+  await page.evaluate(() => (window.__launchOptions[1627720] = "/home/deck/.local/bin/mako-run %command%"));
+  await selectGame("Lies of P");
+  await section("Lies of P").getByText("MAKO hides HDR", { exact: true }).waitFor();
+  check((await section("Lies of P").innerText()).includes("Enable HDR (Restart)"), "MAKO hiding HDR from the game is explained");
+  await shot("8-mako");
+  await page.evaluate(() => {
+    delete window.__launchOptions[19680];
+    delete window.__launchOptions[1627720];
+  });
 
   step = "uninstall";
   await selectGame("ELDEN RING");

@@ -17,12 +17,14 @@ interface Props {
   mods: string;
   /** The game's launch options right now; null if Steam did not answer. */
   launchOptions: string | null;
+  /** Other plugins' launchers in the launch options, e.g. "MAKO"; clearing them turns those plugins off for the game. */
+  launchers?: string[];
   onDone: (choice: ResetOptions | null) => void;
   closeModal?: () => void;
 }
 
 /** "Reset game": pick what to put back to default. Only removing mods is preselected. */
-export function ResetGameModal({ name, mods, launchOptions, onDone, closeModal }: Props) {
+export function ResetGameModal({ name, mods, launchOptions, launchers = [], onDone, closeModal }: Props) {
   const [choice, setChoice] = useState<ResetOptions>({ mods: !!mods, launchOptions: false, proton: false });
   const set = (part: Partial<ResetOptions>) => setChoice({ ...choice, ...part });
   const finish = (result: ResetOptions | null) => {
@@ -31,6 +33,7 @@ export function ResetGameModal({ name, mods, launchOptions, onDone, closeModal }
   };
   const launchText =
     launchOptions === null ? "Could not read them." : launchOptions.trim() ? `Now: ${launchOptions}` : "Already empty.";
+  const launcherText = launchers.length ? ` This also turns ${launchers.join(" and ")} off for this game.` : "";
 
   return (
     // ModalRoot closes itself on B / a click outside and then calls onCancel.
@@ -51,7 +54,7 @@ export function ResetGameModal({ name, mods, launchOptions, onDone, closeModal }
         />
         <ToggleField
           label="Clear launch options"
-          description={`Empties the game's launch options. ${launchText}`}
+          description={`Empties the game's launch options.${launcherText} ${launchText}`}
           checked={choice.launchOptions}
           onChange={(on) => set({ launchOptions: on })}
         />

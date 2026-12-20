@@ -12,19 +12,22 @@ import { openFilePicker, toaster } from "@decky/api";
 import { useEffect, useRef, useState } from "react";
 import {
   ActionResult,
+  Compat,
   deleteBackups,
   GameDetail as Detail,
   Settings,
+  getCompat,
   getGame,
   getModChoices,
   install,
   installAddonOnly,
+  launchOptionsOk,
   removeAddon,
   setGamePrefs,
   uninstall,
   update,
 } from "./backend";
-import { applyLaunchOptions, clearLaunchOptions, launchOptionsUpToDate, readLaunchOptions } from "./launchOptions";
+import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions } from "./launchOptions";
 import { Collapsible } from "./Collapsible";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
@@ -34,12 +37,15 @@ let cachedModChoices: { data: string; label: string }[] | null = null;
 // Steam re-creates the Quick Access panel when a dropdown menu opens or the
 // menu is reopened; keep what the user sees outside the component.
 const cachedDetails = new Map<number, Detail>();
+/** Other plugins' launchers in each game's launch options (MAKO, lsfg-vk, Decky Framegen). */
+const cachedCompat = new Map<number, Compat>();
 /** The full outcome of the last action per game; toasts only have room for a short line. */
 const lastActions = new Map<number, string>();
 
 /** Forgets the remembered game details, e.g. after every game was reset. */
 export function invalidateDetails() {
   cachedDetails.clear();
+  cachedCompat.clear();
 }
 
 /** Called when the mod list was refreshed, so the "RenoDX mod" dropdown is rebuilt. */
@@ -136,6 +142,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const [modChoices, setModChoices] = useState(cachedModChoices);
   const [lastAction, setLastAction] = useState(lastActions.get(appid) ?? null);
   const [launchOk, setLaunchOk] = useState<boolean | null>(null);
+  const [compat, setCompat] = useState<Compat | null>(cachedCompat.get(appid) ?? null);
   const alive = useRef(true);
 
   useEffect(() => {
@@ -148,13 +155,23 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const load = async (rescan = false) => {
     try {
       const d = await getGame(appid, rescan);
-      const ok = d.status.installed ? await launchOptionsUpToDate(appid) : null;
+      const options = await readLaunchOptions(appid);
+      const ok = d.status.installed && options !== null ? await launchOptionsOk(appid, options) : null;
+      let c: Compat | null = null;
+      try {
+        c = await getCompat(appid, options);
+      } catch (e) {
+        console.error("[HDRDeck] get_compat failed", e);
+      }
       if (!alive.current) return;
       setError(null);
       setDetail(d);
       // An action started from an earlier panel (closed meanwhile) reports here.
       setLastAction(lastActions.get(appid) ?? null);
       setLaunchOk(ok);
+      if (c) cachedCompat.set(appid, c);
+      else cachedCompat.delete(appid);
+      setCompat(c);
     } catch (e) {
       if (alive.current) setError(String(e));
     }
@@ -271,13 +288,15 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       );
       if (!ok) return;
     }
-    await run("Install", () => install(appid, renodx, null, conflicts === "delete"));
+    const options = await readLaunchOptions(appid);
+    await run("Install", () => install(appid, renodx, null, conflicts === "delete", options));
   };
 
   const doUpdate = async () => {
     const conflicts = await confirmMoves(!!status.addon_file && status.addon_kind !== "local");
     if (!conflicts) return;
-    await run("Update", () => update(appid, conflicts === "delete"));
+    const options = await readLaunchOptions(appid);
+    await run("Update", () => update(appid, conflicts === "delete", options));
   };
 
   const doLocalAddon = async () => {
@@ -292,8 +311,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     if (!conflicts) return;
     const picked = path;
     const discard = conflicts === "delete";
+    const options = status.installed ? null : await readLaunchOptions(appid);
     await run("Install", () =>
-      status.installed ? installAddonOnly(appid, picked, discard) : install(appid, true, picked, discard),
+      status.installed ? installAddonOnly(appid, picked, discard) : install(appid, true, picked, discard, options),
     );
   };
 
@@ -335,9 +355,17 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     const ours = status.installed ? ["HDRDeck's ReShade install"] : [];
     const mods = [...ours, ...new Set(detail.reset_files.map((f) => f.tool))].join(", ");
     const launchOptions = await readLaunchOptions(appid);
+    let launchers: string[] = [];
+    try {
+      launchers = (await getCompat(appid, launchOptions)).launchers;
+    } catch (e) {
+      console.error("[HDRDeck] get_compat failed", e);
+    }
     // Ask first; the panel is only locked once the user confirmed.
     const choice = await new Promise<ResetOptions | null>((resolve) => {
-      showModal(<ResetGameModal name={detail.name} mods={mods} launchOptions={launchOptions} onDone={resolve} />);
+      showModal(
+        <ResetGameModal name={detail.name} mods={mods} launchOptions={launchOptions} launchers={launchers} onDone={resolve} />,
+      );
     });
     if (!choice) return;
     setBusy(true);
@@ -407,6 +435,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       (status.installed ? (status.addon_file ? ` with ${status.addon_file}` : ", without a RenoDX mod") : "")
     : "Not supported for this game";
   const otherTools = [...new Set(detail.other_mods.map((f) => f.tool))];
+  const compatWarnings = compat?.notes.filter((n) => n.level === "warning") ?? [];
+  const compatInfo = compat?.notes.filter((n) => n.level === "info") ?? [];
   const otherRenodx = detail.other_mods.filter((f) => f.tool === "RenoDX").map((f) => f.rel.split("/").pop());
   const hdr = detail.hdr;
   const hdrWord = (path: "game" | "sdr") => (path === "game" ? "On" : "Off");
@@ -486,6 +516,11 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           <Field label="Launch options missing" description={detail.launch_hint} />
         </PanelSectionRow>
       )}
+      {compatWarnings.map((n) => (
+        <PanelSectionRow key={`c${n.id}`}>
+          <Field label={n.title} description={n.text} />
+        </PanelSectionRow>
+      ))}
       {status.missing_files?.length ? (
         <PanelSectionRow>
           <Field
@@ -600,10 +635,18 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           <PanelSectionRow>
             <Field
               label={detail.loader.label}
-              description="Installed in this game and loads ReShade, so both work together. Insert opens its menu, Home opens ReShade."
+              description={
+                "Installed in this game and loads ReShade, so both work together. Insert opens its menu, " +
+                (settings.reshade_gamepad ? "L1 + R1 + ☰ (or Home) opens ReShade." : "Home opens ReShade.")
+              }
             />
           </PanelSectionRow>
         )}
+        {compatInfo.map((n) => (
+          <PanelSectionRow key={`c${n.id}`}>
+            <Field label={n.title} description={n.text} />
+          </PanelSectionRow>
+        ))}
         {detail.other_mods.slice(0, MAX_FILE_ROWS).map((f) => (
           <PanelSectionRow key={`m${f.rel}`}>
             <Field
