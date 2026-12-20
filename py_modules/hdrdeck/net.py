@@ -139,7 +139,10 @@ class Http:
                         if resp.status >= 400:
                             raise HttpError(url, resp.status)
                         final_url = str(resp.url)
-                        total = int(resp.headers.get("Content-Length") or 0)
+                        # With Content-Encoding (gzip…) Content-Length counts the compressed bytes,
+                        # while the chunks here are unpacked: the size is unknown then.
+                        encoded = resp.headers.get("Content-Encoding", "identity").lower() not in ("", "identity")
+                        total = 0 if encoded else int(resp.headers.get("Content-Length") or 0)
                         with open(tmp, "wb") as fh:
                             async for chunk in resp.content.iter_chunked(256 * 1024):
                                 fh.write(chunk)
@@ -148,7 +151,8 @@ class Http:
                                 if size > max_bytes:
                                     raise HttpError(url, 413, "file too large")
                                 if progress:
-                                    await progress(size, total)
+                                    # 0 = unknown, also when the server sent more than it announced.
+                                    await progress(size, total if size <= total else 0)
             else:
                 status, body, final_url = await self.get_bytes(url, headers)
                 with open(tmp, "wb") as fh:

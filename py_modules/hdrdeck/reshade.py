@@ -196,8 +196,8 @@ class ReShadeManager:
             await progress(f"Downloading ReShade {version}…", 0.0)
 
         async def on_chunk(done: int, total: int) -> None:
-            if progress and total:
-                await progress(f"Downloading ReShade {version}…", done / total)
+            if progress:
+                await progress(f"Downloading ReShade {version}…", min(1.0, done / total) if total else None)
 
         try:
             await self.http.download(url, installer, headers={"Referer": RESHADE_HOME + "/"}, progress=on_chunk)

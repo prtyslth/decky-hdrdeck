@@ -1,5 +1,6 @@
 """Exercises hdrdeck.net.Http against a local HTTP server (aiohttp or urllib path)."""
 
+import gzip
 import http.server
 import os
 import tempfile
@@ -16,6 +17,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if self.path == "/file.bin":
             body = b"x" * 300000
             self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path == "/gzipped.bin":
+            # Content-Length is the compressed size; the client unpacks to 300000 bytes.
+            body = gzip.compress(b"x" * 300000)
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -69,6 +78,18 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result.final_url.endswith("/file.bin"))
             self.assertEqual(seen[-1][0], 300000)
             self.assertFalse(os.path.exists(dest + ".part"))
+
+    async def test_progress_never_passes_the_total(self):
+        seen = []
+
+        async def progress(done, total):
+            seen.append((done, total))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = os.path.join(tmp, "file.bin")
+            await net.Http().download(self.base + "/gzipped.bin", dest, progress=progress)
+            # Whatever ends up on disk (the unpacked or the gzip bytes), progress stays within 100%.
+            self.assertTrue(all(total == 0 or done <= total for done, total in seen), seen[-3:])
 
     async def test_errors(self):
         http = net.Http()
