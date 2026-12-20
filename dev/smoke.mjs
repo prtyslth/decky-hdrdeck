@@ -5,7 +5,7 @@
 //
 // Exits non-zero on the first failed expectation or on any browser error.
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -173,6 +173,33 @@ try {
   const eldenIni = () => readFileSync(path.join(gameDir, "ReShade.ini"), "utf8");
   check(eldenIni().includes("[INPUT]\nGamepadNavigation=1"), "ReShade.ini lets the controller open ReShade");
   await shot("3-installed");
+
+  step = "check last launch";
+  await button("Check last launch").click();
+  await button("No problems found").waitFor();
+  check((await section("ELDEN RING").innerText()).includes("No launch since the install"), "before a launch, the check says to start the game first");
+  // A launch where ReShade could not load the RenoDX mod (lines as ReShade writes them).
+  const eldenAddon = readdirSync(gameDir).find((f) => f.startsWith("renodx-") && f.endsWith(".addon64"));
+  const win = "Z:\\Games\\ELDEN RING\\Game";
+  writeFileSync(
+    path.join(gameDir, "ReShade.log"),
+    [
+      `INFO  | Initializing crosire's ReShade version '6.6.2.2093' (64-bit) loaded from '${win}\\dxgi.dll' into '${win}\\eldenring.exe' (0x1) ...`,
+      "INFO  | Redirecting D3D12CreateDevice(pAdapter = 0, MinimumFeatureLevel = b000, riid = x, ppDevice = 0) ...",
+      `INFO  | Loading add-on from '${win}\\${eldenAddon}' ...`,
+      `ERROR | Failed to load add-on from '${win}\\${eldenAddon}' with error code 193!`,
+    ]
+      .map((l) => `12:00:00:000 [  100] | ${l}`)
+      .join("\r\n"),
+  );
+  await button("Check last launch").waitFor();
+  await button("Check last launch").click();
+  await button("1 problem found").waitFor();
+  text = await section("ELDEN RING").innerText();
+  check(text.includes("The RenoDX mod failed to load") && text.includes("other bitness"), "a failed add-on load is explained");
+  check(text.includes("ReShade 6.6.2.2093 (64-bit) from dxgi.dll, DirectX 12. Log from just now: Game/ReShade.log"), "the last launch is summed up");
+  check(!(await toasts()).some((t) => t.includes("problem")), "the result is on the button, not in a toast");
+  await shot("3a-log-check");
 
   step = "full page";
   await openFullPage("settings", "gear");

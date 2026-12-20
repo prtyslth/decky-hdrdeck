@@ -247,6 +247,24 @@ export const updateAll = callable<[], UpdateAllResult>("update_all");
 export const removeAddon = callable<[appid: number], ActionResult>("remove_addon");
 export const uninstall = callable<[appid: number], ActionResult>("uninstall");
 export const resetGame = callable<[appid: number], ResetResult>("reset_game");
+export interface LogFinding {
+  level: "ok" | "info" | "warning" | "error";
+  title: string;
+  text: string;
+}
+export interface LogCheck {
+  /** The log that was read, relative to the game folder; null if there is none. */
+  log: string | null;
+  log_time: number | null;
+  /** How long ago the log was written, e.g. "5 minutes ago". */
+  when: string | null;
+  /** What the log's start line says about the ReShade that ran. */
+  reshade: { version: string; bits: number; dll: string; exe: string } | null;
+  apis: string[];
+  findings: LogFinding[];
+}
+export const checkLog = callable<[appid: number, lastPlayed: number], LogCheck>("check_log");
+
 export const resetCandidates = callable<[], { appid: number; name: string; files: number; modded: boolean }[]>(
   "reset_candidates",
 );

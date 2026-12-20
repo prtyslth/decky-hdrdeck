@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ActionResult,
   Compat,
+  checkLog,
   deleteBackups,
   GameDetail as Detail,
   Settings,
@@ -14,6 +15,7 @@ import {
   install,
   installAddonOnly,
   launchOptionsOk,
+  LogCheck,
   Match,
   removeAddon,
   setGamePrefs,
@@ -47,6 +49,8 @@ const cachedDetails = new Map<number, Detail>();
 const cachedCompat = new Map<number, Compat>();
 /** The full outcome of the last action per game; toasts only have room for a short line. */
 const lastActions = new Map<number, string>();
+// The last "Check last launch" result per game (the panel re-mounts often).
+const logChecks = new Map<number, LogCheck>();
 
 /** Forgets the remembered game details, e.g. after every game was reset. */
 export function invalidateDetails() {
@@ -162,10 +166,12 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const [compat, setCompat] = useState<Compat | null>(cachedCompat.get(appid) ?? null);
   const alive = useRef(true);
   // Quick actions show their outcome on their button instead of in a toast.
-  const buttonId = { fix: `fix-launch-${appid}`, rescan: `rescan-${appid}`, backups: `delete-backups-${appid}` };
+  const buttonId = { fix: `fix-launch-${appid}`, rescan: `rescan-${appid}`, backups: `delete-backups-${appid}`, log: `check-log-${appid}` };
   const fixText = useButtonText(buttonId.fix);
   const rescanText = useButtonText(buttonId.rescan);
   const backupsText = useButtonText(buttonId.backups);
+  const logText = useButtonText(buttonId.log);
+  const [logCheck, setLogCheck] = useState(logChecks.get(appid) ?? null);
 
   useEffect(() => {
     alive.current = true;
@@ -447,6 +453,17 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     }
   };
 
+  const doCheckLog = () =>
+    onButton(buttonId.log, "Checking…", async () => {
+      // Steam's last-played time tells "not started since the install" from "ReShade did not load".
+      const overview = (window as any).appStore?.GetAppOverviewByAppID?.(appid);
+      const result = await checkLog(appid, Number(overview?.rt_last_time_played ?? 0));
+      logChecks.set(appid, result);
+      if (alive.current) setLogCheck(result);
+      const problems = result.findings.filter((f) => f.level === "error" || f.level === "warning").length;
+      return problems ? `${problems} problem${problems === 1 ? "" : "s"} found` : "No problems found";
+    });
+
   const fixLaunchOptions = async () => {
     await onButton(buttonId.fix, "Fixing…", async () => {
       const change = await applyLaunchOptions(appid);
@@ -673,6 +690,38 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               Uninstall
             </ButtonItem>
           </Row>
+        </>
+      )}
+      {(status.installed || otherTools.length > 0) && (
+        <>
+          <Row>
+            <ButtonItem
+              layout="below"
+              label={logCheck ? undefined : "Mod not working?"}
+              description={logCheck ? undefined : "Reads ReShade's log of the last launch and explains what went wrong"}
+              disabled={locked || !!logText}
+              onClick={doCheckLog}
+            >
+              {logText ?? "Check last launch"}
+            </ButtonItem>
+          </Row>
+          {logCheck?.reshade && (
+            <Row>
+              <Field
+                label="Last launch"
+                description={
+                  `ReShade ${logCheck.reshade.version} (${logCheck.reshade.bits}-bit) from ${logCheck.reshade.dll}` +
+                  (logCheck.apis.length ? `, ${logCheck.apis.join(" and ")}` : "") +
+                  `. Log from ${logCheck.when}: ${logCheck.log}`
+                }
+              />
+            </Row>
+          )}
+          {logCheck?.findings.map((f, i) => (
+            <Row key={`log-${i}`}>
+              <Field label={f.title} description={f.text} />
+            </Row>
+          ))}
         </>
       )}
       {otherTools.length > 0 && resetButton}

@@ -267,6 +267,24 @@ class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["error"], "BioShock Remastered is only available as a 32-bit Luma mod, but the game is 64-bit.")
         self.assertEqual(sorted(os.listdir(self.mafia)), ["mafia3definitiveedition.exe", "nvngx_dlss.dll"])
 
+    async def test_check_log_after_a_launch(self):
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        result = await self.plugin.check_log(MAFIA, 0)
+        self.assertEqual([f["title"] for f in result["findings"]], ["No launch since the install"])
+        addon_file = self.plugin.installer.status(MAFIA)["addon_file"]
+        game = "Z:\\Games\\Mafia III"
+        lines = [
+            f"Initializing crosire's ReShade version '6.8.0.0' (64-bit) loaded from '{game}\\dxgi.dll' into '{game}\\mafia3definitiveedition.exe' (0x1) ...",
+            "Redirecting D3D11CreateDeviceAndSwapChain(pAdapter = 0) ...",
+            f"Loading add-on from '{game}\\{addon_file}' ...",
+            'Registered add-on "Luma" v1.0.0.0 using ReShade API version 18.',
+        ]
+        write(os.path.join(self.mafia, "ReShade.log"), "\n".join(f"10:00:00:000 [  100] | INFO  | {x}" for x in lines).encode())
+        result = await self.plugin.check_log(MAFIA, 0)
+        self.assertEqual(result["log"], "ReShade.log")
+        self.assertEqual([f["title"] for f in result["findings"]], ["No problems found", "The Luma mod loaded"])
+        self.assertEqual(result["apis"], ["DirectX 11"])
+
     async def test_mods_that_need_dgvoodoo_are_not_installed(self):
         detail = await self.plugin.get_game(BL2)
         self.assertEqual(detail["match"]["kind"], "named")  # RenoDX's Borderlands 2 & The Pre-Sequel comes first
