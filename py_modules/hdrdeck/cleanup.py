@@ -78,6 +78,14 @@ def _inside(path: str, root: str) -> bool:
     return real == real_root or real.startswith(real_root + os.sep)
 
 
+def _entry_inside(path: str, root: str) -> bool:
+    """Is the directory entry `path` inside `root`? A symlink counts where the link is, not
+    where it points: other tools link their files into the game (moving the link is safe)."""
+    if os.path.islink(path):
+        return _inside(os.path.dirname(path), root)
+    return _inside(path, root)
+
+
 def addon_tool(name: str) -> str:
     lower = name.lower()
     if lower.startswith("renodx"):
@@ -290,15 +298,18 @@ def reset(root: str, files: Iterable[ModFile], quarantine_root: str) -> Dict[str
     done = {r.lower() for r in removed + restored}
     for item in items:
         path = os.path.join(root, item.rel)
-        if item.rel.lower() in done or not os.path.lexists(path) or not _inside(path, root):
+        if item.rel.lower() in done or not os.path.lexists(path):
+            continue
+        if not _entry_inside(path, root):
+            failed.append(f"{item.rel} (outside the game folder)")
             continue
         dest = os.path.join(quarantine, item.rel)
         try:
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.move(path, dest)
+            shutil.move(path, dest)  # a symlink is moved as a link, its target stays
             removed.append(item.rel)
-        except OSError:
-            failed.append(item.rel)
+        except OSError as err:
+            failed.append(f"{item.rel} ({(err.strerror or str(err)).lower()})")
     return {"removed": removed, "restored": restored, "failed": failed, "quarantine": quarantine}
 
 

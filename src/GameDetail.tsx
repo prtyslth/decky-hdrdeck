@@ -172,6 +172,11 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const backupsText = useButtonText(buttonId.backups);
   const logText = useButtonText(buttonId.log);
   const [logCheck, setLogCheck] = useState(logChecks.get(appid) ?? null);
+  // Findings from before an install, update or reset no longer apply.
+  const clearLogCheck = () => {
+    logChecks.delete(appid);
+    if (alive.current) setLogCheck(null);
+  };
 
   useEffect(() => {
     alive.current = true;
@@ -263,6 +268,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   /** Runs a backend action, then fixes up launch options and reports the outcome. */
   const run = async (verb: string, action: () => Promise<ActionResult>) => {
     setBusy(true);
+    clearLogCheck();
     try {
       const res = await action();
       if (!res.ok) {
@@ -360,6 +366,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     );
     if (!ok) return;
     setBusy(true);
+    clearLogCheck();
     try {
       const res = await uninstall(appid);
       if (!res.ok) {
@@ -404,6 +411,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     });
     if (!choice) return;
     setBusy(true);
+    clearLogCheck();
     try {
       const outcome = await resetWithOptions(appid, choice, settings.manage_launch_options);
       const short = !outcome.ok ? "Reset incomplete (see notes)" : outcome.verified ? "Reset, Steam verifies the files" : "Reset done";

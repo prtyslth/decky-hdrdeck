@@ -95,6 +95,7 @@ def parse(text: str) -> Dict[str, Any]:
     out: Dict[str, Any] = {
         "version": None, "bits": None, "dll": None, "exe": None, "other_instance": None,
         "apis": [], "addons": [], "registered": [], "limited": [], "errors": [],
+        "started": _start_seconds(text),  # time of day of the first line, in seconds
     }
     loading: Optional[Dict[str, Any]] = None  # the add-on ReShade is loading right now
     for raw in text.splitlines():
@@ -151,6 +152,18 @@ def parse(text: str) -> Dict[str, Any]:
         if level == "ERROR" and msg not in out["errors"]:
             out["errors"].append(msg)
     return out
+
+
+_TIME = re.compile(r"^(?:\d{4}-\d{2}-\d{2}T)?(\d{2}):(\d{2}):(\d{2}):\d{3} \[")
+
+
+def _start_seconds(text: str) -> Optional[int]:
+    """Time of day of the log's first line (ReShade writes no date), in seconds."""
+    for raw in text.splitlines()[:5]:
+        m = _TIME.match(raw.strip())
+        if m:
+            return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+    return None
 
 
 def _addon(parsed: Dict[str, Any], path: str) -> Dict[str, Any]:
@@ -243,14 +256,23 @@ def check(directories: List[str], ctx: Dict[str, Any], now: Optional[float] = No
         result["reshade"] = {"version": parsed["version"], "bits": parsed["bits"], "dll": _basename(parsed["dll"] or ""), "exe": _basename(parsed["exe"] or "")}
 
     # A second ReShade (it writes its own log next to the first one's).
+    # The ReShade that stops writes its own log (ReShade.log1, ...) right at the start, while
+    # the one that runs keeps writing until the game exits: match them by when the launch began.
     other = parsed["other_instance"]
     for p, t in logs[1:]:
-        if other or abs(mtime - t) > SAME_LAUNCH:
+        if other:
             break
         try:
-            other = parse(read_text(p))["other_instance"]
+            text = read_text(p)
         except OSError:
-            pass
+            continue
+        if last_played:
+            same = t >= last_played - SAME_LAUNCH
+        else:
+            a, b = parsed["started"], _start_seconds(text)
+            same = a is not None and b is not None and min(abs(a - b), 86400 - abs(a - b)) <= SAME_LAUNCH and mtime - t < 86400
+        if same:
+            other = parse(text)["other_instance"]
     if other:
         findings.append(_finding(
             "error",

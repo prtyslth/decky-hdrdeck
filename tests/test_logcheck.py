@@ -118,12 +118,21 @@ class LogCheckTest(unittest.TestCase):
         self.assertEqual(self.titles(self.check())[0], ("warning", "The game stopped early"))
 
     def test_second_reshade(self):
-        self.write([start(), D3D12, loading(ADDON)], mtime=2000.0)
+        # The running ReShade writes its log until the game exits, an hour after the other one stopped.
+        self.write([start(), D3D12, loading(ADDON)], mtime=5600.0)
         self.write([start("d3d11.dll"), line(f"Another ReShade instance was already loaded from '{GAME}\\dxgi.dll'! Aborting initialization ...", "WARN ")],
-                   name="ReShade.log1", mtime=1990.0)
-        result = self.check()
-        self.assertEqual(self.titles(result)[0], ("error", "Two ReShades"))
-        self.assertIn("dxgi.dll", result["findings"][0]["text"])
+                   name="ReShade.log1", mtime=2000.0)
+        for ctx in ({"last_played": 1990.0}, {}):  # with Steam's last-played time, and by the logs' start times
+            result = self.check(ctx, now=5700.0)
+            self.assertEqual(self.titles(result)[0], ("error", "Two ReShades"), ctx)
+            self.assertIn("dxgi.dll", result["findings"][0]["text"])
+
+    def test_old_second_log_is_ignored(self):
+        self.write([start(), D3D12, loading(ADDON)], mtime=90000.0)
+        self.write([line("Another ReShade instance was already loaded from 'x\\dxgi.dll'! Aborting initialization ...", "WARN ")],
+                   name="ReShade.log1", mtime=1500.0)
+        self.assertNotIn(("error", "Two ReShades"), self.titles(self.check({"last_played": 89000.0}, now=90100.0)))
+        self.assertNotIn(("error", "Two ReShades"), self.titles(self.check(now=90100.0)))
 
     def test_another_tools_reshade(self):
         self.write([start("ReShade64.dll"), D3D12, loading(ADDON)])
