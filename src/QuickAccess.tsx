@@ -1,5 +1,6 @@
 // The Quick Access panel: the current game, and a way to the full-screen page.
-import { ButtonItem, DropdownItem, DropdownOption, Field, Navigation, ToggleField } from "@decky/ui";
+import { ButtonItem, DropdownOption, Field, Navigation, ToggleField } from "@decky/ui";
+import { Dropdown } from "./Dropdown";
 import { useEffect, useMemo, useState } from "react";
 import { BUTTON, copyInstallUrl } from "./actions";
 import { GameSummary } from "./backend";
@@ -77,7 +78,7 @@ export function QuickAccess() {
         ) : (
           <>
             <Row>
-              <DropdownItem
+              <Dropdown
                 layout="below"
                 label={`${visible.length} game${visible.length === 1 ? "" : "s"}`}
                 menuLabel="Select a game"

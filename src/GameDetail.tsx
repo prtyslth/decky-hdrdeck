@@ -1,4 +1,5 @@
-import { ButtonItem, ConfirmModal, DropdownItem, Field, Navigation, showModal } from "@decky/ui";
+import { ButtonItem, ConfirmModal, Field, Navigation, showModal } from "@decky/ui";
+import { Dropdown } from "./Dropdown";
 import { openFilePicker, toaster } from "@decky/api";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -523,7 +524,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       </Row>
       {hdr && (
         <Row>
-          <DropdownItem
+          <Dropdown
             layout="below"
             label="In-game HDR"
             menuLabel="In-game HDR setting"
@@ -743,7 +744,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
 
       <Collapsible id="game-advanced" label="Advanced options">
         <Row>
-          <DropdownItem
+          <Dropdown
             layout="below"
             label="HDR mod"
             menuLabel="HDR mod"
@@ -760,7 +761,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           />
         </Row>
         <Row>
-          <DropdownItem
+          <Dropdown
             layout="below"
             label="ReShade DLL name"
             menuLabel="ReShade DLL name"
@@ -775,7 +776,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           />
         </Row>
         <Row>
-          <DropdownItem
+          <Dropdown
             layout="below"
             label="Install folder"
             menuLabel="Install folder"

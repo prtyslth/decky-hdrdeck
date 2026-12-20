@@ -130,6 +130,14 @@ try {
     "the install URL is copied to the clipboard",
   );
   await shot("1-open");
+  // The stub opens the dropdown's menu on focus; B there must only close the menu.
+  await gameSelect.focus();
+  await page.keyboard.press("Escape");
+  check((await qam.count()) === 1, "B in the game menu closes only the menu, not HDRDeck");
+  await page.keyboard.press("Escape");
+  await qam.waitFor({ state: "detached" });
+  check(true, "B on the closed dropdown still leaves HDRDeck");
+  await showQam();
 
   step = "details";
   await selectGame("ELDEN RING");

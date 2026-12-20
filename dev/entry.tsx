@@ -1,6 +1,7 @@
 // Mounts the real plugin UI in a browser with a fake Steam client around it.
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Focusable } from "@decky/ui";
 import definePlugin from "../src/index";
 
 const w = window as any;
@@ -58,12 +59,15 @@ function Shell() {
           </button>
         )}
         {open && (
-          <div id="qam">
-            <div className="titlebar">
-              {plugin.icon} {plugin.titleView}
+          // Like Decky's plugin view: a B that nothing inside stopped leaves the plugin.
+          <Focusable onCancelButton={() => setOpen(false)}>
+            <div id="qam">
+              <div className="titlebar">
+                {plugin.icon} {plugin.titleView}
+              </div>
+              {plugin.content}
             </div>
-            {plugin.content}
-          </div>
+          </Focusable>
         )}
       </div>
       {Page && (
