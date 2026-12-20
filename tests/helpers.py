@@ -214,3 +214,36 @@ def install_decky_stub(home: str, settings: str, runtime: str) -> types.ModuleTy
 
 GameFiles = Dict[str, bytes]
 FileFactory = Callable[[], GameFiles]
+
+
+def with_version(data: bytes, major: int, minor: int, patch: int, build: int = 0) -> bytes:
+    """Appends a DWORD-aligned VS_FIXEDFILEINFO (what pe.file_version looks for)."""
+    data += b"\0" * ((4 - len(data) % 4) % 4)
+    return data + struct.pack("<IIII", 0xFEEF04BD, 0x00010000, (major << 16) | minor, (patch << 16) | build)
+
+
+def luma_zip(
+    is64: bool = True,
+    project: str = "Mafia III",
+    extras: Optional[Dict[str, bytes]] = None,
+    reshade: Optional[bytes] = None,
+    addon_name: Optional[str] = None,
+    entries: Optional[Dict[str, bytes]] = None,
+) -> bytes:
+    """A Luma release zip laid out like Luma's Scripts/package.ps1 makes them."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        if reshade is None:
+            reshade = with_version(build_pe(is64, dll=True, marker=b"crosire-luma"), 6, 8, 0, 1)
+        if reshade:
+            zf.writestr("dxgi.dll", reshade)
+        zf.writestr(addon_name or f"Luma-{project}.addon", build_pe(is64, dll=True, marker=b"luma-" + project.encode()))
+        zf.writestr("Luma/d3dcompiler_47.dll" if is64 else "Luma/d3dcompiler_47_x32.dll", build_pe(is64, dll=True, marker=b"d3dcompiler"))
+        zf.writestr("Luma/Global/Common.hlsl", "// common")
+        zf.writestr(f"Luma/{project}/Tonemap.hlsl", "// tonemap")
+        zf.writestr("Licenses/Luma_LICENSE.md", "license")
+        for name, content in (extras or {}).items():
+            zf.writestr(name, content)
+        for name, content in (entries or {}).items():
+            zf.writestr(name, content)
+    return buf.getvalue()

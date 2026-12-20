@@ -1,4 +1,4 @@
-"""Installs / updates / removes ReShade + a RenoDX addon in a game folder.
+"""Installs / updates / removes ReShade + a RenoDX or Luma mod in a game folder.
 
 Every file the plugin writes is recorded in installs.json so an uninstall
 removes exactly those files and restores anything that was moved aside.
@@ -6,6 +6,7 @@ removes exactly those files and restores anything that was moved aside.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import time
@@ -13,7 +14,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
-from . import compat, gameinfo, ini, pe
+from . import compat, gameinfo, ini, luma, pe
 from .net import Http, HttpError
 from .reshade import ReShadeError, ReShadeManager
 from .util import find_case_insensitive, load_json, save_json, sha256_file
@@ -79,6 +80,8 @@ class GameContext:
     match: Any  # renodx.Match
     reshade_version: Optional[str] = None  # pinned version (RHI legacyReShadeVersions)
     ini_overrides: Dict[str, str] = field(default_factory=dict)
+    # Why the mod cannot be installed here (e.g. a Luma mod that needs dgVoodoo); None if it can.
+    blocked: Optional[str] = None
 
 
 @dataclass
@@ -118,20 +121,28 @@ class Installer:
         target = rec["target_dir"]
         rs = rec.get("reshade") or {}
         addon = rec.get("addon") or {}
+        lum = rec.get("luma") or {}
         missing = [
             f for f in [rs.get("file"), addon.get("file")] if f and not os.path.isfile(os.path.join(target, f))
         ]
+        missing += [d + "/" for d in lum.get("dirs") or [] if not os.path.isdir(os.path.join(target, d))]
+        missing += [e["rel"] for e in lum.get("files") or [] if not os.path.isfile(os.path.join(target, e["rel"]))]
         return {
             "installed": True,
             "target_dir": target,
             "target_rel": rec.get("target_rel", "."),
             "reshade_version": rs.get("version"),
+            # "luma": the ReShade build that came with the Luma mod
+            "reshade_source": rs.get("source") or "reshade.me",
             "dll_name": rs.get("file"),
             "bits": rs.get("bits"),
             "addon_file": addon.get("file"),
             "addon_title": addon.get("title"),
             "addon_kind": addon.get("kind"),
             "addon_choice": addon.get("choice"),
+            # Game files a Luma mod replaced (backed up, put back on uninstall), and its folders
+            "replaced": list(lum.get("replaced") or []),
+            "luma_dirs": list(lum.get("dirs") or []),
             "launch_dll": (rec.get("launch") or {}).get("dll"),
             "launch_env": list((rec.get("launch") or {}).get("env") or []),
             "installed_at": rec.get("installed_at"),
@@ -178,7 +189,12 @@ class Installer:
     def _backup(self, appid: int, path: str, rec: Dict[str, Any]) -> Dict[str, str]:
         backup_dir = os.path.join(self.data_dir, "backups", str(appid))
         os.makedirs(backup_dir, exist_ok=True)
-        dest = os.path.join(backup_dir, f"{int(time.time())}-{os.path.basename(path)}")
+        stamp, name = int(time.time()), os.path.basename(path)
+        dest = os.path.join(backup_dir, f"{stamp}-{name}")
+        n = 1
+        while os.path.lexists(dest):  # never overwrite (or move into) an earlier backup
+            dest = os.path.join(backup_dir, f"{stamp}.{n}-{name}")
+            n += 1
         shutil.move(path, dest)
         entry = {"original": os.path.basename(path), "backup": dest}
         rec.setdefault("backups", []).append(entry)
@@ -199,15 +215,19 @@ class Installer:
 
     @staticmethod
     def _remove(path: Optional[str]) -> bool:
+        """Deletes a file, link or folder; False if there was nothing to delete or it failed."""
         if path and os.path.lexists(path):
             try:
-                os.unlink(path)
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path)
+                else:
+                    os.unlink(path)
                 return True
             except OSError:
                 return False
         return False
 
-    async def _fetch_addon(self, url: str, progress: Optional[Progress]) -> str:
+    async def _fetch_addon(self, url: str, progress: Optional[Progress], what: str = "the RenoDX mod") -> str:
         name = os.path.basename(urllib.parse.unquote(urllib.parse.urlparse(url).path)) or "renodx.addon64"
         dest = os.path.join(self.data_dir, "downloads", name)
 
@@ -218,9 +238,14 @@ class Installer:
         if progress:
             await progress(f"Downloading {name}…", None)
         try:
-            await self.http.download(url, dest, progress=on_chunk, max_bytes=256 * 1024 * 1024)
+            await self.http.download(url, dest, progress=on_chunk, max_bytes=512 * 1024 * 1024)
         except HttpError as err:
-            raise InstallError(f"Downloading the RenoDX mod failed: {err}") from err
+            if err.status == 404 and what == "the Luma mod":
+                raise InstallError(
+                    f"Luma's latest release has no {name}, although the wiki links to it. "
+                    "The mod page may have another download."
+                ) from err
+            raise InstallError(f"Downloading {what} failed: {err}") from err
         return dest
 
     def _is_ours(self, path: str, rec: Dict[str, Any]) -> bool:
@@ -282,8 +307,12 @@ class Installer:
             warnings.append("Could not detect whether the game is 32- or 64-bit; assumed 64-bit.")
 
         # ---- Phase 1: fetch and validate (no changes to the game yet) --------
+        match = game.match
+        is_luma = opts.renodx and not opts.local_addon and getattr(match, "kind", "") == "luma"
+        if is_luma and not opts.reshade:
+            raise InstallError("A Luma mod comes with its own ReShade, so both are installed together.")
         version: Optional[str] = None
-        if opts.reshade:
+        if opts.reshade and not is_luma:  # a Luma mod brings the ReShade it was built for
             if progress:
                 await progress("Preparing ReShade…", None)
             try:
@@ -294,8 +323,8 @@ class Installer:
         addon_source: Optional[str] = None
         addon_url: Optional[str] = None
         addon_title = ""
+        pkg: Optional[luma.Package] = None
         if opts.renodx:
-            match = game.match
             if opts.local_addon:
                 addon_source = opts.local_addon
                 if not os.path.isfile(addon_source):
@@ -303,17 +332,42 @@ class Installer:
                 addon_title = os.path.basename(addon_source)
             else:
                 addon_url = match.url64 if is64 else match.url32
+                if is_luma and game.blocked:
+                    raise InstallError(game.blocked)
                 if not addon_url:
                     if match.url32 if is64 else match.url64:
                         raise InstallError(
-                            f"{match.title} is only available as a {'32' if is64 else '64'}-bit addon, "
-                            f"but the game is {'64' if is64 else '32'}-bit."
+                            f"{match.title} is only available as a {'32' if is64 else '64'}-bit "
+                            f"{'Luma mod' if is_luma else 'addon'}, but the game is {'64' if is64 else '32'}-bit."
+                        )
+                    if is_luma:
+                        raise InstallError(
+                            f"{match.title} has no download HDRDeck can use; it only installs Luma mods from "
+                            "GitHub. The mod page has the download."
                         )
                     raise InstallError(
                         f"{match.title} has no direct download. Get the .addon file from the mod page "
                         "and use 'Install addon from file' under Advanced."
                     )
-                addon_source = await self._fetch_addon(addon_url, progress)
+                if is_luma:
+                    zip_path = await self._fetch_addon(addon_url, progress, "the Luma mod")
+                    if progress:
+                        await progress("Unpacking the Luma mod…", None)
+                    staging = os.path.join(self.data_dir, "downloads", f"luma-{game.appid}")
+                    try:
+                        pkg = await asyncio.get_running_loop().run_in_executor(None, luma.unpack, zip_path, staging, is64)
+                    except luma.LumaError as err:
+                        shutil.rmtree(staging, ignore_errors=True)
+                        raise InstallError(str(err)) from err
+                    except OSError as err:
+                        shutil.rmtree(staging, ignore_errors=True)
+                        raise InstallError(f"Could not unpack the Luma mod ({err.strerror or err}). Is the disk full?") from err
+                    finally:
+                        self._remove(zip_path)
+                    addon_source = os.path.join(pkg.root, pkg.addon)
+                    version = pkg.reshade_version or "bundled"
+                else:
+                    addon_source = await self._fetch_addon(addon_url, progress)
                 addon_title = match.title
             try:
                 info = pe.parse(addon_source)
@@ -327,6 +381,8 @@ class Installer:
             except InstallError:
                 if addon_url:
                     self._remove(addon_source)
+                if pkg:
+                    shutil.rmtree(pkg.root, ignore_errors=True)
                 raise
 
         # ---- Phase 2: write to the game folder --------------------------------
@@ -337,6 +393,7 @@ class Installer:
         previous_launch_dll = None if old_launch.get("preexisting") else old_launch.get("dll")
         previous_env = list(old_launch.get("env") or [])
         carried_addon: Optional[Dict[str, Any]] = None
+        replaced: List[str] = []
         try:
             if old and opts.reshade and (
                 os.path.realpath(old["target_dir"]) != os.path.realpath(target)
@@ -364,11 +421,12 @@ class Installer:
             rec: Dict[str, Any] = dict(old) if old else {"backups": [], "installed_at": time.time()}
             rec.update({"appid": game.appid, "name": game.name, "root": game.root, "target_dir": target})
             rec["target_rel"] = os.path.relpath(target, game.root) if target != game.root else "."
-            backups_before = len(rec.get("backups") or [])
+            backups_before = list(rec.get("backups") or [])
 
             if opts.reshade and version:
                 dest = os.path.join(target, dll_name)
-                staged = self._stage(self.reshade.dll_path(version, is64), dest)  # fails before anything is replaced
+                source = pkg.reshade if pkg else self.reshade.dll_path(version, is64)
+                staged = self._stage(source, dest)  # fails before anything is replaced
                 existing = find_case_insensitive(target, dll_name)
                 moved_aside: Optional[Dict[str, str]] = None
                 try:
@@ -388,7 +446,13 @@ class Installer:
                             if self.log:
                                 self.log.error("Could not restore %s from %s", moved_aside["original"], moved_aside["backup"])
                     raise
-                rec["reshade"] = {"version": version, "file": dll_name, "bits": 64 if is64 else 32, "sha256": sha256_file(dest)}
+                rec["reshade"] = {
+                    "version": version,
+                    "file": dll_name,
+                    "bits": 64 if is64 else 32,
+                    "sha256": sha256_file(dest),
+                    "source": "luma" if pkg else "reshade.me",
+                }
                 if loader:
                     ini_file = os.path.join(target, loader["ini"])
                     prev_loader = rec.get("loader") or {}
@@ -447,8 +511,9 @@ class Installer:
                 os.replace(staged, dest)
                 if prev.get("file") and prev["file"].lower() != name.lower():
                     self._remove(find_case_insensitive(target, prev["file"]))
-                # Other RenoDX game mods would load next to this one; RenoDX tools stay.
-                self._backup_all(game.appid, rec, target, gameinfo.renodx_addons(target, [name]))
+                # Other RenoDX or Luma game mods would load next to this one; RenoDX tools stay.
+                others = gameinfo.renodx_addons(target, [name]) + gameinfo.luma_addons(target, [name])
+                self._backup_all(game.appid, rec, target, others)
                 if addon_url or carried_addon:
                     self._remove(addon_source)
                 rec["addon"] = {
@@ -462,16 +527,31 @@ class Installer:
                     "file": name,
                     "sha256": sha256_file(dest),
                 }
+            if pkg:
+                replaced = self._install_luma(game.appid, rec, target, pkg)
+            elif rec.get("luma"):
+                # A RenoDX mod or HDRDeck's ReShade takes over: the Luma mod goes with its files
+                # (its add-on was built for the ReShade it came with).
+                self._remove_luma(rec, target, restore=True)
+                prev = rec.get("addon") or {}
+                if not addon_source and prev.get("kind") == "luma":
+                    self._remove(find_case_insensitive(target, prev["file"]))
+                    rec["addon"] = None
         except OSError as err:
             raise InstallError(f"Could not write to the game folder ({err.strerror or err}). Is the disk full or read-only?") from err
+        finally:
+            if pkg:
+                shutil.rmtree(pkg.root, ignore_errors=True)
         rec["updated_at"] = time.time()
         if opts.discard_conflicts:
             # Backed up above so a failed install could put them back; now they can go.
-            fresh = (rec.get("backups") or [])[backups_before:]
-            for entry in fresh:
+            # Game files a Luma mod replaced always stay backed up.
+            fresh = [e for e in rec.get("backups") or [] if not any(e is b for b in backups_before)]
+            dropped = [e for e in fresh if not e.get("game_file")]
+            for entry in dropped:
                 self._remove(entry.get("backup"))
-            rec["backups"] = (rec.get("backups") or [])[:backups_before]
-            gone = {e.get("original") for e in fresh}
+            rec["backups"] = [e for e in rec.get("backups") or [] if not any(e is d for d in dropped)]
+            gone = {e.get("original") for e in dropped}
             rec["moved_aside"] = [n for n in rec.get("moved_aside") or [] if n not in gone]
         self.state[str(game.appid)] = rec
         self._save()
@@ -484,6 +564,7 @@ class Installer:
             "launch_dll": launch_dll,
             "previous_launch_dll": previous_launch_dll if previous_launch_dll != launch_dll else None,
             "warnings": warnings,
+            "replaced": replaced,
         }
 
     def _backup_all(self, appid: int, rec: Dict[str, Any], target: str, names: List[str]) -> List[str]:
@@ -491,7 +572,7 @@ class Installer:
         moved = []
         for name in names:
             path = find_case_insensitive(target, name)
-            if path and os.path.isfile(path):
+            if path and (os.path.isfile(path) or os.path.isdir(path)):
                 self._backup(appid, path, rec)
                 moved.append(os.path.basename(path))
         if moved:
@@ -500,6 +581,98 @@ class Installer:
             self.state[str(appid)] = rec
             self._save()
         return moved
+
+    def _restore(self, rec: Dict[str, Any], target: str, entries: List[Dict[str, Any]]) -> List[str]:
+        """Puts backed-up files (or folders) back where nothing is in their place now.
+
+        A file that is in place wins, e.g. one a game update brought; its backup
+        stays in the data folder. Restored entries leave the record.
+        """
+        restored: List[str] = []
+        for backup in reversed(entries):  # newest first
+            src, original = backup.get("backup"), backup.get("original")
+            if not (src and original and os.path.lexists(src)) or not os.path.isdir(target):
+                continue
+            if find_case_insensitive(target, original):
+                continue
+            try:
+                shutil.move(src, os.path.join(target, original))
+            except OSError:
+                if self.log:
+                    self.log.error("Could not restore %s from %s", original, src)
+                continue
+            restored.append(original)
+            backups = rec.get("backups") or []
+            if any(b is backup for b in backups):
+                rec["backups"] = [b for b in backups if b is not backup]
+        if restored:
+            rec["moved_aside"] = [n for n in rec.get("moved_aside") or [] if n not in restored]
+        return restored
+
+    def _remove_luma(self, rec: Dict[str, Any], target: str, restore: bool) -> List[str]:
+        """Removes the Luma files of this plugin's install and returns what was removed.
+
+        Its folders go entirely (HDRDeck created them). Other files go only if they
+        are still the ones it put there: a game update may have brought its own
+        nvngx_dlss.dll since. With `restore`, the game files the mod replaced come back.
+        """
+        lum = rec.pop("luma", None) or {}
+        removed: List[str] = []
+        for d in lum.get("dirs") or []:
+            path = os.path.join(target, d)
+            if os.path.isdir(path) and not os.path.islink(path) and self._remove(path):
+                removed.append(d + "/")
+        for entry in lum.get("files") or []:
+            path = os.path.join(target, entry["rel"])
+            if os.path.isfile(path) and _sha256(path) == entry.get("sha256") and self._remove(path):
+                removed.append(entry["rel"])
+        if restore:
+            self._restore(rec, target, [b for b in rec.get("backups") or [] if b.get("luma")])
+        return removed
+
+    def _install_luma(self, appid: int, rec: Dict[str, Any], target: str, pkg: luma.Package) -> List[str]:
+        """Copies the Luma folder and the zip's other files (upscaler DLLs, ...) into the game.
+
+        Files the zip replaces at the top of the game folder are game files (e.g.
+        the game's own nvngx_dlss.dll): they are always backed up, even with
+        "Delete them", and put back on uninstall. A Luma folder that is already
+        there belongs to another Luma install and is moved aside as a whole.
+        Returns the names of the game files replaced now.
+        """
+        self._remove_luma(rec, target, restore=False)  # the previous version; replaced game files stay backed up
+        dirs = sorted({rel.split("/")[0] for rel in pkg.files if "/" in rel})
+        roots = [rel for rel in pkg.files if "/" not in rel]
+        rec["luma"] = {"files": [], "dirs": [], "replaced": []}
+        self.state[str(appid)] = rec
+        for d in dirs:
+            existing = find_case_insensitive(target, d)
+            if existing:
+                self._backup_all(appid, rec, target, [os.path.basename(existing)])
+            rec["luma"]["dirs"].append(d)
+            self._save()  # recorded before copying: a failure midway leaves nothing untracked
+            prefix = d + "/"
+            for rel in pkg.files:
+                if rel.startswith(prefix):
+                    dest = os.path.join(target, *rel.split("/"))
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    shutil.copyfile(os.path.join(pkg.root, *rel.split("/")), dest)
+        replaced: List[str] = []
+        for rel in roots:
+            dest = os.path.join(target, rel)
+            staged = self._stage(os.path.join(pkg.root, rel), dest)
+            existing = find_case_insensitive(target, rel)
+            if existing:
+                entry = self._backup(appid, existing, rec)
+                entry.update({"luma": True, "game_file": True})
+                replaced.append(os.path.basename(existing))
+            os.replace(staged, dest)
+            rec["luma"]["files"].append({"rel": rel, "sha256": sha256_file(dest)})
+            self._save()
+        # Game files an earlier version replaced, but this one does not, come back.
+        self._restore(rec, target, [b for b in rec.get("backups") or [] if b.get("luma")])
+        rec["luma"]["replaced"] = sorted({b["original"] for b in rec.get("backups") or [] if b.get("luma")})
+        self._save()
+        return replaced
 
     def _backup_dirs(self, appid: Optional[int]) -> List[str]:
         """Folders with backups of replaced files and files removed by a game reset."""
@@ -606,6 +779,7 @@ class Installer:
         if not rec or not rec.get("addon"):
             return {"ok": True, "status": self.status(appid)}
         self._remove(find_case_insensitive(rec["target_dir"], rec["addon"]["file"]))
+        self._remove_luma(rec, rec["target_dir"], restore=True)
         rec["addon"] = None
         rec["updated_at"] = time.time()
         self._save()
@@ -636,6 +810,7 @@ class Installer:
         addon = rec.get("addon") or {}
         if addon.get("file") and self._remove(find_case_insensitive(target, addon["file"])):
             removed.append(addon["file"])
+        removed += self._remove_luma(rec, target, restore=False)  # its backups come back below
         ini_rec = rec.get("ini") or {}
         ini_path = find_case_insensitive(target, ini_rec.get("file") or INI_NAME)
         if not keep_config and ini_rec.get("created") and self._remove(ini_path):
@@ -653,15 +828,7 @@ class Installer:
         for log in RESHADE_LOGS:
             if self._remove(find_case_insensitive(target, log)):
                 removed.append(log)
-        restored: List[str] = []
-        for backup in reversed(rec.get("backups") or []):  # newest first
-            src, original = backup.get("backup"), backup.get("original")
-            if not (src and original and os.path.isfile(src)):
-                continue
-            # A file that is (still) in place wins; its backup stays in the data folder.
-            if os.path.isdir(target) and not find_case_insensitive(target, original):
-                shutil.move(src, os.path.join(target, original))
-                restored.append(original)
+        restored = self._restore(rec, target, list(rec.get("backups") or []))
         launch = rec.get("launch") or {}
         del self.state[str(appid)]
         self._save()

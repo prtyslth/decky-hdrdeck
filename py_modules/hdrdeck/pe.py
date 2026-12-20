@@ -6,6 +6,7 @@ multi-gigabyte game executable is parsed in a few milliseconds.
 
 from __future__ import annotations
 
+import os
 import struct
 from dataclasses import dataclass, field
 from typing import BinaryIO, List, Optional, Tuple
@@ -169,3 +170,32 @@ def graphics_apis(info: Optional[PeInfo]) -> List[str]:
         if api and api not in found:
             found.append(api)
     return found
+
+
+_FIXED_FILE_INFO = b"\xbd\x04\xef\xfe"  # VS_FIXEDFILEINFO.dwSignature
+
+
+def file_version(path: str, limit: int = 128 * 1024 * 1024) -> Optional[str]:
+    """The version in a DLL's version resource, e.g. "6.8.0"; None without one.
+
+    Looks for the VS_FIXEDFILEINFO structure by its signature instead of walking
+    the resource tree. The structure is DWORD-aligned and its version is 1.0,
+    which rules out the same four bytes turning up by chance in code or data.
+    """
+    try:
+        if os.path.getsize(path) > limit:
+            return None
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None
+    start = 0
+    while True:
+        i = data.find(_FIXED_FILE_INFO, start)
+        if i < 0 or i + 16 > len(data):
+            return None
+        if i % 4 == 0:
+            struc_version, ms, ls = struct.unpack_from("<III", data, i + 4)
+            if struc_version == 0x00010000:
+                return f"{ms >> 16}.{ms & 0xFFFF}.{ls >> 16}"
+        start = i + 1

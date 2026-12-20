@@ -29,6 +29,9 @@ export interface CatalogInfo {
   source: string;
   fetched_at: number;
   manifest_fetched_at: number;
+  /** Mods on the Luma Framework wiki. */
+  luma_mods: number;
+  luma_fetched_at: number;
   error: string;
 }
 
@@ -49,11 +52,14 @@ export interface GameSummary {
   appid: number;
   name: string;
   has_exe: boolean;
-  mod_kind: "named" | "generic" | "none";
+  /** "luma": a Luma Framework mod instead of a RenoDX one. */
+  mod_kind: "named" | "generic" | "luma" | "none";
   mod_downloadable: boolean;
   installed: boolean;
   addon_installed: boolean;
-  /** Mod tools found in the game that HDRDeck did not install (e.g. "OptiScaler", "RenoDX"). */
+  /** The installed mod: "named" / "generic" (RenoDX), "luma", or "local" (picked from a file). */
+  addon_kind: string | null;
+  /** Mod tools found in the game that HDRDeck did not install (e.g. "OptiScaler", "RenoDX", "Luma"). */
   other_mods: string[];
 }
 
@@ -67,7 +73,7 @@ export interface ModFile {
 }
 
 export interface Match {
-  kind: "named" | "generic" | "none";
+  kind: "named" | "generic" | "luma" | "none";
   mod_name: string | null;
   generic_id: string | null;
   title: string;
@@ -88,11 +94,17 @@ export interface InstallStatus {
   installed: boolean;
   target_rel?: string;
   reshade_version?: string;
+  /** Where the ReShade DLL came from: reshade.me, or the build that came with a Luma mod. */
+  reshade_source?: "reshade.me" | "luma";
   dll_name?: string;
   bits?: number;
   addon_file?: string | null;
   addon_title?: string | null;
   addon_kind?: string | null;
+  /** Game files a Luma mod replaced, e.g. nvngx_dlss.dll (backed up, put back on uninstall). */
+  replaced?: string[];
+  /** Folders of the Luma mod, e.g. "Luma". */
+  luma_dirs?: string[];
   launch_dll?: string | null;
   launch_env?: string[];
   missing_files?: string[];
@@ -130,6 +142,12 @@ export interface GameDetail {
   /** OptiScaler / HelixSR Scaler in the game folder that will load ReShade. */
   loader: Loader | null;
   match: Match;
+  /** The other kind of mod for this game (Luma for a RenoDX game, or the other way round). */
+  alternative: Match | null;
+  /** Its value in the mod dropdown. */
+  alternative_id: string | null;
+  /** Why the matched mod cannot be installed, e.g. a Luma mod that needs dgVoodoo. */
+  blocked: string | null;
   status: InstallStatus;
   prefs: { mod_choice?: string; dll_name?: string; subpath?: string };
   pinned_reshade: string | null;
@@ -172,6 +190,8 @@ export interface ActionResult {
   launch_env?: string[];
   removed?: string[];
   restored?: string[];
+  /** Game files a Luma mod replaced in this install. */
+  replaced?: string[];
 }
 
 export interface ResetResult {

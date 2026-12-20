@@ -388,6 +388,8 @@ class Overrides:
         "graphicsApiOverrides", "dllNameOverrides", "snapshotOverrides", "thirtyTwoBitGames",
         "sixtyFourBitGames", "renodxIniOverrides", "gameNotes", "installWarnings", "forceExternalOnly",
         "legacyReShadeVersions", "noUeExtendedGames", "reshadeGameInfo",
+        # Luma (see luma.py)
+        "lumaNameOverrides", "lumaRequiresDgVoodoo", "lumaGameNotes",
     )
 
     def __init__(self, data: Optional[Dict[str, Any]] = None, unreal: Optional[List[Dict[str, Any]]] = None) -> None:
@@ -686,7 +688,7 @@ def match_game(
 
 
 class CatalogStore:
-    """Fetches and caches the mod catalog and (optionally) RHI's manifest."""
+    """Fetches and caches the mod catalogs (RenoDX, Luma) and (optionally) RHI's manifest."""
 
     def __init__(self, cache_dir: str, http: Http, logger=None, use_manifest: bool = True) -> None:
         self.cache_dir = cache_dir
@@ -695,6 +697,8 @@ class CatalogStore:
         self.use_manifest = use_manifest
         os.makedirs(cache_dir, exist_ok=True)
         self.catalog = Catalog.from_dict(load_json(self._path("catalog.json"), {})).with_default_generics()
+        # Luma's mod list (luma.py); a cache from before HDRDeck knew Luma has none, so it is stale.
+        self.luma = Catalog.from_dict(load_json(self._path("luma.json"), {}))
         manifest = load_json(self._path("rhi-manifest.json"), {})
         manifest = manifest if isinstance(manifest, dict) else {}
         self._manifest_overrides = Overrides(manifest.get("data"), manifest.get("unreal"))
@@ -710,13 +714,22 @@ class CatalogStore:
     def overrides(self) -> Overrides:
         return self._manifest_overrides if self.use_manifest else self._no_overrides
 
+    def _catalog_stale(self, now: float) -> bool:
+        return not self.catalog.mods or now - self.catalog.fetched_at > REFRESH_INTERVAL
+
+    def _manifest_stale(self, now: float) -> bool:
+        if not self.use_manifest:
+            return False
+        if not self._manifest_overrides.unreal:
+            return True  # cache from a version without the Unreal database
+        return now - self.manifest_fetched_at > REFRESH_INTERVAL
+
+    def _luma_stale(self, now: float) -> bool:
+        return not self.luma.mods or now - self.luma.fetched_at > REFRESH_INTERVAL
+
     def stale(self) -> bool:
         now = time.time()
-        if not self.catalog.mods or now - self.catalog.fetched_at > REFRESH_INTERVAL:
-            return True
-        if self.use_manifest and not self._manifest_overrides.unreal:
-            return True  # cache from a version without the Unreal database
-        return self.use_manifest and now - self.manifest_fetched_at > REFRESH_INTERVAL
+        return self._catalog_stale(now) or self._manifest_stale(now) or self._luma_stale(now)
 
     def should_refresh(self) -> bool:
         """Stale and not tried very recently (avoids hammering when offline)."""
@@ -736,6 +749,19 @@ class CatalogStore:
             return parse_rhi_db(text)
         except Exception as err:
             errors.append(f"RHI database: {err}")
+        return None
+
+    async def _fetch_luma(self, errors: List[str]) -> Optional[Catalog]:
+        from . import luma  # luma.py builds on this module
+
+        try:
+            _, text = await self.http.get_text(luma.WIKI_URL, timeout=FETCH_TIMEOUT)
+            parsed = luma.parse_wiki(text)
+            if len(parsed.mods) >= 10:
+                return parsed
+            errors.append(f"Luma wiki parse returned only {len(parsed.mods)} mods")
+        except Exception as err:
+            errors.append(f"Luma wiki: {err}")
         return None
 
     async def _fetch_manifest(self, errors: List[str]) -> Optional[Dict[str, Any]]:
@@ -763,19 +789,30 @@ class CatalogStore:
         return {"data": data, "unreal": unreal}
 
     async def refresh(self, force: bool = False) -> bool:
-        """Re-downloads the catalog (and manifest). Returns True if anything changed."""
+        """Re-downloads what is stale (everything with `force`). Returns True if anything changed.
+
+        Each list is kept on its own: a failed download leaves its cached copy in place.
+        """
+        now = time.time()
         if not force and not self.stale():
             return False
-        self.last_attempt = time.time()
+        self.last_attempt = now
         errors: List[str] = []
 
         async def skip() -> None:
             return None
 
-        catalog, manifest = await asyncio.gather(
-            self._fetch_catalog(errors), self._fetch_manifest(errors) if self.use_manifest else skip()
+        catalog, manifest, luma_catalog = await asyncio.gather(
+            self._fetch_catalog(errors) if force or self._catalog_stale(now) else skip(),
+            self._fetch_manifest(errors) if self.use_manifest and (force or self._manifest_stale(now)) else skip(),
+            self._fetch_luma(errors) if force or self._luma_stale(now) else skip(),
         )
         changed = False
+        if luma_catalog is not None:
+            luma_catalog.fetched_at = time.time()
+            self.luma = luma_catalog
+            save_json(self._path("luma.json"), luma_catalog.to_dict())
+            changed = True
         if catalog is not None:
             catalog.fetched_at = time.time()
             self.catalog = catalog
@@ -797,6 +834,8 @@ class CatalogStore:
             "source": self.catalog.source,
             "fetched_at": self.catalog.fetched_at,
             "manifest_fetched_at": self.manifest_fetched_at,
+            "luma_mods": len(self.luma.mods),
+            "luma_fetched_at": self.luma.fetched_at,
             "error": self.last_error,
         }
 
@@ -805,4 +844,6 @@ class CatalogStore:
         for mod in sorted(self.catalog.mods, key=lambda m: m.name.lower()):
             suffix = "" if mod.downloadable else " (manual download)"
             choices.append({"id": f"named:{mod.name}", "label": mod.name + suffix})
-        return choices
+        from . import luma
+
+        return choices + luma.choices(self.luma)

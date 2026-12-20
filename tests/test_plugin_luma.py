@@ -1,0 +1,295 @@
+"""End-to-end: Luma mods through main.Plugin, against a fake Steam library and fake internet."""
+
+import importlib
+import os
+import sys
+import tempfile
+import unittest
+
+from helpers import ROOT, FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, luma_zip, make_steam, reshade_installer, write
+
+from hdrdeck import luma, pe
+from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL, Catalog, parse_wiki
+from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME
+
+MB = 1024 * 1024
+RELEASE = "https://github.com/Filoppi/Luma-Framework/releases/latest/download/"
+MAFIA, PREY, BL2, COCOON, BIOSHOCK = 360430, 480490, 49520, 1497440, 409710
+
+
+def read(path: str) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = self.tmp.name
+        self.home = os.path.join(base, "home")
+        self.data = os.path.join(base, "data")
+        install_decky_stub(self.home, os.path.join(base, "settings"), self.data)
+        libs = make_steam(self.home)
+        self.mafia = add_game(libs["root"], MAFIA, "Mafia III: Definitive Edition", "Mafia III", {
+            "mafia3definitiveedition.exe": build_pe(True, imports=["dxgi.dll", "d3d11.dll"], padding=2 * MB),
+            "nvngx_dlss.dll": b"game dlss",
+        })
+        self.prey = add_game(libs["root"], PREY, "Prey", "Prey", {
+            "Prey.exe": build_pe(True, imports=["dxgi.dll", "d3d11.dll"], padding=2 * MB),
+        })
+        self.bl2 = add_game(libs["root"], BL2, "Borderlands 2", "Borderlands 2", {
+            "Binaries/Win32/Borderlands2.exe": build_pe(False, imports=["d3d9.dll"], padding=MB),
+        })
+        self.cocoon = add_game(libs["root"], COCOON, "Cocoon", "COCOON", {
+            "universe.exe": build_pe(True, padding=MB),
+            "UnityPlayer.dll": build_pe(True, dll=True, imports=["dxgi.dll", "d3d11.dll"]),
+            "universe_Data/Managed/Assembly-CSharp.dll": b"x",
+        })
+        self.bioshock = add_game(libs["root"], BIOSHOCK, "BioShock Remastered", "BioShock Remastered", {
+            "Build/Final/BioshockHD.exe": build_pe(False, imports=["dxgi.dll", "d3d11.dll"], padding=MB),
+        })
+        renodx = parse_wiki(fixture("wiki-Mods.md"))
+        self.http = FakeHttp({
+            WIKI_URL: fixture("wiki-Mods.md"),
+            RHI_MANIFEST_URL: fixture("rhi-manifest.json"),
+            RHI_UNREAL_URL: fixture("RenoDXdb-unreal.json"),
+            RHI_DB_URL: fixture("RenoDXdb.json"),
+            luma.WIKI_URL: fixture("luma-Home.md"),
+            RESHADE_HOME: '<a href="/downloads/ReShade_Setup_6.6.2_Addon.exe">',
+            DOWNLOAD_URL.format(version="6.6.2"): reshade_installer(),
+            renodx.generics["unityengine"].url64: addon(True, b"unity"),
+            RELEASE + "Luma-Mafia_III.zip": luma_zip(True, "Mafia III", {"nvngx_dlss.dll": b"luma dlss"}),
+            RELEASE + "Luma-Unity_Engine.zip": luma_zip(True, "Unity Engine"),
+            RELEASE + "Luma-BioShock_Series-x32.zip": luma_zip(False, "BioShock Series"),
+            # Luma-Prey.zip: linked from the wiki, missing from the release (as it really is)
+        })
+        sys.path.insert(0, ROOT)
+        main = importlib.reload(importlib.import_module("main"))
+        self.plugin = main.Plugin()
+        for obj in (self.plugin, self.plugin.reshade, self.plugin.catalog, self.plugin.installer):
+            obj.http = self.http
+        await self.plugin._main()
+
+    async def asyncTearDown(self):
+        await self.plugin._unload()
+        self.tmp.cleanup()
+
+    def path(self, *parts: str) -> str:
+        return os.path.join(self.mafia, *parts)
+
+    async def test_luma_mod_is_picked_installed_updated_and_removed(self):
+        games = {g["name"]: g for g in await self.plugin.list_games()}
+        self.assertGreaterEqual((await self.plugin.get_overview())["catalog"]["luma_mods"], 10)
+        self.assertEqual(games["Mafia III: Definitive Edition"]["mod_kind"], "luma")
+        detail = await self.plugin.get_game(MAFIA)
+        match = detail["match"]
+        self.assertEqual((match["kind"], match["title"], match["reason"]), ("luma", "Mafia III", "RHI name mapping"))
+        self.assertIsNone(detail["alternative"])  # no RenoDX mod for this game
+        self.assertEqual(detail["dll_name"], "dxgi.dll")
+        self.assertIn({"id": "luma:Mafia III", "label": "Luma: Mafia III"}, await self.plugin.get_mod_choices())
+
+        result = await self.plugin.install(MAFIA)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["message"], (
+            "Mafia III: Definitive Edition: Luma's ReShade 6.8.0 as dxgi.dll + Luma-Mafia III.addon. "
+            "Replaced the game's nvngx_dlss.dll (kept as a backup; uninstall puts it back)"
+        ))
+        self.assertEqual(sorted(os.listdir(self.mafia)), [
+            "Luma", "Luma-Mafia III.addon", "ReShade.ini", "dxgi.dll", "mafia3definitiveedition.exe", "nvngx_dlss.dll",
+        ])
+        self.assertIn(b"crosire-luma", read(self.path("dxgi.dll")))  # the ReShade build from the zip
+        self.assertEqual(read(self.path("nvngx_dlss.dll")), b"luma dlss")
+        self.assertTrue(os.path.isfile(self.path("Luma", "Mafia III", "Tonemap.hlsl")))
+        self.assertTrue(os.path.isfile(self.path("Luma", "d3dcompiler_47.dll")))
+
+        self.plugin.latest_reshade = "6.9.1"
+        detail = await self.plugin.get_game(MAFIA)
+        status = detail["status"]
+        self.assertEqual(
+            (status["reshade_source"], status["reshade_version"], status["addon_kind"], status["replaced"], status["luma_dirs"]),
+            ("luma", "6.8.0", "luma", ["nvngx_dlss.dll"], ["Luma"]),
+        )
+        self.assertEqual(status["missing_files"], [])
+        self.assertFalse(detail["reshade_update"])  # the mod needs the ReShade it came with
+        self.assertEqual(detail["other_mods"], [])  # all of it is HDRDeck's install
+        self.assertEqual(detail["will_move"], {"reshade": [], "addons": []})
+
+        # Update replaces the files in place; the game's own DLL stays backed up once.
+        self.assertTrue((await self.plugin.update(MAFIA))["ok"])
+        rec = self.plugin.installer.state[str(MAFIA)]
+        self.assertEqual([b["original"] for b in rec["backups"]], ["nvngx_dlss.dll"])
+        self.assertEqual(read(self.path("nvngx_dlss.dll")), b"luma dlss")
+
+        result = await self.plugin.uninstall(MAFIA)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["restored"], ["nvngx_dlss.dll"])
+        self.assertIn("Luma/", result["removed"])
+        self.assertEqual(sorted(os.listdir(self.mafia)), ["mafia3definitiveedition.exe", "nvngx_dlss.dll"])
+        self.assertEqual(read(self.path("nvngx_dlss.dll")), b"game dlss")
+        self.assertEqual((await self.plugin.get_overview())["backups"], {"files": 0, "bytes": 0})
+
+    async def test_update_without_the_mod_on_the_wiki(self):
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        self.plugin.catalog.luma = Catalog.from_dict({})  # the mod left the wiki, or the list could not be read
+        detail = await self.plugin.get_game(MAFIA)
+        self.assertEqual((detail["match"]["kind"], detail["match"]["title"], detail["match"]["reason"]), ("luma", "Mafia III", "installed"))
+        result = await self.plugin.update(MAFIA)
+        self.assertTrue(result["ok"], result)
+        self.assertIn(b"crosire-luma", read(self.path("dxgi.dll")))
+
+    async def test_file_from_a_game_update_wins_over_the_backup(self):
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        write(self.path("nvngx_dlss.dll"), b"dlss from a game update")
+        self.assertEqual((await self.plugin.get_game(MAFIA))["status"]["missing_files"], [])
+        result = await self.plugin.uninstall(MAFIA)
+        self.assertNotIn("nvngx_dlss.dll", result["restored"])
+        self.assertNotIn("nvngx_dlss.dll", result["removed"])
+        self.assertEqual(read(self.path("nvngx_dlss.dll")), b"dlss from a game update")
+        self.assertEqual((await self.plugin.get_overview())["backups"]["files"], 1)  # the older copy stays in the backups
+
+    async def test_deleting_conflicts_keeps_replaced_game_files(self):
+        write(self.path("dxgi.dll"), build_pe(True, dll=True, marker=b"crosire manual"))
+        result = await self.plugin.install(MAFIA, True, None, True)
+        self.assertTrue(result["ok"], result)
+        rec = self.plugin.installer.state[str(MAFIA)]
+        self.assertEqual([b["original"] for b in rec["backups"]], ["nvngx_dlss.dll"])
+        result = await self.plugin.uninstall(MAFIA)
+        self.assertEqual(result["restored"], ["nvngx_dlss.dll"])
+        self.assertEqual(sorted(os.listdir(self.mafia)), ["mafia3definitiveedition.exe", "nvngx_dlss.dll"])
+
+    async def test_manual_luma_install_is_moved_aside_and_restored(self):
+        write(self.path("dxgi.dll"), build_pe(True, dll=True, marker=b"crosire manual luma"))
+        write(self.path("Luma-Mafia III.addon"), build_pe(True, dll=True, marker=b"manual addon"))
+        write(self.path("Luma", "Mafia III", "Old.hlsl"), b"old")
+        detail = await self.plugin.get_game(MAFIA)
+        self.assertEqual(detail["will_move"], {"reshade": ["dxgi.dll"], "addons": ["Luma-Mafia III.addon", "Luma/"]})
+        self.assertEqual({m["tool"] for m in detail["other_mods"]}, {"ReShade", "Luma"})
+
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        self.assertFalse(os.path.exists(self.path("Luma", "Mafia III", "Old.hlsl")))
+        self.assertIn(b"luma-Mafia III", read(self.path("Luma-Mafia III.addon")))
+        detail = await self.plugin.get_game(MAFIA)
+        self.assertEqual((detail["other_mods"], detail["will_move"]), ([], {"reshade": [], "addons": []}))
+
+        result = await self.plugin.uninstall(MAFIA)
+        self.assertEqual(sorted(result["restored"]), ["Luma", "Luma-Mafia III.addon", "dxgi.dll", "nvngx_dlss.dll"])
+        self.assertEqual(read(self.path("Luma", "Mafia III", "Old.hlsl")), b"old")
+        self.assertIn(b"manual addon", read(self.path("Luma-Mafia III.addon")))
+        self.assertIn(b"crosire manual luma", read(self.path("dxgi.dll")))
+
+    async def test_reshade_only_replaces_the_luma_mod_and_back(self):
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        await self.plugin.set_game_prefs(MAFIA, {"mod_choice": "none"})
+        result = await self.plugin.install(MAFIA, False)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(sorted(os.listdir(self.mafia)), ["ReShade.ini", "dxgi.dll", "mafia3definitiveedition.exe", "nvngx_dlss.dll"])
+        self.assertEqual(read(self.path("nvngx_dlss.dll")), b"game dlss")
+        self.assertIn(b"crosire-64", read(self.path("dxgi.dll")))  # ReShade from reshade.me
+        status = self.plugin.installer.status(MAFIA)
+        self.assertEqual(
+            (status["reshade_source"], status["reshade_version"], status["addon_file"], status["replaced"]),
+            ("reshade.me", "6.6.2", None, []),
+        )
+        await self.plugin.set_game_prefs(MAFIA, {"mod_choice": "auto"})
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        self.assertIn(b"crosire-luma", read(self.path("dxgi.dll")))
+        self.assertEqual(read(self.path("nvngx_dlss.dll")), b"luma dlss")
+
+    async def test_remove_luma_mod_keeps_its_reshade(self):
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        result = await self.plugin.remove_addon(MAFIA)
+        self.assertEqual(result["message"], "Luma mod removed")
+        self.assertEqual(sorted(os.listdir(self.mafia)), ["ReShade.ini", "dxgi.dll", "mafia3definitiveedition.exe", "nvngx_dlss.dll"])
+        self.assertEqual(read(self.path("nvngx_dlss.dll")), b"game dlss")
+        self.assertEqual(self.plugin.installer.status(MAFIA)["reshade_source"], "luma")
+        # Adding the mod back brings the ReShade it was built for along.
+        os.unlink(self.path("dxgi.dll"))
+        write(self.path("dxgi.dll"), build_pe(True, dll=True, marker=b"crosire-other"))  # e.g. replaced by hand
+        result = await self.plugin.install_addon_only(MAFIA)
+        self.assertTrue(result["ok"], result)
+        self.assertIn(b"crosire-luma", read(self.path("dxgi.dll")))
+        self.assertTrue(os.path.isdir(self.path("Luma")))
+
+    async def test_release_without_the_linked_zip(self):
+        detail = await self.plugin.get_game(PREY)
+        self.assertEqual((detail["match"]["kind"], detail["match"]["title"]), ("luma", "Prey"))
+        result = await self.plugin.install(PREY)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], (
+            "Luma's latest release has no Luma-Prey.zip, although the wiki links to it. The mod page may have another download."
+        ))
+        self.assertEqual(os.listdir(self.prey), ["Prey.exe"])
+        self.assertIsNone(self.plugin.installer.record(PREY))
+
+    async def test_broken_zip_leaves_the_game_untouched(self):
+        self.http.routes[RELEASE + "Luma-Mafia_III.zip"] = b"<html>Not Found</html>"
+        before = sorted(os.listdir(self.mafia))
+        result = await self.plugin.install(MAFIA)
+        self.assertFalse(result["ok"])
+        self.assertIn("not a valid zip", result["error"])
+        self.assertEqual(sorted(os.listdir(self.mafia)), before)
+        self.assertIsNone(self.plugin.installer.record(MAFIA))
+        downloads = [os.path.join(root, f) for root, _, files in os.walk(self.data) for f in files if "downloads" in root]
+        self.assertEqual(downloads, [])
+
+    async def test_32bit_luma_mod(self):
+        detail = await self.plugin.get_game(BIOSHOCK)
+        self.assertEqual((detail["match"]["kind"], detail["match"]["title"]), ("luma", "BioShock Remastered"))
+        self.assertIn("https://www.nexusmods.com/bioshock/mods/94", detail["match"]["notes"])  # RHI's note
+        self.assertTrue((await self.plugin.install(BIOSHOCK))["ok"])
+        target = os.path.join(self.bioshock, "Build", "Final")
+        self.assertFalse(pe.parse(os.path.join(target, "dxgi.dll")).is64)
+        self.assertTrue(os.path.isfile(os.path.join(target, "Luma-BioShock Series.addon")))
+        self.assertTrue(os.path.isfile(os.path.join(target, "Luma", "d3dcompiler_47_x32.dll")))
+        # The same mod picked for a 64-bit game is refused before anything changes.
+        await self.plugin.set_game_prefs(MAFIA, {"mod_choice": "luma:BioShock Remastered"})
+        result = await self.plugin.install(MAFIA)
+        self.assertEqual(result["error"], "BioShock Remastered is only available as a 32-bit Luma mod, but the game is 64-bit.")
+        self.assertEqual(sorted(os.listdir(self.mafia)), ["mafia3definitiveedition.exe", "nvngx_dlss.dll"])
+
+    async def test_mods_that_need_dgvoodoo_are_not_installed(self):
+        detail = await self.plugin.get_game(BL2)
+        self.assertEqual(detail["match"]["kind"], "named")  # RenoDX's Borderlands 2 & The Pre-Sequel comes first
+        self.assertEqual((detail["alternative"]["kind"], detail["alternative_id"]), ("luma", "luma:Borderlands 2"))
+        detail = await self.plugin.set_game_prefs(BL2, {"mod_choice": "luma:Borderlands 2"})
+        self.assertEqual((detail["match"]["kind"], detail["match"]["reason"]), ("luma", "chosen by you"))
+        self.assertTrue(any("needs dgVoodoo" in w for w in detail["warnings"]), detail["warnings"])
+        result = await self.plugin.install(BL2)
+        self.assertFalse(result["ok"])
+        self.assertIn("HDRDeck does not install dgVoodoo", result["error"])
+        self.assertEqual(os.listdir(os.path.join(self.bl2, "Binaries", "Win32")), ["Borderlands2.exe"])
+
+    async def test_installed_renodx_mod_stays_under_automatic(self):
+        detail = await self.plugin.get_game(COCOON)
+        # A Luma mod for the game beats a RenoDX mod that only matched the engine.
+        self.assertEqual((detail["match"]["kind"], detail["match"]["title"]), ("luma", "Cocoon"))
+        self.assertEqual((detail["alternative"]["kind"], detail["alternative_id"]), ("generic", "generic:unityengine"))
+
+        await self.plugin.set_game_prefs(COCOON, {"mod_choice": "generic:unityengine"})
+        self.assertTrue((await self.plugin.install(COCOON))["ok"])
+        detail = await self.plugin.set_game_prefs(COCOON, {"mod_choice": "auto"})
+        self.assertEqual(detail["match"]["kind"], "generic")  # an update never swaps the kind of mod
+        self.assertEqual(detail["alternative_id"], "luma:Cocoon")
+        self.assertTrue((await self.plugin.update(COCOON))["ok"])
+        self.assertIn("renodx-unityengine.addon64", os.listdir(self.cocoon))
+
+        # Picking the Luma mod swaps the add-on and the ReShade build.
+        await self.plugin.set_game_prefs(COCOON, {"mod_choice": "luma:Cocoon"})
+        self.assertTrue((await self.plugin.install(COCOON))["ok"])
+        files = os.listdir(self.cocoon)
+        self.assertNotIn("renodx-unityengine.addon64", files)
+        self.assertIn("Luma-Unity Engine.addon", files)
+        self.assertIn(b"crosire-luma", read(os.path.join(self.cocoon, "dxgi.dll")))
+        detail = await self.plugin.set_game_prefs(COCOON, {"mod_choice": "auto"})
+        self.assertEqual((detail["match"]["title"], detail["match"]["reason"]), ("Cocoon", "exact name"))  # what Automatic picks anyway
+
+        # A Luma mod picked by hand stays under Automatic, too.
+        await self.plugin.set_game_prefs(COCOON, {"mod_choice": "luma:Hollow Knight: Silksong"})  # same Unity zip
+        self.assertTrue((await self.plugin.install(COCOON))["ok"])
+        detail = await self.plugin.set_game_prefs(COCOON, {"mod_choice": "auto"})
+        self.assertEqual((detail["match"]["title"], detail["match"]["reason"]), ("Hollow Knight: Silksong", "installed"))
+        self.assertFalse(detail["match"]["manual"])
+
+
+if __name__ == "__main__":
+    unittest.main()

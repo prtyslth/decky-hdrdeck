@@ -2,7 +2,7 @@
 
 A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for per-game HDR and graphics mods on the Steam Deck and other SteamOS handhelds, run from the Quick Access Menu.
 
-It currently does one thing: it installs **ReShade with full add-on support** and the matching **[RenoDX](https://github.com/clshortfuse/renodx)** HDR mod per game. Games are detected automatically, and each game is matched to its RenoDX mod automatically. More mod types can be added later.
+It installs **ReShade with full add-on support** and the matching HDR mod per game: a **[RenoDX](https://github.com/clshortfuse/renodx)** mod, or a **[Luma](https://github.com/Filoppi/Luma-Framework)** mod for games RenoDX has none for. Games are detected automatically, and each game is matched to its mod automatically.
 
 It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) for Windows, adapted for Proton.
 
@@ -16,9 +16,11 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 | Finds the right folder | Looks for the real game `.exe`: Unreal `…/Binaries/Win64/*-Shipping.exe`, Unity's `UnityPlayer.dll` folder, and otherwise the best-scoring executable (launchers, crash handlers and redistributables are ignored). |
 | Detects bitness and graphics API | Reads the PE header and import table (including delay-loaded DLLs) and picks ReShade's DLL name: `dxgi.dll` for DX10/11/12, `d3d9.dll` for DX9, or `opengl32.dll`. |
 | Matches the RenoDX mod | Parses the official [RenoDX wiki mod list](https://github.com/clshortfuse/renodx/wiki/Mods). Matching is by exact name, by name variants (`Resident Evil 2 (Remake)` matches `Resident Evil 2`), and by edition suffixes (`… GOTY Edition`). Sequels never match (`Hades II` ≠ `Hades`). Without a dedicated mod it falls back to the generic **Unreal Engine Extended**, **Unity** or **Source** mod. |
+| Matches Luma mods | Parses the finished mods on the [Luma Framework wiki](https://github.com/Filoppi/Luma-Framework/wiki). A Luma mod is used where RenoDX has no mod made for the game (see [Luma mods](#luma-mods)). |
 | Uses RHI's fixes (optional) | Reads RHI's public `manifest.json` for name mappings, install-folder, API, bitness and DLL-name overrides, snapshot URLs, `[renodx]` ini settings and pinned ReShade versions. |
 | Installs ReShade | Downloads `ReShade_Setup_<latest>_Addon.exe` from reshade.me (version from the download page, or GitHub tags as a fallback). The installer is just an EXE with a ZIP appended, so `ReShade64.dll` / `ReShade32.dll` are extracted directly and cached. It copies the DLL under the right name and writes a minimal `ReShade.ini` with RHI's defaults (no tutorial; Generic Depth and Effect Runtime Sync turned off). It never overwrites ini values you already set. |
 | Installs RenoDX | Downloads the `.addon64` / `.addon32` that matches the game's bitness and places it next to ReShade. |
+| Installs Luma | Downloads the mod's zip from Luma's GitHub releases, checks it (layout, bitness, that its `dxgi.dll` is ReShade) before touching the game, and installs the add-on, its `Luma` folder and the ReShade build it was made for. |
 | Opens ReShade with the controller | Adds ReShade's hidden `GamepadNavigation=1` to `ReShade.ini`: hold **L1 + R1** and press **☰** to open the ReShade menu, then move around in it with the controller. A value you set yourself is kept, and turning the setting off takes back only the plugin's own entry. |
 | Checks other launchers | Spots MAKO, lsfg-vk and Decky Framegen in the game's launch options and says when they hide HDR from the game or would replace ReShade (see below). |
 | Sets launch options only when needed | Proton loads a `dxgi.dll`, `d3d9.dll`, `d3d11.dll` or `d3d12.dll` from the game folder by itself (they are native DLLs there, from DXVK and VKD3D-Proton), so most games need no launch option. For names Wine provides itself (`dinput8.dll`, `opengl32.dll`, `winmm.dll`, …), or with `PROTON_USE_WINED3D=1`, it adds e.g. `WINEDLLOVERRIDES="dinput8=n,b" %command%`. Your existing options are kept, and only the plugin's own entry is removed on uninstall. |
@@ -41,14 +43,14 @@ Every push to `main` builds, tests and publishes a new release automatically (`.
 ## Use
 
 1. Open the Quick Access Menu (`…` button) → **HDRDeck**.
-2. Pick a game. A game that's running is selected automatically. The list is grouped into *Installed by HDRDeck*, *Other mods installed*, *RenoDX mod available* and *Other games*.
-3. Press **Install ReShade and RenoDX**, then start the game.
-4. Open the overlay: hold **L1 + R1** and press **☰** (the Menu button right of the screen), or press the **Home** key. RenoDX's settings are in the *Add-ons* tab. ReShade doesn't hide the controller from the game, so the game still reacts to the buttons while the menu is open: pause it first. If that gets in the way, turn **Open ReShade with the controller** off on the **Settings** page and bind Home to a back button in the game's Steam Input layout (Keyboard → Home).
+2. Pick a game. A game that's running is selected automatically. The list is grouped into *Installed by HDRDeck*, *Other mods installed*, *HDR mod available* (RenoDX or Luma) and *Other games*.
+3. Press **Install ReShade and RenoDX** (or **Install ReShade and Luma**), then start the game.
+4. Open the overlay: hold **L1 + R1** and press **☰** (the Menu button right of the screen), or press the **Home** key. The mod's settings are in the *Add-ons* tab. ReShade doesn't hide the controller from the game, so the game still reacts to the buttons while the menu is open: pause it first. If that gets in the way, turn **Open ReShade with the controller** off on the **Settings** page and bind Home to a back button in the game's Steam Input layout (Keyboard → Home).
 
 The Quick Access panel only holds the selected game. The gear next to the panel's title (or **All games and settings** at the bottom) opens HDRDeck as a full screen, with these pages:
 
 - **Games**: every game in groups, with the running game on top. Select a game for the same controls as in the panel; **B** goes back to the list.
-- **Updates**: ReShade, the RenoDX mod list and HDRDeck itself, and **Update all** for every installed game.
+- **Updates**: ReShade, the RenoDX and Luma mod lists and HDRDeck itself, and **Update all** for every installed game.
 - **Settings**: launch options, RHI's game fixes, the controller shortcut and which games are listed.
 - **Other plugins**: which of your HDRDeck games MAKO, lsfg-vk or Decky Framegen get in the way of, and what HDRDeck checks for.
 - **Reset and backups**: **Reset all games…** and **Delete all backups**.
@@ -60,7 +62,7 @@ With HDR turned on in Steam's display settings (Steam Deck OLED or an HDR monito
 
 Below the buttons, **Details** shows the graphics API, mod notes and file locations, and **Advanced options** lets you:
 
-- pick a different RenoDX mod (any wiki mod, a generic engine mod, none, or **Keep my own RenoDX mod** when you installed one yourself),
+- pick a different mod under **HDR mod** (any RenoDX wiki mod, a generic engine mod, a Luma mod, none, or **Keep my own RenoDX mod** when you installed one yourself),
 - force the ReShade DLL name (`dxgi.dll`, `d3d11.dll`, `d3d12.dll`, `d3d9.dll`, `opengl32.dll`, `dinput8.dll`, …),
 - choose a different install folder from the executables that were found,
 - install an `.addon64`/`.addon32` you downloaded yourself. This is for mods that are only on Nexus or Discord: download the file to `~/Downloads` and use **Install addon from file**,
@@ -83,11 +85,29 @@ The game's entry has an **In-game HDR** setting that says which one to use:
 
 HDRDeck writes the choice into `ReShade.ini` right away (with RHI's per-game render-target upgrades for that path); it applies the next time the game starts. Restart the game after changing its HDR setting: switching it while playing can crash the game with RenoDX loaded. Installs that HDRDeck never configured keep whatever they are set to now.
 
+### Luma mods
+
+[Luma](https://github.com/Filoppi/Luma-Framework), by Filoppi (Pumbo) and other modders, is another HDR mod framework built on ReShade add-ons. Its mods cover games RenoDX has no mod for, for example Mafia II and III, Metal Gear Solid V, Dishonored 2, Nioh, Quantum Break and Watch Dogs 2. HDRDeck reads the finished mods from the [Luma wiki](https://github.com/Filoppi/Luma-Framework/wiki), with RHI's Luma name mappings and notes when RHI's fixes are on.
+
+**When Automatic picks Luma.** RenoDX comes first: a mod made for the game, or a generic mod the RenoDX wiki lists for it, always wins. Otherwise a Luma mod is picked when it
+
+- is finished (not marked work in progress),
+- has a download on Luma's GitHub releases for the game's bitness,
+- is for a DirectX 10, 11 or 12 game,
+- doesn't need dgVoodoo and has no install warning in RHI's manifest.
+
+Luma's generic Unreal Engine mod is never picked by itself (RenoDX's Unreal Engine Extended is), but you can pick it, and any other Luma mod, under Advanced options, **HDR mod**: Luma's mods are at the end of the list. When a game has both kinds of mod, the other one is shown as **Also available**. Once a mod is installed, Automatic keeps that kind of mod, so an update never swaps RenoDX for Luma or back.
+
+**What gets installed.** A Luma release zip holds the add-on (`Luma-<game>.addon`), a `Luma` folder with its shaders, and a build of ReShade the add-on was made for. ReShade refuses add-ons made for a newer ReShade, and Luma pins its own, so HDRDeck installs that build instead of the one from reshade.me and doesn't offer ReShade updates for the game while the mod is installed. **Update** installs the mod's current release, ReShade build included. Some zips also bring DLLs for the game folder, like a newer `nvngx_dlss.dll`. If the game has its own copy, that copy is always kept as a backup (even when you choose **Delete them**), and uninstalling or removing the mod puts it back, unless a game update replaced the file in the meantime.
+
+**Not installed:** Luma mods that are only on Nexus Mods, work-in-progress mods, mods that need dgVoodoo (RHI lists Borderlands 2, Borderlands: The Pre-Sequel, Medal of Honor: Airborne, The Witcher 2 and Vanquish), and wiki links to files the current release doesn't have. The game's entry says why and links to the mod page.
+
 ### Existing ReShade, RenoDX or OptiScaler installs
 
 Mods HDRDeck didn't install are listed in the game's entry (**Other mods in this game**, with the files under Details), and those games get their own group in the game list.
 
 - **ReShade you installed yourself:** a ReShade DLL under any name (`dxgi.dll`, `d3d11.dll`, `dinput8.dll`, …) would otherwise load a second time, so it is moved to a backup after you confirm. Your `ReShade.ini` stays: only missing keys are added, and since HDRDeck didn't create it, uninstall leaves it. Presets and `reshade-shaders` are not touched.
+- **Luma you installed yourself:** other Luma add-ons are moved to a backup when HDRDeck installs a RenoDX or Luma mod (two HDR mods would load at once), and your `Luma` folder goes with them when HDRDeck installs a Luma mod.
 - **RenoDX mods you installed yourself:** other `renodx-*.addon64/32` game mods, including a file with the same name as the one HDRDeck downloads, are moved to a backup when HDRDeck installs a RenoDX mod. To keep using yours, pick **Keep my own RenoDX mod** under Advanced options: HDRDeck then only installs ReShade. RenoDX tools (`renodx-devkit`, `renodx-dlssfix`, `renodx-fpslimiter`) and other ReShade add-ons stay.
 - **Launch options:** if a game already had `WINEDLLOVERRIDES="dxgi=n,b"` (or the override HDRDeck needs) before the install, uninstall leaves it in place.
 - **OptiScaler / HelixSR Scaler:** see below.
@@ -137,7 +157,7 @@ The **Other plugins** page lists every game HDRDeck installed to where one of th
 ### If something doesn't work
 
 - **No ReShade banner when the game starts:** if the game's entry says launch options are missing, press **Fix launch options**. Otherwise the DLL is probably in the wrong folder: pick the folder of the real game `.exe` under Advanced options.
-- **ReShade loads but RenoDX doesn't show up:** look at `ReShade.log` in the game's install folder. It lists every add-on it loaded or rejected.
+- **ReShade loads but the RenoDX or Luma mod doesn't show up:** look at `ReShade.log` in the game's install folder. It lists every add-on it loaded or rejected.
 - **The plugin itself misbehaves:** its log is in `~/homebrew/logs/decky-hdrdeck/`.
 - **The game no longer starts:** press **Uninstall**. That removes the plugin's files, restores anything it moved, and cleans up the launch options. If other mods are involved too, use **Reset game…**.
 
@@ -147,6 +167,7 @@ The **Other plugins** page lists every game HDRDeck installed to where one of th
 - **DirectX 8 and older:** ReShade has no entry point for these, so such games are flagged as unsupported.
 - **Unreal Engine 3:** the generic Unreal RenoDX mod needs UE4/5, so UE3 games only get ReShade.
 - **Engine.ini tweaks** that the wiki suggests for some Unreal games aren't applied automatically. The wiki notes are shown in the plugin.
+- **Luma mods** that are only on Nexus Mods, or that need dgVoodoo, aren't installed (see [Luma mods](#luma-mods)).
 - Only **Steam** games are detected. Heroic and Lutris aren't supported yet.
 - A game update can delete or replace the installed files. The plugin shows when files are missing, and **Update** puts them back.
 
@@ -168,22 +189,23 @@ scripts/package.sh  # build + test + out/decky-hdrdeck.zip
 Layout:
 
 - `main.py`: Decky backend entry point (the `Plugin` class called from the frontend)
-- `py_modules/hdrdeck/`: `steam` (libraries), `gameinfo` + `pe` (exe, engine, API, bitness), `reshade` (download/extract), `renodx` (wiki parser, matching, RHI overrides), `installer`, `cleanup` (other mods, reset), `compat` (MAKO, lsfg-vk, Decky Framegen), `launchopts`, `selfupdate`, `ini`, `net`
+- `py_modules/hdrdeck/`: `steam` (libraries), `gameinfo` + `pe` (exe, engine, API, bitness), `reshade` (download/extract), `renodx` (wiki parser, matching, RHI overrides), `luma` (Luma wiki, matching, release zips), `installer`, `cleanup` (other mods, reset), `compat` (MAKO, lsfg-vk, Decky Framegen), `launchopts`, `selfupdate`, `ini`, `net`
 - `src/`: React UI (`QuickAccess.tsx` for the QAM panel, `page/` for the full-screen pages, `GameDetail.tsx` for the per-game controls both use, `store.ts` + `useDeck.ts` for state shared between them, `launchOptions.ts` for Steam launch options via `SteamClient`)
-- `tests/`: unit and end-to-end tests with synthetic PE files, a fake Steam library and a fake HTTP layer. `tests/fixtures/wiki-Mods.md` is a trimmed copy of the real wiki page. To check the parser against the live page, set `RDX_FULL_WIKI=/path/to/Mods.md`.
+- `tests/`: unit and end-to-end tests with synthetic PE files, a fake Steam library and a fake HTTP layer. `tests/fixtures/wiki-Mods.md` and `tests/fixtures/luma-Home.md` are trimmed copies of the real wiki pages. To check the parser against the live page, set `RDX_FULL_WIKI=/path/to/Mods.md`.
 - `dev/`: browser harness. It runs the unmodified UI code with plain-HTML stand-ins for Decky's components and a fake Steam client, against the real backend and a fake Steam library (see `dev/README.md`).
 
 Files on the Deck:
 
 - `~/homebrew/settings/decky-hdrdeck/settings.json`: settings and per-game choices
 - `~/homebrew/settings/decky-hdrdeck/installs.json`: what was installed where
-- `~/homebrew/data/decky-hdrdeck/`: ReShade cache, mod list cache, backups
+- `~/homebrew/data/decky-hdrdeck/`: ReShade cache, mod list caches, backups
 
 ## Credits
 
 - [ReShade](https://reshade.me) by crosire
 - [RenoDX](https://github.com/clshortfuse/renodx) by clshortfuse and the mod authors listed on the wiki
+- [Luma Framework](https://github.com/Filoppi/Luma-Framework) by Filoppi and the mod authors listed on its wiki
 - [RHI](https://github.com/RankFTW/RHI) by RankFTW. This plugin borrows its approach and can use its public game manifest.
 - [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader)
 
-Licensed under the GPL-3.0 (see `LICENSE`). ReShade and RenoDX are downloaded from their official sources at runtime and aren't redistributed.
+Licensed under the GPL-3.0 (see `LICENSE`). ReShade, RenoDX and Luma are downloaded from their official sources at runtime and aren't redistributed.

@@ -10,10 +10,10 @@ from typing import Any, Dict, List, Optional
 
 import decky
 
-from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, steam
+from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, luma, steam
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
-from hdrdeck.renodx import CatalogStore, match_game
+from hdrdeck.renodx import CatalogStore, Match, match_game
 from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
 from hdrdeck.selfupdate import UpdateChecker
 from hdrdeck.util import find_case_insensitive, load_json, save_json
@@ -217,22 +217,99 @@ class Plugin:
             for name in ((rec.get("reshade") or {}).get("file"), (rec.get("addon") or {}).get("file"), (rec.get("ini") or {}).get("file")):
                 if name:
                     ours.add(rel(name))
+            lum = rec.get("luma") or {}
+            for name in list(lum.get("dirs") or []) + [e["rel"] for e in lum.get("files") or []]:
+                ours.add(rel(name))
         return [m for m in scan.mods if m["rel"].lower() not in ours]
+
+    def _pick(self, app: steam.SteamApp, scan: gameinfo.GameScan) -> Dict[str, Any]:
+        """The mod for a game: {"match", "alternative" (the other kind, or None), "alternative_id"}.
+
+        Automatic keeps the kind of mod that is installed, so an update never swaps
+        RenoDX for Luma or back. Otherwise RenoDX comes first (luma.prefer).
+        """
+        ov = self.catalog.overrides
+        choice = self._prefs(app.appid).get("mod_choice")
+        luma_choice = bool(choice and choice.startswith((luma.CHOICE_PREFIX, luma.GENERIC_PREFIX)))
+        renodx_match = match_game(app.name, app.installdir, scan.engine, self.catalog.catalog, ov, None if luma_choice else choice)
+        installed = (self.installer.record(app.appid) or {}).get("addon") or {}
+        luma_match: Optional[Match] = None
+        if luma_choice:
+            luma_match = luma.match_game(app.name, app.installdir, self.catalog.luma, ov, choice)
+        elif choice in (None, "", "auto") and installed.get("kind") == "luma":
+            luma_match = luma.match_game(app.name, app.installdir, self.catalog.luma, ov)
+            if not luma_match or (luma_match.mod_name, luma_match.generic_id) != (installed.get("mod_name"), installed.get("generic_id")):
+                luma_match = self._installed_luma(app, installed)
+        else:
+            luma_match = luma.match_game(app.name, app.installdir, self.catalog.luma, ov)
+
+        if luma_choice and luma_match and luma_match.manual:
+            match = luma_match
+        elif choice not in (None, "", "auto"):
+            match = renodx_match
+        elif installed.get("kind") == "luma" and luma_match:
+            match = luma_match
+        elif installed.get("kind") in ("named", "generic", "local"):
+            match = renodx_match
+        else:
+            blocker = luma.auto_blocker(luma_match, ov, app.name, scan.dll_name, scan.is64 is not False) if luma_match else None
+            match = luma_match if luma_match and luma.prefer(renodx_match, luma_match, blocker) else renodx_match
+
+        alternative: Optional[Match] = None
+        alternative_id: Optional[str] = None
+        if match is renodx_match and luma_match:
+            alternative = luma_match
+            alternative_id = (luma.GENERIC_PREFIX + luma_match.generic_id) if luma_match.generic_id else luma.CHOICE_PREFIX + str(luma_match.mod_name)
+        elif match is not renodx_match and renodx_match.kind in ("named", "generic"):
+            alternative = renodx_match
+            alternative_id = f"generic:{renodx_match.generic_id}" if renodx_match.kind == "generic" else f"named:{renodx_match.mod_name}"
+        return {"match": match, "alternative": alternative, "alternative_id": alternative_id}
+
+    def _installed_luma(self, app: steam.SteamApp, installed: Dict[str, Any]) -> Optional[Match]:
+        """The installed Luma mod, which Automatic keeps: one picked by hand, or one no longer on the wiki."""
+        if installed.get("generic_id"):
+            sticky = luma.GENERIC_PREFIX + installed["generic_id"]
+        else:
+            sticky = luma.CHOICE_PREFIX + str(installed.get("mod_name") or "")
+        found = luma.match_game(app.name, app.installdir, self.catalog.luma, self.catalog.overrides, sticky)
+        if found and found.manual:  # found by that name, not matched some other way
+            found.manual, found.reason = False, "installed"
+            return found
+        url = installed.get("url")
+        if not url:
+            return None
+        # Gone from the wiki, or the list could not be read: keep updating from where it came from.
+        bits = ((self.installer.record(app.appid) or {}).get("reshade") or {}).get("bits")
+        return Match(
+            kind="luma",
+            title=str(installed.get("title") or "Luma mod"),
+            mod_name=installed.get("mod_name"),
+            generic_id=installed.get("generic_id"),
+            url64=None if bits == 32 else url,
+            url32=url if bits == 32 else None,
+            reason="installed",
+        )
 
     def _context(self, app: steam.SteamApp, scan: gameinfo.GameScan) -> GameContext:
         ov = self.catalog.overrides
-        prefs = self._prefs(app.appid)
-        match = match_game(app.name, app.installdir, scan.engine, self.catalog.catalog, ov, prefs.get("mod_choice"))
+        picked = self._pick(app, scan)
+        match = picked["match"]
+        is_luma = match.kind == "luma"
         pinned = ov.get("legacyReShadeVersions", app.name)
         ini_overrides = ov.get("renodxIniOverrides", app.name)
+        blocked = None
+        if is_luma and luma.needs_dgvoodoo(ov, app.name):
+            blocked = (f"The Luma mod for {app.name} needs dgVoodoo, which turns the game's DirectX 9 into DirectX 11. "
+                       "HDRDeck does not install dgVoodoo.")
         return GameContext(
             appid=app.appid,
             name=app.name,
             root=app.install_path,
             scan=scan,
             match=match,
-            reshade_version=pinned if isinstance(pinned, str) else None,
-            ini_overrides=ini_overrides if isinstance(ini_overrides, dict) else {},
+            reshade_version=pinned if isinstance(pinned, str) and not is_luma else None,
+            ini_overrides=ini_overrides if isinstance(ini_overrides, dict) and not is_luma else {},
+            blocked=blocked,
         )
 
     def _effective_dll(self, app: steam.SteamApp, scan: gameinfo.GameScan) -> Optional[str]:
@@ -254,6 +331,7 @@ class Plugin:
             "mod_downloadable": ctx.match.downloadable,
             "installed": bool(rec),
             "addon_installed": bool(rec.get("addon")),
+            "addon_kind": (rec.get("addon") or {}).get("kind"),
             "other_mods": cleanup.tools(cleanup.ModFile(**m) for m in self._other_mods(app, scan)),
         }
 
@@ -332,12 +410,17 @@ class Plugin:
         app = await self._app(appid)
         scan = await self._scan(app, rescan)
         self._save_scan_cache()
+        picked = self._pick(app, scan)
         ctx = self._context(app, scan)
         ov = self.catalog.overrides
+        is_luma = ctx.match.kind == "luma"
         warnings = list(scan.warnings)
         install_warnings = ov.get("installWarnings", app.name)
         if isinstance(install_warnings, dict):
-            warnings.extend(str(install_warnings[key]) for key in ("reshade", "renodx") if install_warnings.get(key))
+            keys = ("reshade", "luma" if is_luma else "renodx")
+            warnings.extend(str(install_warnings[key]) for key in keys if install_warnings.get(key))
+        if ctx.blocked:
+            warnings.append(ctx.blocked)
         reshade_note = ov.note("reshadeGameInfo", app.name)
         status = self.installer.status(app.appid)
         installed_dll = (status.get("dll_name") or "").lower()
@@ -354,7 +437,13 @@ class Plugin:
         moves_reshade = set(gameinfo.foreign_reshade(scan.target_dir, keep))
         if dll_name:
             moves_reshade |= {name for name in foreign if name.lower() == dll_name.lower()}
-        moves_addons = gameinfo.renodx_addons(scan.target_dir, [status["addon_file"]] if status.get("addon_file") else [])
+        keep_addon = [status["addon_file"]] if status.get("addon_file") else []
+        moves_addons = gameinfo.renodx_addons(scan.target_dir, keep_addon) + gameinfo.luma_addons(scan.target_dir, keep_addon)
+        if is_luma and not status.get("luma_dirs") and scan.target_dir:
+            # Another Luma install's folder is moved aside with it.
+            folder = find_case_insensitive(scan.target_dir, "Luma")
+            if folder and os.path.isdir(folder):
+                moves_addons.append(os.path.basename(folder) + "/")
         if self._prefs(app.appid).get("mod_choice") == "keep":
             moves_addons = []  # the user keeps their own RenoDX mod
         latest = self.latest_reshade
@@ -374,8 +463,13 @@ class Plugin:
                 status.get("installed")
                 and latest
                 and not ctx.reshade_version
+                # A Luma mod needs the ReShade it came with.
+                and not (status.get("reshade_source") == "luma" and status.get("addon_kind") == "luma")
                 and version_key(latest) > version_key(status.get("reshade_version") or "0")
             ),
+            "alternative": picked["alternative"].to_dict() if picked["alternative"] else None,
+            "alternative_id": picked["alternative_id"],
+            "blocked": ctx.blocked,
             "notes": [f"ReShade: {reshade_note}"] if reshade_note else [],
             "warnings": warnings,
             "foreign_proxies": foreign,
@@ -423,6 +517,8 @@ class Plugin:
                 app = await self._app(appid)
                 scan = await self._scan(app, force=True)
                 ctx = self._context(app, scan)
+                if opts.renodx and not opts.local_addon and ctx.match.kind == "luma":
+                    opts.reshade = True  # a Luma mod comes with the ReShade it was built for
                 if opts.dll_name is None:
                     opts.dll_name = self._effective_dll(app, scan)
                 opts.gamepad = bool(self.settings["reshade_gamepad"])
@@ -435,10 +531,14 @@ class Plugin:
                 result = await self.installer.install(ctx, opts, progress)
                 self._apply_hdr_path(app, ctx, fresh=not had_ue_extended)
                 status = result.get("status") or {}
-                parts = [f"ReShade {status.get('reshade_version')} as {status.get('dll_name')}"]
+                maker = "Luma's ReShade" if status.get("reshade_source") == "luma" else "ReShade"
+                parts = [f"{maker} {status.get('reshade_version')} as {status.get('dll_name')}"]
                 if status.get("addon_file"):
                     parts.append(status["addon_file"])
                 result["message"] = f"{app.name}: " + " + ".join(parts)
+                if result.get("replaced"):
+                    result["message"] += (f". Replaced the game's {', '.join(result['replaced'])} "
+                                          "(kept as a backup; uninstall puts it back)")
                 return result
             except (InstallError, ReShadeError) as err:
                 return {"ok": False, "error": str(err)}
@@ -522,8 +622,9 @@ class Plugin:
         if self.lock.locked():
             return {"ok": False, "error": "Busy, try again in a moment"}
         async with self.lock:
+            kind = self.installer.status(int(appid)).get("addon_kind")
             result = await self.installer.remove_addon(int(appid))
-            result["message"] = "RenoDX mod removed"
+            result["message"] = "Luma mod removed" if kind == "luma" else "RenoDX mod removed"
             return result
 
     async def uninstall(self, appid: int) -> Dict[str, Any]:
