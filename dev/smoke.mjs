@@ -43,7 +43,22 @@ page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.te
 
 const qam = page.locator("#qam");
 const section = (title) => qam.locator(`section[data-section="${title}"]`);
-const gameSelect = qam.locator('[data-dropdown$="games"] select, [data-dropdown$="game"] select');
+// The panel's game choice: a button that opens the list of games in a dialog.
+const gamePicker = qam.locator(".item", { has: page.locator("label", { hasText: /^\d+ games?$/ }) }).locator("button");
+const pickerModal = page.locator(".modal", { hasText: "Select a game" });
+const pickerRows = () => pickerModal.locator(".field").evaluateAll((rows) => rows.map((r) => ({
+  name: r.querySelector("label").textContent,
+  group: r.closest(".dialog-section")?.dataset.section?.replace(/ \(\d+\)$/, ""),
+  icon: !!r.querySelector(".icon img"),
+})));
+const openPicker = async () => {
+  // A press right after a pick is ignored (the A-bounce guard), so try again a moment later.
+  for (let i = 0; i < 5 && !(await pickerModal.count()); i++) {
+    await gamePicker.click();
+    if (!(await pickerModal.count())) await page.waitForTimeout(200);
+  }
+  await pickerModal.waitFor();
+};
 const button = (name) => qam.getByRole("button", { name, exact: true });
 // The full-screen page (a Decky route), with its categories in a sidebar.
 const fullPage = page.locator("#page");
@@ -83,7 +98,9 @@ const waitToast = async (text) => {
 };
 // By name: option values are list positions, which change when the list is re-sorted after an action.
 const selectGame = async (name) => {
-  await gameSelect.selectOption({ label: name });
+  await openPicker();
+  await pickerModal.locator(".field").filter({ has: page.getByText(name, { exact: true }) }).first().click();
+  await pickerModal.waitFor({ state: "detached" });
 };
 const confirmModal = async (title, okText) => {
   const modal = page.locator(".modal", { hasText: title });
@@ -109,15 +126,21 @@ const shot = (name) => page.screenshot({ path: path.join(shots, `${name}.png`), 
 try {
   step = "open";
   await page.goto(base);
-  await gameSelect.waitFor();
-  const labels = await gameSelect.locator("option").allTextContents();
-  check(labels.length === 8, `game list has placeholder + 7 Windows games (${labels.join(" | ")})`);
+  await gamePicker.waitFor();
+  check((await gamePicker.innerText()) === "Select a game", "the game button asks for a game");
+  await openPicker();
+  const rows = await pickerRows();
+  const labels = rows.map((r) => r.name);
+  check(labels.length === 7, `game list has the 7 Windows games (${labels.join(" | ")})`);
   check(labels.every((l) => !/[★☆●◐✅🚧⚠]/u.test(l)), "game names are plain, no symbols");
-  const groupOf = (name) => page.evaluate((n) => [...document.querySelectorAll("#qam optgroup")].find((g) => [...g.children].some((o) => o.textContent === n))?.label, name);
+  const groupOf = (name) => rows.find((r) => r.name === name)?.group;
   check((await groupOf("ELDEN RING")) === "HDR mod available" && (await groupOf("DOOM Eternal")) === "Other games", "games are grouped by mod availability");
   check((await groupOf("Mafia III: Definitive Edition")) === "HDR mod available", "a game with a Luma mod counts as having one");
   check((await groupOf("Cyberpunk 2077")) === "Other mods installed", "games with other mods get their own group");
   check(!labels.some((l) => /Hades|Proton/.test(l)), "native Linux games and Proton are hidden");
+  check(rows.filter((r) => r.icon).length >= 7, "the game list shows each game's Steam icon");
+  await page.keyboard.press("Escape");
+  await pickerModal.waitFor({ state: "detached" });
   check(!(await qam.locator(".toggle", { hasText: "Set Steam launch options" }).count()), "settings are not in the panel");
   check(!(await qam.getByText("Refresh mod list and rescan games").count()), "neither are updates: the panel is about the game");
   await section("HDRDeck").getByText("HDRDeck update available").waitFor();
@@ -130,29 +153,30 @@ try {
     "the install URL is copied to the clipboard",
   );
   await shot("1-open");
-  // The stub opens the dropdown's menu on focus; B there must only close the menu.
-  await gameSelect.focus();
+  // B in the game list closes only the dialog.
+  await openPicker();
+  check(await pickerModal.locator(".field").first().evaluate((e) => e.contains(document.activeElement) || e === document.activeElement), "the game list takes the focus when it opens");
   await page.keyboard.press("Escape");
-  check((await qam.count()) === 1, "B in the game menu closes only the menu, not HDRDeck");
+  await pickerModal.waitFor({ state: "detached" });
+  check((await qam.count()) === 1, "B in the game list closes only the list, not HDRDeck");
+  await gamePicker.focus();
   await page.keyboard.press("Escape");
   await qam.waitFor({ state: "detached" });
-  check(true, "B on the closed dropdown still leaves HDRDeck");
+  check(true, "B on the game button still leaves HDRDeck");
   await showQam();
 
   step = "details";
-  // Picking with A must not open the menu again: a focus right after a pick opens nothing.
-  const menuOpens = () => page.evaluate(() => window.__menuOpens ?? 0);
+  // Picking with A must not open the list again: a press right after a pick opens nothing.
   await selectGame("ELDEN RING");
-  let opens = await menuOpens();
-  await page.evaluate(() => document.activeElement?.blur());
-  await gameSelect.focus();
-  check((await menuOpens()) === opens, "the menu does not open again right after a pick");
+  await gamePicker.click();
+  check((await pickerModal.count()) === 0, "the game list does not open again right after a pick");
+  check((await gamePicker.innerText()) === "ELDEN RING", "the button shows the picked game");
   await page.waitForTimeout(700);
-  await page.evaluate(() => document.activeElement?.blur());
-  await gameSelect.focus();
-  check((await menuOpens()) === opens + 1, "and opens normally a moment later");
-  await page.keyboard.press("Escape"); // close that menu again (only the menu)
-  await selectGame("ELDEN RING");
+  await gamePicker.click();
+  await pickerModal.waitFor();
+  check(true, "and opens normally a moment later");
+  await page.keyboard.press("Escape");
+  await pickerModal.waitFor({ state: "detached" });
   await button("Install ReShade and RenoDX").waitFor();
   let text = await section("ELDEN RING").innerText();
   check(text.includes("RenoDX mod") && text.includes("ELDEN RING") && !/[✅🚧⚠★]/u.test(text), "matched mod is shown, without symbols");
@@ -186,9 +210,13 @@ try {
   check(((await launchOptions())[ELDEN] ?? "") === "", "no launch options for dxgi.dll: Proton loads it by itself");
   text = await section("ELDEN RING").innerText();
   check(text.includes("6.6.2") && text.includes("Installed as dxgi.dll") && !text.includes("Launch options missing"), "installed state is shown");
-  await page.waitForFunction(() => [...document.querySelectorAll("#qam optgroup")].some((g) => g.label === "Installed by HDRDeck" && [...g.children].some((o) => o.textContent === "ELDEN RING")));
-  check(true, "game list puts the game under Installed");
-  check((await gameSelect.locator("option[data-icon]").count()) >= 7, "the game list shows each game's Steam icon");
+  await page.waitForTimeout(700);
+  await openPicker();
+  const after = await pickerRows();
+  check(after.some((r) => r.name === "ELDEN RING" && r.group === "Installed by HDRDeck"), "game list puts the game under Installed");
+  check(after.filter((r) => r.icon).length >= 7, "the game list shows each game's Steam icon");
+  await page.keyboard.press("Escape");
+  await pickerModal.waitFor({ state: "detached" });
   const gameDir = path.join((await state()).home, ".local/share/Steam/steamapps/common/ELDEN RING/Game");
   check(existsSync(path.join(gameDir, "ReShade.ini")), "files are in the game folder");
   const eldenIni = () => readFileSync(path.join(gameDir, "ReShade.ini"), "utf8");
@@ -240,6 +268,8 @@ try {
   check((await installedGroup.locator(".icon img").count()) >= 1, "the page's game list shows Steam icons");
   await installedGroup.getByText("ELDEN RING", { exact: true }).click();
   await pageSection("ELDEN RING").getByText("Installed as dxgi.dll", { exact: false }).first().waitFor();
+  check((await fullPage.getAttribute("data-route")) === `/hdrdeck-game/${ELDEN}`, "a game opens on its own route, so Steam focuses it and B goes back");
+  check(!(await fullPage.locator("nav").count()), "the game's page has no sidebar to lose the focus to");
   check(true, "a game opens from the list, with the same actions as in the panel");
   await shot("3b-page-game");
   await pageButton("Back to all games").click();
@@ -249,7 +279,7 @@ try {
   await pageButton("Back to all games").focus();
   await page.keyboard.press("Escape");
   await installedGroup.waitFor();
-  check(true, "B goes back to the list too");
+  check((await fullPage.count()) === 1, "B goes back to the list too, not out of HDRDeck");
   await openFullPage("settings");
   await fullPage.locator('[data-page="settings"] input, [data-page="settings"] button').first().focus();
   await page.keyboard.press("Escape");
@@ -504,11 +534,15 @@ try {
   await resetDialog.waitFor();
   check((await resetDialog.locator(".toggle", { hasText: "Lies of P" }).locator("input").isChecked()), "games with mods are preselected");
   check((await resetDialog.locator(".toggle", { hasText: "ELDEN RING" }).count()) === 0, "without Steam settings only games with mods are listed");
+  const sections = await resetDialog.locator(".dialog-section").evaluateAll((els) => els.map((e) => e.dataset.section));
+  check(sections[0] === "1. What to reset" && /^2\. Games \(\d+ of \d+ selected\)$/.test(sections[1] ?? ""), `the dialog separates what is reset from the games (${sections.join(" | ")})`);
   await dialogToggle("Clear launch options", true);
   await dialogToggle("Reset Proton versions", true);
   await resetDialog.getByRole("button", { name: "Select none", exact: true }).click();
+  check((await resetDialog.innerText()).includes("Pick at least one game."), "the dialog says why Reset is off");
   await dialogToggle("ELDEN RING", true);
   await dialogToggle("Lies of P", true);
+  check((await resetDialog.innerText()).includes("Will remove mods, clear launch options and reset the Proton version for 2 games."), "the dialog sums up what Reset will do");
   await resetDialog.getByRole("button", { name: "Reset 2 games", exact: true }).click();
   await waitToast("compatibility tool of 2 games");
   check(((await launchOptions())[ELDEN] ?? "") === "", "Steam settings reset clears launch options");

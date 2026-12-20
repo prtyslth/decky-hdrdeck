@@ -1,62 +1,19 @@
-import { ButtonItem, DialogBody, Field, Focusable, ToggleField } from "@decky/ui";
+import { DialogBody, Field, Focusable, ToggleField } from "@decky/ui";
 import { useState } from "react";
 import { FaChevronRight } from "react-icons/fa";
 import { GameSummary } from "../backend";
-import { GameDetail } from "../GameDetail";
 import { GameIcon } from "../GameIcon";
 import { Section } from "../layout";
 import { Progress } from "../Progress";
-import { onGameChanged } from "../QuickAccess";
 import { gameStatus, groupGames, hasMod, runningAppId } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows, pageState } from "./common";
+import { openGamePage } from "./GameRoutePage";
 
-/** Every game, grouped like the panel's list; a game opens the same page as in the panel. */
+/** Every game, grouped like the panel's list; a game opens its own page (GameRoutePage). */
 export function GamesPage({ deck }: { deck: Deck }) {
-  const [game, setGameState] = useState(pageState.game);
   const [filterMods, setFilterMods] = useState(pageState.onlyWithMods);
-  const setGame = (appid: number | null) => {
-    if (appid === null) pageState.lastGame = pageState.game;
-    pageState.game = appid;
-    setGameState(appid);
-  };
-  const { overview, games } = deck;
-  const settings = overview?.settings;
-
-  if (game !== null && settings && overview && games?.some((g) => g.appid === game)) {
-    const back = () => setGame(null);
-    return (
-      <DialogBody>
-        <Focusable
-          // The row that opened the game is gone, so the focus would fall back to the sidebar.
-          autoFocus
-          onCancelButton={(evt) => {
-            // B goes back to the list here; without this it could also leave HDRDeck.
-            evt.stopPropagation();
-            back();
-          }}
-          onCancelActionDescription="All games"
-        >
-          <StatusRows deck={deck} lastAction={false} />
-          <Section>
-            <ButtonItem layout="below" onClick={back}>
-              Back to all games
-            </ButtonItem>
-          </Section>
-          <GameDetail
-            key={game}
-            appid={game}
-            settings={settings}
-            downloadsDir={overview.downloads_dir}
-            locked={deck.locked}
-            setBusy={deck.setBusy}
-            refresh={deck.version}
-            onChanged={onGameChanged}
-          />
-        </Focusable>
-      </DialogBody>
-    );
-  }
+  const { games } = deck;
 
   const visible = (games ?? []).filter((g) => !filterMods || hasMod(g));
   const running = visible.find((g) => g.appid === runningAppId());
@@ -69,7 +26,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
       focusable
       highlightOnFocus
       preferredFocus={g.appid === pageState.lastGame}
-      onActivate={() => setGame(g.appid)}
+      onActivate={() => openGamePage(g.appid)}
       childrenContainerWidth="min"
     >
       <FaChevronRight />
