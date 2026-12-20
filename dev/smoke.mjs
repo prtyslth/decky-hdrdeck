@@ -140,6 +140,18 @@ try {
   await showQam();
 
   step = "details";
+  // Picking with A must not open the menu again: a focus right after a pick opens nothing.
+  const menuOpens = () => page.evaluate(() => window.__menuOpens ?? 0);
+  await selectGame("ELDEN RING");
+  let opens = await menuOpens();
+  await page.evaluate(() => document.activeElement?.blur());
+  await gameSelect.focus();
+  check((await menuOpens()) === opens, "the menu does not open again right after a pick");
+  await page.waitForTimeout(700);
+  await page.evaluate(() => document.activeElement?.blur());
+  await gameSelect.focus();
+  check((await menuOpens()) === opens + 1, "and opens normally a moment later");
+  await page.keyboard.press("Escape"); // close that menu again (only the menu)
   await selectGame("ELDEN RING");
   await button("Install ReShade and RenoDX").waitFor();
   let text = await section("ELDEN RING").innerText();
@@ -148,18 +160,26 @@ try {
   await setOpen("Details", true);
   check((await section("ELDEN RING").innerText()).includes("DX12, 64-bit"), "detected API and bitness are in Details");
   await setOpen("Details", false);
-  check(text.includes("Anti-cheat detected"), "anti-cheat warning is shown");
+  check(text.indexOf("Anti-cheat: Easy Anti-Cheat") >= 0 && text.indexOf("Anti-cheat: Easy Anti-Cheat") < text.indexOf("RenoDX mod"), "the anti-cheat warning is the first thing in the game");
 
   step = "install";
   await button("Install ReShade and RenoDX").click();
   await confirmModal("Existing files found", "Move to backup");
   await confirmModal("Anti-cheat detected", "Install anyway");
-  await qam.locator(".progress").waitFor();
+  await qam.locator(".progress").first().waitFor();
   check(await button("Install ReShade only").isDisabled(), "buttons are locked while installing");
   const panelBox = await qam.boundingBox();
   const barBox = await qam.locator(".progress").first().boundingBox();
   check(barBox.x + barBox.width <= panelBox.x + panelBox.width, "progress bar stays inside the panel");
-  check((await qam.locator(".field .progress").count()) === (await qam.locator(".progress").count()), "progress text is a label above the bar");
+  check(
+    (await qam.locator(".field .progress").count()) === (await qam.locator(".progress").count()) - (await qam.locator(".item .description .progress").count()),
+    "progress text is a label above the bar",
+  );
+  // The pressed button (where the focus is) shows the progress too.
+  const pressed = qam.locator(".item", { has: page.locator(".description .progress") });
+  await pressed.waitFor();
+  const pressedText = await pressed.locator("button").innerText();
+  check(pressedText !== "Install ReShade and RenoDX" && !pressedText.startsWith("ELDEN RING"), `the install button shows the progress ("${pressedText}")`);
   await shot("2-installing");
   await waitToast("ELDEN RING: ReShade 6.6.2 as dxgi.dll + renodx-");
   await button("Uninstall").waitFor();
@@ -168,6 +188,7 @@ try {
   check(text.includes("6.6.2") && text.includes("Installed as dxgi.dll") && !text.includes("Launch options missing"), "installed state is shown");
   await page.waitForFunction(() => [...document.querySelectorAll("#qam optgroup")].some((g) => g.label === "Installed by HDRDeck" && [...g.children].some((o) => o.textContent === "ELDEN RING")));
   check(true, "game list puts the game under Installed");
+  check((await gameSelect.locator("option[data-icon]").count()) >= 7, "the game list shows each game's Steam icon");
   const gameDir = path.join((await state()).home, ".local/share/Steam/steamapps/common/ELDEN RING/Game");
   check(existsSync(path.join(gameDir, "ReShade.ini")), "files are in the game folder");
   const eldenIni = () => readFileSync(path.join(gameDir, "ReShade.ini"), "utf8");
@@ -216,6 +237,7 @@ try {
   await openFullPage("games");
   const installedGroup = pageSection("Installed by HDRDeck (1)");
   check((await installedGroup.innerText()).includes("ReShade and RenoDX"), "the page lists every game with what is installed");
+  check((await installedGroup.locator(".icon img").count()) >= 1, "the page's game list shows Steam icons");
   await installedGroup.getByText("ELDEN RING", { exact: true }).click();
   await pageSection("ELDEN RING").getByText("Installed as dxgi.dll", { exact: false }).first().waitFor();
   check(true, "a game opens from the list, with the same actions as in the panel");
@@ -228,6 +250,11 @@ try {
   await page.keyboard.press("Escape");
   await installedGroup.waitFor();
   check(true, "B goes back to the list too");
+  await openFullPage("settings");
+  await fullPage.locator('[data-page="settings"] input, [data-page="settings"] button').first().focus();
+  await page.keyboard.press("Escape");
+  await fullPage.locator('[data-page="games"]').waitFor();
+  check((await fullPage.count()) === 1, "B on another page goes back to the game list, not out of HDRDeck");
   await shot("3c-page-games");
   await page.locator("#close-page").click();
   await showQam();
@@ -260,13 +287,14 @@ try {
   step = "reopen while busy";
   await selectGame("Lies of P");
   await button("Install ReShade and RenoDX").click();
-  await qam.locator(".progress").waitFor();
+  await qam.locator(".progress").first().waitFor();
   await page.locator("#toggle-qam").click(); // close the menu mid-install
   await qam.waitFor({ state: "detached" });
   await page.locator("#toggle-qam").click(); // and open it again
-  await button("Install ReShade and RenoDX").waitFor();
-  check(await button("Install ReShade and RenoDX").isDisabled(), "reopened menu knows an install is still running");
-  await qam.locator(".progress").waitFor();
+  const stillRunning = qam.locator(".item", { has: page.locator(".description .progress") }).locator("button");
+  await stillRunning.waitFor();
+  check(await stillRunning.isDisabled(), "reopened menu knows an install is still running, and its button still shows the progress");
+  await qam.locator(".progress").first().waitFor();
   await shot("4-reopened");
   await waitToast("Lies of P: ReShade 6.6.2 as dxgi.dll + renodx-ue-extended.addon64");
   await button("Uninstall").waitFor();

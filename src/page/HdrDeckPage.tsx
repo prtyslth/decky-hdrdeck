@@ -1,6 +1,6 @@
 // The full-screen page (Decky route), laid out like Steam's and Decky's settings.
-import { SidebarNavigation } from "@decky/ui";
-import { ReactNode, useState } from "react";
+import { Focusable, Navigation, SidebarNavigation } from "@decky/ui";
+import { ReactNode, useRef, useState } from "react";
 import { FaCog, FaGamepad, FaPuzzlePiece, FaQuestionCircle, FaSyncAlt, FaUndo } from "react-icons/fa";
 import { SurfaceContext } from "../layout";
 import { PAGE_ROUTE, TITLE } from "../store";
@@ -20,13 +20,33 @@ export function HdrDeckPage() {
     return null;
   });
   const deck = useDeck();
+  const navigateTo = useRef<((identifier: string) => void) | null>(null);
+  const toGames = () => {
+    if (navigateTo.current) navigateTo.current("games");
+    else Navigation.Navigate(`${PAGE_ROUTE}/games`);
+  };
   // Every page has its own route under the page's route, as on Decky's settings page.
+  // B goes back one step: from any other page to the game list (the game list itself
+  // handles B in a game), and only B on the game list leaves HDRDeck.
   const page = (identifier: string, title: string, icon: ReactNode, content: ReactNode) => ({
     identifier,
     route: `${PAGE_ROUTE}/${identifier}`,
     title,
     icon,
-    content,
+    content:
+      identifier === "games" ? (
+        content
+      ) : (
+        <Focusable
+          onCancelButton={(evt) => {
+            evt.stopPropagation();
+            toGames();
+          }}
+          onCancelActionDescription="All games"
+        >
+          {content}
+        </Focusable>
+      ),
   });
   const pages = [
     page("games", "Games", <FaGamepad />, <GamesPage deck={deck} />),
@@ -38,7 +58,17 @@ export function HdrDeckPage() {
   ];
   return (
     <SurfaceContext.Provider value="page">
-      <SidebarNavigation title={TITLE} showTitle pages={pages} />
+      <SidebarNavigation
+        title={TITLE}
+        showTitle
+        pages={pages}
+        // Steam's own prop (not in @decky/ui's types): hands out a function that switches pages.
+        {...({
+          fnSetNavigateToPage: (fn: unknown) => {
+            if (typeof fn === "function") navigateTo.current = fn as (identifier: string) => void;
+          },
+        } as object)}
+      />
     </SurfaceContext.Provider>
   );
 }
