@@ -1,9 +1,9 @@
 // The full-screen page (Decky route), laid out like Steam's and Decky's settings.
-import { Focusable, SidebarNavigation } from "@decky/ui";
+import { Focusable, Navigation, SidebarNavigation, findModuleExport } from "@decky/ui";
 import { ReactNode, useState } from "react";
 import { FaCog, FaGamepad, FaPuzzlePiece, FaQuestionCircle, FaSyncAlt, FaUndo } from "react-icons/fa";
 import { SurfaceContext } from "../layout";
-import { TITLE } from "../store";
+import { PAGE_ROUTE, TITLE } from "../store";
 import { useDeck } from "../useDeck";
 import { pageState } from "./common";
 import { CompatPage } from "./CompatPage";
@@ -13,6 +13,31 @@ import { ResetPage } from "./ResetPage";
 import { SettingsPage } from "./SettingsPage";
 import { UpdatesPage } from "./UpdatesPage";
 
+/** Steam's router history (the one Decky itself uses), or null if it cannot be found. */
+function routerHistory(): { location?: { pathname?: string }; replace(path: string): void } | null {
+  try {
+    const history = findModuleExport((e: any) => e?.m_history)?.m_history;
+    return history && typeof history.replace === "function" ? history : null;
+  } catch {
+    return null;
+  }
+}
+
+const GAMES_ROUTE = `${PAGE_ROUTE}/games`;
+
+function onGamesPage(): boolean {
+  const path = routerHistory()?.location?.pathname;
+  // The bare route shows the first page, Games.
+  return !path || path === PAGE_ROUTE || path === `${PAGE_ROUTE}/` || path.startsWith(GAMES_ROUTE);
+}
+
+/** Switches to the game list the way the sidebar does, so B there still leaves HDRDeck. */
+function toGamesPage() {
+  const history = routerHistory();
+  if (history) history.replace(GAMES_ROUTE);
+  else Navigation.Navigate(GAMES_ROUTE);
+}
+
 export function HdrDeckPage() {
   // A new visit starts at the game list.
   useState(() => {
@@ -20,9 +45,16 @@ export function HdrDeckPage() {
     return null;
   });
   const deck = useDeck();
-  // The shown category is ours (Steam's controlled mode), so B can switch to the game list.
-  const [current, setCurrent] = useState("games");
-  const page = (identifier: string, title: string, icon: ReactNode, content: ReactNode) => ({ identifier, title, icon, content });
+  // Steam's sidebar is route-driven: it shows the page whose route matches the current location
+  // and switches with history.replace(route). Without routes nothing can be selected.
+  const page = (identifier: string, title: string, icon: ReactNode, content: ReactNode) => ({
+    identifier,
+    route: `${PAGE_ROUTE}/${identifier}`,
+    visible: true,
+    title,
+    icon,
+    content,
+  });
   const pages = [
     page("games", "Games", <FaGamepad />, <GamesPage deck={deck} />),
     page("updates", "Updates", <FaSyncAlt />, <UpdatesPage deck={deck} />),
@@ -41,13 +73,13 @@ export function HdrDeckPage() {
           if (pageState.closeGame) {
             evt.stopPropagation();
             pageState.closeGame();
-          } else if (current !== "games") {
+          } else if (!onGamesPage()) {
             evt.stopPropagation();
-            setCurrent("games");
+            toGamesPage();
           }
         }}
       >
-        <SidebarNavigation title={TITLE} showTitle pages={pages} page={current} onPageRequested={setCurrent} />
+        <SidebarNavigation title={TITLE} showTitle pages={pages} />
       </Focusable>
     </SurfaceContext.Provider>
   );

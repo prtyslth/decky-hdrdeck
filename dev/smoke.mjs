@@ -77,6 +77,8 @@ const openFullPage = async (tab, via = "All games and settings") => {
   }
   await fullPage.locator(`nav [data-tab="${tab}"]`).click();
   await fullPage.locator(`[data-page="${tab}"]`).waitFor();
+  // The highlighted category follows the page (Steam's sidebar picks it by route).
+  if ((await fullPage.locator(`nav [data-tab="${tab}"]`).getAttribute("aria-pressed")) !== "true") throw new Error(`the sidebar does not highlight ${tab}`);
 };
 // Toggles are controlled components: some only flip after the backend answered.
 const setToggle = async (label, on, root = qam) => {
