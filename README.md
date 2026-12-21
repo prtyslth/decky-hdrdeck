@@ -6,7 +6,7 @@ It installs **ReShade with full add-on support** and the matching HDR mod per ga
 
 It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) for Windows, adapted for Proton.
 
-> **Single-player only.** ReShade with add-on support can be blocked by anti-cheat or get you banned in online games. The plugin warns you when it detects Easy Anti-Cheat, BattlEye or EA Javelin, and for games known to have anti-cheat without such files (Forza Horizon 6).
+> **Single-player only.** ReShade with add-on support can be blocked by anti-cheat or get you banned in online games. The plugin warns you when it finds Easy Anti-Cheat, BattlEye or EA Javelin in a game folder, and for games that [AreWeAntiCheatYet](https://areweanticheatyet.com) lists with anti-cheat (its list is downloaded once a week; VAC and server-side checks are left out). Forza Horizon 6 is flagged as well.
 
 ## What it does
 
@@ -55,7 +55,7 @@ The gear next to the panel's title opens HDRDeck as a full screen, with these pa
 - **Updates**: ReShade, the RenoDX and Luma mod lists and HDRDeck itself, and **Update all** for every installed game.
 - **Settings**: launch options, RHI's game fixes, the controller shortcut and which games are listed.
 - **Other plugins**: which of your HDRDeck games MAKO, lsfg-vk or Decky Framegen get in the way of, and what HDRDeck checks for.
-- **Reset and backups**: **Reset all games…** and **Delete all backups**.
+- **Reset and backups**: **Reset all games…**, **Uninstall from several games** (removes only what HDRDeck installed and puts back what it moved aside; other mods stay) and **Delete all backups**.
 - **Help**: the controls in the game, HDR, and a link to this manual.
 
 With HDR turned on in Steam's display settings (Steam Deck OLED or an HDR monitor), games get HDR output without any extra launch option.

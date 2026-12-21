@@ -66,7 +66,7 @@ class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
         sys.path.insert(0, ROOT)
         main = importlib.reload(importlib.import_module("main"))
         self.plugin = main.Plugin()
-        for obj in (self.plugin, self.plugin.reshade, self.plugin.catalog, self.plugin.installer):
+        for obj in (self.plugin, self.plugin.reshade, self.plugin.catalog, self.plugin.installer, self.plugin.anticheat):
             obj.http = self.http
         await self.plugin._main()
 

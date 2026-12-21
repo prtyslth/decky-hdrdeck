@@ -1,5 +1,5 @@
 import { ButtonItem, DialogBody, Field } from "@decky/ui";
-import { BUTTON, deleteAllBackups, resetAllGames } from "../actions";
+import { BUTTON, deleteAllBackups, resetAllGames, uninstallSeveral } from "../actions";
 import { formatSize } from "../GameDetail";
 import { Section } from "../layout";
 import { plural, useButtonText } from "../store";
@@ -8,6 +8,7 @@ import { StatusRows } from "./common";
 
 export function ResetPage({ deck }: { deck: Deck }) {
   const backups = deck.overview?.backups;
+  const installed = (deck.games ?? []).filter((g) => g.installed).length;
   const deleteText = useButtonText(BUTTON.deleteAllBackups);
   return (
     <DialogBody>
@@ -22,6 +23,17 @@ export function ResetPage({ deck }: { deck: Deck }) {
         >
           Reset…
         </ButtonItem>
+        {installed > 0 && (
+          <ButtonItem
+            layout="inline"
+            label="Uninstall from several games"
+            description={`${plural(installed, "game")} ${installed === 1 ? "has" : "have"} HDRDeck. Removes only what HDRDeck installed and puts back the files it moved aside; other mods stay.`}
+            disabled={deck.locked || deck.scanning}
+            onClick={() => uninstallSeveral(deck.games ?? [], !!deck.overview?.settings.manage_launch_options)}
+          >
+            Choose…
+          </ButtonItem>
+        )}
       </Section>
       <Section title="Backups">
         {(backups && backups.files > 0) || deleteText ? (
