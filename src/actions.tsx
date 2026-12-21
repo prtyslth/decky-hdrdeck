@@ -1,12 +1,23 @@
 // Plugin-wide actions, started from the full-screen page (and the panel's update notice).
 import { ConfirmModal, showModal } from "@decky/ui";
 import { BulkInstallModal, bulkCandidates, bulkManual } from "./BulkInstallModal";
-import { GameSummary, checkPluginUpdate, deleteBackups, install, refreshCatalog, resetCandidates, updateAll, updateReshade } from "./backend";
+import {
+  GameSummary,
+  checkPluginUpdate,
+  deleteBackups,
+  install,
+  refreshCatalog,
+  resetCandidates,
+  uninstall,
+  updateAll,
+  updateReshade,
+} from "./backend";
 import { copyText } from "./clipboard";
 import { formatSize, invalidateDetails, invalidateModChoices } from "./GameDetail";
-import { applyLaunchOptions, readLaunchOptions } from "./launchOptions";
+import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions } from "./launchOptions";
 import { resetWithOptions } from "./reset";
 import { ResetAllModal, ResetChoice } from "./ResetAllModal";
+import { UninstallSeveralModal } from "./UninstallSeveralModal";
 import { bumpData, forEachInBatch, inBatch, lastActionSignal, notify, onButton, plural, progressSignal } from "./store";
 import { checkReshadeVersion, guarded, loadGames, loadOverview, reloadAll } from "./useDeck";
 
@@ -142,6 +153,42 @@ export async function resetAllGames(manageLaunchOptions: boolean) {
         .join(", ")
         .replace(/^./, (c) => c.toUpperCase()) + ".",
     );
+    invalidateDetails();
+    reloadAll();
+  }, "reset");
+}
+
+/** "Uninstall from several games": what HDRDeck installed goes, the files it moved aside come back. */
+export async function uninstallSeveral(games: GameSummary[], manageLaunchOptions: boolean) {
+  const installed = games.filter((g) => g.installed);
+  const appids = await new Promise<number[] | null>((resolve) => {
+    showModal(<UninstallSeveralModal games={installed} onDone={resolve} />);
+  });
+  if (!appids?.length) return;
+  const picked = installed.filter((g) => appids.includes(g.appid));
+  await guarded(async () => {
+    const done: string[] = [];
+    const failures: string[] = [];
+    await forEachInBatch(picked, async (game) => {
+      progressSignal.set(inBatch({ appid: game.appid, message: `Uninstalling ${game.name}`, fraction: 0 }));
+      try {
+        const res = await uninstall(game.appid);
+        if (!res.ok) {
+          failures.push(`${game.name}: ${res.error ?? "failed"}`);
+          return;
+        }
+        // Same as Uninstall on the game's page: the launch options HDRDeck added go too.
+        if (manageLaunchOptions && (res.launch_dll || res.launch_env?.length)) {
+          const cleared = await clearLaunchOptions(game.appid, res.launch_dll ?? "", res.launch_env ?? []);
+          if (!cleared.ok) failures.push(`${game.name}: uninstalled, but the launch options could not be cleaned up`);
+        }
+        done.push(game.name);
+      } catch (e) {
+        failures.push(`${game.name}: ${e}`);
+      }
+    });
+    const title = failures.length ? `Uninstalled from ${done.length} of ${picked.length}` : `Uninstalled from ${plural(done.length, "game")}`;
+    notify(title, [done.length && `Uninstalled: ${done.join(", ")}.`, failures.length && `Problems: ${failures.join("; ")}.`].filter(Boolean).join(" "));
     invalidateDetails();
     reloadAll();
   }, "reset");

@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import decky
 
 from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, logcheck, luma, steam
+from hdrdeck.anticheatdb import AntiCheatList
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
 from hdrdeck.renodx import CatalogStore, Match, match_game
@@ -77,6 +78,7 @@ class Plugin:
         self.catalog = CatalogStore(
             os.path.join(self.runtime_dir, "catalog"), self.http, decky.logger, bool(self.settings["use_rhi_manifest"])
         )
+        self.anticheat = AntiCheatList(os.path.join(self.runtime_dir, "catalog"), self.http, decky.logger)
         self.installer = Installer(
             os.path.join(self.settings_dir, "installs.json"), self.runtime_dir, self.reshade, self.http, decky.logger
         )
@@ -140,11 +142,13 @@ class Plugin:
 
     # ------------------------------------------------------------- catalog
     async def _refresh_catalog(self, force: bool = False, notify: bool = True) -> bool:
+        listed = await self.anticheat.refresh(force)
         try:
             changed = await self.catalog.refresh(force)
         except Exception as err:
             decky.logger.warning("Catalog refresh failed: %s", err)
-            return False
+            changed = False
+        changed = changed or listed
         if changed and notify:
             await self._emit("hdrdeck_catalog", self.catalog.summary())
         return changed
@@ -161,7 +165,7 @@ class Plugin:
         """
         loop = asyncio.get_running_loop()
         if self.catalog.catalog.mods:
-            if not self._refreshing() and self.catalog.should_refresh():
+            if not self._refreshing() and (self.catalog.should_refresh() or self.anticheat.stale()):
                 self._refresh_task = loop.create_task(self._refresh_catalog())
             return
         if not self._refreshing():
@@ -188,7 +192,7 @@ class Plugin:
         # modification time, so the cached scan is not trusted after that.
         if not force and cached and cached.get("key") == key and cached.get("mtime") == _mtime(cached["scan"].get("target_dir")):
             try:
-                return gameinfo.add_known_anticheat(_scan_from_dict(cached["scan"]), app.appid)
+                return gameinfo.add_known_anticheat(_scan_from_dict(cached["scan"]), app.appid, self.anticheat.names(app.appid))
             except (TypeError, KeyError):
                 pass
         def work() -> gameinfo.GameScan:
@@ -201,7 +205,7 @@ class Plugin:
         scan = await self._run(work)
         self.scan_cache[str(app.appid)] = {"key": key, "scan": scan.to_dict(), "mtime": _mtime(scan.target_dir)}
         self._scan_dirty = True
-        return gameinfo.add_known_anticheat(scan, app.appid)
+        return gameinfo.add_known_anticheat(scan, app.appid, self.anticheat.names(app.appid))
 
     @staticmethod
     def _mod_dirs(app: steam.SteamApp, scan: gameinfo.GameScan) -> List[str]:

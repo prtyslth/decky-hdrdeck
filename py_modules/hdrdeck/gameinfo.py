@@ -43,12 +43,19 @@ def anticheat_warning(names: List[str]) -> str:
     )
 
 
-def add_known_anticheat(scan: "GameScan", appid: int) -> "GameScan":
-    """Adds anti-cheat known for this game that the folder scan cannot see."""
-    name = KNOWN_ANTICHEAT.get(int(appid))
-    if name and name not in scan.anticheat:
+def add_known_anticheat(scan: "GameScan", appid: int, listed: Optional[List[str]] = None) -> "GameScan":
+    """Adds anti-cheat known for this game that the folder scan cannot see: the built-in
+    list and `listed` (from AreWeAntiCheatYet, see anticheatdb)."""
+    extra = [KNOWN_ANTICHEAT[int(appid)]] if int(appid) in KNOWN_ANTICHEAT else []
+    seen = {n.lower() for n in scan.anticheat}
+    new = []
+    for name in extra + list(listed or []):
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            new.append(name)
+    if new:
         scan.warnings = [w for w in scan.warnings if not w.startswith("Anti-cheat detected")]
-        scan.anticheat = scan.anticheat + [name]
+        scan.anticheat = scan.anticheat + new
         scan.warnings.append(anticheat_warning(scan.anticheat))
     return scan
 

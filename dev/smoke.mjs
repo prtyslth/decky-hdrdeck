@@ -584,6 +584,17 @@ try {
   await pageButton("0.4.0-build.7 available").waitFor();
   check(true, "the update check answers on its button");
 
+  step = "uninstall several";
+  await openFullPage("reset");
+  await pageButton("Choose…").click();
+  const uninstallDialog = page.locator(".modal", { hasText: "Uninstall from several games" });
+  await uninstallDialog.waitFor();
+  check((await uninstallDialog.innerText()).includes("Tick at least one game."), "nothing is ticked for a batch uninstall at first");
+  await uninstallDialog.locator(".toggle", { hasText: "ELDEN RING" }).first().locator("input").click();
+  await uninstallDialog.getByRole("button", { name: "Uninstall from 1 game", exact: true }).click();
+  await waitToast("Uninstalled from 1 game");
+  check(!(await state()).installs[ELDEN], "the ticked game is uninstalled");
+
   step = "reset all";
   await openFullPage("reset");
   const resetDialog = page.locator(".modal", { hasText: "Reset Proton versions" });

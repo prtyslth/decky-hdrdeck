@@ -9,7 +9,7 @@ import unittest
 
 from helpers import ROOT, FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer, write
 
-from hdrdeck import launchopts, pe, renodx
+from hdrdeck import anticheatdb, launchopts, pe, renodx
 from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL
 from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME
 
@@ -49,6 +49,11 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
             WIKI_URL: fixture("wiki-Mods.md"),
             RHI_MANIFEST_URL: fixture("rhi-manifest.json"),
             RHI_UNREAL_URL: fixture("RenoDXdb-unreal.json"),
+            anticheatdb.LIST_URL: json.dumps([
+                {"name": "ELDEN RING", "anticheats": ["Easy Anti-Cheat"], "storeIds": {"steam": "1245620"}},
+                {"name": "Lies of P", "anticheats": ["Denuvo Anti-Cheat", "VAC"], "storeIds": {"steam": "1627720"}},
+                {"name": "No anti-cheat", "anticheats": [], "storeIds": {"steam": "19680"}},
+            ]),
             RHI_DB_URL: fixture("RenoDXdb.json"),
             RESHADE_HOME: '<a href="/downloads/ReShade_Setup_6.6.2_Addon.exe">',
             DOWNLOAD_URL.format(version="6.6.2"): reshade_installer(),
@@ -60,7 +65,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         main = importlib.import_module("main")
         main = importlib.reload(main)
         self.plugin = main.Plugin()
-        for obj in (self.plugin, self.plugin.reshade, self.plugin.catalog, self.plugin.installer):
+        for obj in (self.plugin, self.plugin.reshade, self.plugin.catalog, self.plugin.installer, self.plugin.anticheat):
             obj.http = self.http
         await self.plugin._main()
 
@@ -70,6 +75,14 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
 
     def game_dir(self):
         return os.path.join(self.elden, "Game")
+
+    async def test_anticheat_from_the_shared_list(self):
+        games = {g["name"]: g for g in await self.plugin.list_games()}  # the first run downloads the list
+        self.assertEqual(games["Lies of P"]["anticheat"], ["Denuvo Anti-Cheat"])  # VAC is left out
+        self.assertEqual(games["ELDEN RING"]["anticheat"], ["Easy Anti-Cheat"])  # not twice
+        self.assertEqual(games["Alice: Madness Returns"]["anticheat"], [])
+        detail = await self.plugin.get_game(1627720)
+        self.assertEqual(len([w for w in detail["warnings"] if w.startswith("Anti-cheat detected")]), 1)
 
     async def test_bulk_summary_installs_next_to_helixsr(self):
         self.add_helixsr()
@@ -621,7 +634,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         write(os.path.join(self.game_dir(), "ReShade.ini"), self.reshade_ini().replace("GamepadNavigation=1\n", ""))
 
         self.plugin = sys.modules["main"].Plugin()
-        for obj in (self.plugin, self.plugin.reshade, self.plugin.catalog, self.plugin.installer):
+        for obj in (self.plugin, self.plugin.reshade, self.plugin.catalog, self.plugin.installer, self.plugin.anticheat):
             obj.http = self.http
         await self.plugin._main()
         self.assertIn("GamepadNavigation=1", self.reshade_ini())
