@@ -2,6 +2,7 @@
 import { ButtonItem, Field, Navigation, ToggleField } from "@decky/ui";
 import { useEffect, useMemo, useState } from "react";
 import { BUTTON, copyInstallUrl } from "./actions";
+import { closeSections } from "./Collapsible";
 import { GameDetail } from "./GameDetail";
 import { GamePicker } from "./GamePicker";
 import { Row, Section } from "./layout";
@@ -34,6 +35,8 @@ export function QuickAccess() {
   const copyText = useButtonText(BUTTON.copyUrl);
 
   const select = (appid: number | null) => {
+    // Another game opens with its sections (Details, Advanced options) closed.
+    if (appid !== lastSelected) closeSections("game-");
     lastSelected = appid;
     setSelected(appid);
   };

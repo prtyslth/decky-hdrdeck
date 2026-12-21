@@ -81,9 +81,9 @@ export const DropdownItem = ({ label, description, rgOptions, selectedOption, st
   );
 };
 
-export const Field = ({ label, description, children, focusable, onActivate, childrenLayout, icon }: any) => (
+export const Field = ({ label, description, children, focusable, onActivate, childrenLayout, icon, className }: any) => (
   <div
-    className="item field"
+    className={`item field${className ? ` ${className}` : ""}`}
     data-field={typeof label === "string" ? label : undefined}
     role={focusable ? "button" : undefined}
     tabIndex={focusable ? 0 : undefined}
@@ -231,11 +231,12 @@ export const DialogControlsSection = ({ children }: any) => {
 };
 
 // Steam's settings layout: a list of categories on the left, the chosen one on the right.
-export const SidebarNavigation = ({ title, showTitle, pages, fnSetNavigateToPage }: any) => {
-  const [current, setCurrent] = useState(0);
+export const SidebarNavigation = ({ title, showTitle, pages, page: controlled, onPageRequested }: any) => {
+  const [own, setOwn] = useState(0);
   const visible = pages.filter((p: any) => p !== "separator" && p.visible !== false);
-  // Steam hands out a function that switches to a page by its identifier.
-  fnSetNavigateToPage?.((id: string) => setCurrent(Math.max(0, visible.findIndex((p: any) => p.identifier === id))));
+  // Controlled like Steam's: `page` names the shown page, a click asks for another one.
+  const current = controlled !== undefined ? Math.max(0, visible.findIndex((p: any) => p.identifier === controlled)) : own;
+  const setCurrent = (i: number) => (onPageRequested ? onPageRequested(visible[i].identifier) : setOwn(i));
   const page = visible[Math.min(current, visible.length - 1)];
   return (
     <div className="sidebar-nav">

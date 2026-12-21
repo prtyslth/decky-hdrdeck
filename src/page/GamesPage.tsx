@@ -1,5 +1,6 @@
 import { ButtonItem, DialogBody, Field, Focusable, ToggleField } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
+import { closeSections } from "../Collapsible";
 import { FaChevronRight } from "react-icons/fa";
 import { GameSummary } from "../backend";
 import { GameDetail } from "../GameDetail";
@@ -16,13 +17,20 @@ export function GamesPage({ deck }: { deck: Deck }) {
   const [game, setGameState] = useState(pageState.game);
   const [filterMods, setFilterMods] = useState(pageState.onlyWithMods);
   const setGame = (appid: number | null) => {
-    if (appid === null) pageState.lastGame = pageState.game;
+    if (appid === null) {
+      pageState.lastGame = pageState.game;
+      // The next game opens with its sections closed.
+      closeSections("game-");
+      returning.current = true;
+    }
     pageState.game = appid;
     setGameState(appid);
   };
   const { overview, games } = deck;
   const settings = overview?.settings;
   const gameView = useRef<HTMLDivElement>(null);
+  const listView = useRef<HTMLDivElement>(null);
+  const returning = useRef(false);
   const showingGame = game !== null && !!settings && !!overview && !!games?.some((g) => g.appid === game);
 
   useEffect(() => {
@@ -36,6 +44,18 @@ export function GamesPage({ deck }: { deck: Deck }) {
       pageState.closeGame = null;
     };
   }, [showingGame, game]);
+
+  useEffect(() => {
+    if (game !== null || !returning.current) return;
+    returning.current = false;
+    // Back from a game: its row is new, and Steam would put the focus on the sidebar. Focus the row.
+    const timer = setTimeout(() => {
+      const row = listView.current?.querySelector<HTMLElement>(`.hdrdeck-game-${pageState.lastGame}`);
+      const target = row?.matches("[tabindex]") ? row : row?.querySelector<HTMLElement>("[tabindex]") ?? row;
+      target?.focus();
+    }, 50);
+    return () => clearTimeout(timer);
+  }, [game]);
 
   if (showingGame && game !== null && settings && overview) {
     const back = () => setGame(null);
@@ -51,7 +71,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
           }}
           onCancelActionDescription="All games"
         >
-          <StatusRows deck={deck} lastAction={false} />
+          <StatusRows deck={deck} page="games" lastAction={false} />
           <Section>
             <ButtonItem layout="below" onClick={back}>
               Back to all games
@@ -77,6 +97,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
   const row = (g: GameSummary) => (
     <Field
       key={g.appid}
+      className={`hdrdeck-game-${g.appid}`}
       label={g.name}
       icon={<GameIcon appid={g.appid} size={32} />}
       description={gameStatus(g)}
@@ -92,7 +113,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
 
   const content = (
     <>
-      <StatusRows deck={deck} lastAction={false} />
+      <StatusRows deck={deck} page="games" lastAction={false} />
       <Section>
         <ToggleField
           label="Only games with an HDR mod"
@@ -130,7 +151,9 @@ export function GamesPage({ deck }: { deck: Deck }) {
     <DialogBody>
       {pageState.lastGame !== null ? (
         // Back from a game: the focus goes to its row (preferredFocus), not to the sidebar.
-        <Focusable autoFocus>{content}</Focusable>
+        <Focusable ref={listView} autoFocus>
+          {content}
+        </Focusable>
       ) : (
         content
       )}

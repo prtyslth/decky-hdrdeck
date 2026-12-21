@@ -51,6 +51,7 @@ export const downloadReshade = () =>
       await loadOverview();
       return res.ok ? `ReShade ${res.version} ready` : failed("Download failed", res.error ?? "The ReShade download failed.");
     }),
+    "updates",
   );
 
 export const updateAllGames = () =>
@@ -66,6 +67,7 @@ export const updateAllGames = () =>
       }
       return failed(`${bad.length} of ${res.results.length} failed`, bad.map((f) => `${f.name}: ${f.error}`).join(" "));
     }),
+    "updates",
   );
 
 export const refreshModList = () =>
@@ -79,6 +81,7 @@ export const refreshModList = () =>
       checkReshadeVersion(true);
       return overview?.catalog.error ? failed("Refresh failed", overview.catalog.error) : "Updated";
     }),
+    "updates",
   );
 
 export const checkForUpdates = () =>
@@ -90,6 +93,7 @@ export const checkForUpdates = () =>
       if (res.latest) return "Up to date";
       return failed("Check failed", `Could not check for updates: ${res.error}`);
     }),
+    "updates",
   );
 
 /** "Reset all games": the user picks the games and what to reset; nothing is locked until they confirm. */
@@ -138,7 +142,7 @@ export async function resetAllGames(manageLaunchOptions: boolean) {
     );
     invalidateDetails();
     reloadAll();
-  });
+  }, "reset");
 }
 
 export async function deleteAllBackups(files: number, bytes: number) {
@@ -156,5 +160,6 @@ export async function deleteAllBackups(files: number, bytes: number) {
       reloadAll();
       return res.ok ? `Deleted ${plural(res.files ?? 0, "file")}` : failed("Could not delete", res.error ?? "Could not delete the backups.");
     }),
+    "reset",
   );
 }

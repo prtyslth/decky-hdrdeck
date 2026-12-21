@@ -158,6 +158,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_update_only_changes_what_is_newer(self):
         self.assertTrue((await self.plugin.install(1245620))["ok"])
+        downloads = len([u for u, _ in self.http.requests if u == self.elden_url])
         game = self.game_dir()
         files = {f: os.path.getmtime(os.path.join(game, f)) for f in os.listdir(game)}
         os.utime(os.path.join(game, "dxgi.dll"), (1000, 1000))
@@ -167,6 +168,9 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("already up to date", result["message"])
         self.assertEqual({f: os.path.getmtime(os.path.join(game, f)) for f in os.listdir(game)}, files)  # nothing rewritten
         self.assertNotIn("dxgi.dll.part", os.listdir(os.path.join(self.plugin.installer.data_dir, "downloads")))
+        # The server was asked whether the mod changed; it was not downloaded again.
+        self.assertIn(self.elden_url, self.http.heads)
+        self.assertEqual(len([u for u, _ in self.http.requests if u == self.elden_url]), downloads)
 
         # A new build of the mod is installed.
         self.http.routes[self.elden_url] = addon(True, b"elden v2")

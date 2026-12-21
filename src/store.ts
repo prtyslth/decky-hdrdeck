@@ -51,6 +51,8 @@ export interface ProgressEvent {
 
 /** An action started from the panel or the page is running; every button is locked meanwhile. */
 export const running = signal(false);
+/** The page that started the running action ("games", "updates", "reset"), so only it shows the progress. */
+export const progressOrigin = signal<string | null>(null);
 export const overviewSignal = signal<Overview | null>(null);
 export const gamesSignal = signal<GameSummary[] | null>(null);
 /** The game list is being (re)scanned. */

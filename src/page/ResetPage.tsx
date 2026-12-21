@@ -11,7 +11,7 @@ export function ResetPage({ deck }: { deck: Deck }) {
   const deleteText = useButtonText(BUTTON.deleteAllBackups);
   return (
     <DialogBody>
-      <StatusRows deck={deck} />
+      <StatusRows deck={deck} page="reset" />
       <Section title="Reset">
         <ButtonItem
           layout="inline"

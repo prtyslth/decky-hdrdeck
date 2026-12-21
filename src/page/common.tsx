@@ -14,12 +14,14 @@ export const pageState = {
 };
 
 /** Progress of a running action and the outcome of the last one, at the top of a page. */
-export function StatusRows({ deck, lastAction = true }: { deck: Deck; lastAction?: boolean }) {
+export function StatusRows({ deck, page, lastAction = true }: { deck: Deck; page: string; lastAction?: boolean }) {
   const showLast = lastAction && !!deck.lastAction;
-  if (!deck.progressLabel && !showLast) return null;
+  // Only on the page whose action is running (an update's download is not shown under Reset).
+  const label = deck.progressOrigin === null || deck.progressOrigin === page ? deck.progressLabel : null;
+  if (!label && !showLast) return null;
   return (
     <Section>
-      {deck.progressLabel && <Progress label={deck.progressLabel} fraction={deck.progressFraction} />}
+      {label && <Progress label={label} fraction={deck.progressFraction} />}
       {showLast && <Field focusable label="Last action" description={deck.lastAction} />}
     </Section>
   );
