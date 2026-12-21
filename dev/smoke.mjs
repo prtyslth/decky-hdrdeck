@@ -276,6 +276,18 @@ try {
   check(text.includes("ReShade 6.6.2.2093 (64-bit) from dxgi.dll, DirectX 12. Log from just now: Game/ReShade.log"), "the last launch is summed up");
   check(!(await toasts()).some((t) => t.includes("problem")), "the result is on the button, not in a toast");
   await shot("3a-log-check");
+  await button("Record a detailed log").click();
+  await button("On: start the game once").waitFor();
+  check(((await launchOptions())[ELDEN] ?? "").includes("PROTON_LOG=1"), "the detailed log is turned on in the launch options");
+  writeFileSync(
+    path.join((await state()).home, `steam-${ELDEN}.log`),
+    'Proton: 1750000000 proton-10.0-2\n1.0:0120:0124:trace:loaddll:build_module Loaded L"C:\\\\windows\\\\system32\\\\dxgi.dll" at 6FFF: native\n',
+  );
+  await button("Check last launch").waitFor();
+  await button("Check last launch").click();
+  await button("2 problems found").waitFor();
+  check((await section("ELDEN RING").innerText()).includes("Proton used its own file"), "Proton's log is explained");
+  check(!((await launchOptions())[ELDEN] ?? "").includes("PROTON_LOG"), "the detailed log is turned off again");
 
   step = "full page";
   await openFullPage("settings", "gear");

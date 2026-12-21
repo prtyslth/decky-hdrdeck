@@ -297,6 +297,30 @@ class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([f["title"] for f in result["findings"]], ["No problems found", "The Luma mod loaded"])
         self.assertEqual(result["apis"], ["DirectX 11"])
 
+    async def test_proton_log(self):
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        log = os.path.join(self.plugin.home, f"steam-{MAFIA}.log")
+        native = 'Loaded L"Z:\\\\Games\\\\Mafia III\\\\dxgi.dll" at 6FFF: native\n'
+        write(log, "1.0:0120:0124:trace:loaddll:build_module " + native)
+        os.utime(log, (1000, 1000))
+        self.assertIsNone((await self.plugin.check_log(MAFIA, 0))["proton"])  # from before the install
+        change = await self.plugin.record_proton_log(MAFIA, "-novid")
+        self.assertEqual(change, {"options": "PROTON_LOG=1 %command% -novid", "changed": True})
+        result = await self.plugin.check_log(MAFIA, 0)
+        self.assertIn("The detailed log is on", [f["title"] for f in result["findings"]])
+        self.assertNotIn("proton_logs", (await self.plugin.get_overview())["settings"])
+        write(log, "1.0:0120:0124:trace:loaddll:build_module " + native)
+        result = await self.plugin.check_log(MAFIA, 0)
+        self.assertEqual((result["proton"]["log"], result["proton"]["stop"]), (log, True))
+        self.assertIn("Proton loaded ReShade", [f["title"] for f in result["findings"]])
+        self.assertFalse((await self.plugin.check_log(MAFIA, 0))["proton"]["stop"])
+        # The user's own PROTON_LOG stays theirs.
+        self.assertFalse((await self.plugin.record_proton_log(MAFIA, "PROTON_LOG=1 %command%"))["changed"])
+        self.assertFalse((await self.plugin.uninstall(MAFIA))["proton_log"])
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        await self.plugin.record_proton_log(MAFIA, "")
+        self.assertTrue((await self.plugin.uninstall(MAFIA))["proton_log"])
+
     async def test_mods_that_need_dgvoodoo_are_not_installed(self):
         detail = await self.plugin.get_game(BL2)
         self.assertEqual(detail["match"]["kind"], "named")  # RenoDX's Borderlands 2 & The Pre-Sequel comes first

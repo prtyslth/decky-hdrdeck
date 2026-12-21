@@ -6,11 +6,12 @@ All heavy lifting lives in py_modules/hdrdeck.
 
 import asyncio
 import os
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import decky
 
-from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, logcheck, luma, steam
+from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, logcheck, luma, protonlog, steam
 from hdrdeck.anticheatdb import AntiCheatList
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
@@ -443,7 +444,7 @@ class Plugin:
     async def get_overview(self) -> Dict[str, Any]:
         return {
             "version": getattr(decky, "DECKY_PLUGIN_VERSION", "dev"),
-            "settings": {k: v for k, v in self.settings.items() if k != "games"},
+            "settings": {k: v for k, v in self.settings.items() if k not in ("games", "proton_logs")},
             "catalog": self.catalog.summary(),
             "reshade": {"cached": self.reshade.cached_versions(), "latest": self.latest_reshade},
             "downloads_dir": self.downloads_dir,
@@ -679,7 +680,54 @@ class Plugin:
         result = await self._run(logcheck.check, dirs, ctx)
         if result.get("log"):
             result["log"] = os.path.relpath(result["log"], app.install_path).replace(os.sep, "/")
+        result["proton"] = await self._check_proton_log(app, ctx, result["findings"])
         return result
+
+    async def _check_proton_log(self, app: steam.SteamApp, ctx: Dict[str, Any], findings: List[Dict[str, str]]) -> Optional[Dict[str, Any]]:
+        """Adds what Proton's log says to `findings`, when there is one of the last launch.
+
+        "stop": HDRDeck turned the log on for this launch, so the frontend turns it off again.
+        """
+        path = protonlog.log_path(self.home, app.appid)
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            mtime = 0.0
+        asked_at = float(self._proton_logs().get(str(app.appid)) or 0)
+        # An older launch's log says nothing about this install.
+        if not ctx["installed"] or mtime < max(ctx["changed_at"], asked_at, ctx["last_played"] - logcheck.SAME_LAUNCH):
+            if asked_at:
+                findings.append({"level": "info", "title": "The detailed log is on", "text": "Start the game once, then check again."})
+            return None
+        try:
+            parsed = await self._run(protonlog.parse, path)
+        except OSError as err:
+            findings.append({"level": "warning", "title": "Could not read Proton's log", "text": str(err)})
+            return None
+        findings += protonlog.findings(parsed, ctx["dll"], ctx["addon_file"])
+        if any(f["level"] in ("error", "warning") for f in findings):
+            findings[:] = [f for f in findings if f["title"] != "No problems found"]
+        return {"log": path, "version": parsed["proton"], "stop": self._forget_proton_log(app.appid)}
+
+    def _proton_logs(self) -> Dict[str, float]:
+        """{appid: when HDRDeck turned Proton's log on for the next launch}"""
+        return self.settings.setdefault("proton_logs", {})
+
+    def _forget_proton_log(self, appid: int) -> bool:
+        """True if HDRDeck had turned Proton's log on for this game."""
+        if self._proton_logs().pop(str(appid), None) is None:
+            return False
+        self._save_settings()
+        return True
+
+    async def record_proton_log(self, appid: int, current: str) -> Dict[str, Any]:
+        """Launch options that make Proton log the next launch. One the user set themselves stays theirs."""
+        if launchopts.has_env(current or "", "PROTON_LOG") and str(int(appid)) not in self._proton_logs():
+            return {"options": current, "changed": False}
+        self._proton_logs()[str(int(appid))] = time.time()
+        self._save_settings()
+        options = launchopts.add_overrides(current or "", [], {"PROTON_LOG": "1"})
+        return {"options": options, "changed": options != current}
 
     async def get_compat(self, appid: int, options: Optional[str] = None) -> Dict[str, Any]:
         """Other launchers in the game's launch options (MAKO, lsfg-vk, Decky Framegen) and what they mean for HDR."""
@@ -825,7 +873,9 @@ class Plugin:
             return {"ok": False, "error": "Busy, try again in a moment"}
         async with self.lock:
             try:
-                return await self.installer.uninstall(int(appid))
+                result = await self.installer.uninstall(int(appid))
+                result["proton_log"] = bool(result.get("ok")) and self._forget_proton_log(int(appid))
+                return result
             except InstallError as err:
                 return {"ok": False, "error": str(err)}
             except Exception as err:
@@ -872,6 +922,7 @@ class Plugin:
                     "restored": restored,
                     "launch_dlls": sorted({d.lower() for d in launch_dlls}),
                     "launch_env": launch_env,
+                    "proton_log": self._forget_proton_log(app.appid),
                     "quarantine": result["quarantine"] if result["removed"] else None,
                 }
             except InstallError as err:
