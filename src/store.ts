@@ -4,7 +4,7 @@
 import { Router } from "@decky/ui";
 import { toaster } from "@decky/api";
 import { useEffect, useState } from "react";
-import { GameSummary, Overview } from "./backend";
+import { GameSummary, NewsItems, Overview } from "./backend";
 
 export const TITLE = "HDRDeck";
 export const PAGE_ROUTE = "/hdrdeck";
@@ -53,6 +53,8 @@ export interface ProgressEvent {
 export const running = signal(false);
 /** The page that started the running action ("games", "updates", "reset"), so only it shows the progress. */
 export const progressOrigin = signal<string | null>(null);
+/** New mods, mod updates and broken installs (see news.ts); null until the first check. */
+export const newsSignal = signal<NewsItems | null>(null);
 export const overviewSignal = signal<Overview | null>(null);
 export const gamesSignal = signal<GameSummary[] | null>(null);
 /** The game list is being (re)scanned. */

@@ -147,6 +147,18 @@ class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(read(self.path("nvngx_dlss.dll")), b"dlss from a game update")
         self.assertEqual((await self.plugin.get_overview())["backups"]["files"], 1)  # the older copy stays in the backups
 
+    async def test_repair_after_a_game_update_keeps_the_new_game_file(self):
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        ours = read(self.path("nvngx_dlss.dll"))
+        write(self.path("nvngx_dlss.dll"), b"dlss from a game update")
+        self.assertEqual((await self.plugin.check_news())["broken"][0]["issues"], ["Replaced: nvngx_dlss.dll."])
+        result = await self.plugin.update_all([MAFIA])
+        self.assertEqual([(r["ok"], r["up_to_date"]) for r in result["results"]], [(True, False)])
+        self.assertEqual(read(self.path("nvngx_dlss.dll")), ours)
+        self.assertEqual((await self.plugin.check_news())["broken"], [])
+        self.assertTrue((await self.plugin.uninstall(MAFIA))["ok"])
+        self.assertEqual(read(self.path("nvngx_dlss.dll")), b"dlss from a game update")
+
     async def test_deleting_conflicts_keeps_replaced_game_files(self):
         write(self.path("dxgi.dll"), build_pe(True, dll=True, marker=b"crosire manual"))
         result = await self.plugin.install(MAFIA, True, None, True)

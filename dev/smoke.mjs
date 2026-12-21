@@ -584,6 +584,22 @@ try {
   await pageButton("0.4.0-build.7 available").waitFor();
   check(true, "the update check answers on its button");
 
+  step = "repair";
+  await openFullPage("games");
+  const eldenRec = (await state()).installs[ELDEN];
+  const eldenDll = path.join(eldenRec.target_dir, eldenRec.reshade.file);
+  // Uninstall puts this newer file back, and Reset all then leaves it alone.
+  writeFileSync(eldenDll, "some other mod, a file from a game update");
+  await openFullPage("updates");
+  await fullPage.getByText(`Replaced: ${eldenRec.reshade.file}.`).waitFor();
+  check(true, "a file replaced by a game update shows on the Updates page");
+  await shot("5-updates-news");
+  await pageButton("Repair").click();
+  await pageButton("Repaired 1 game").waitFor();
+  check(!readFileSync(eldenDll).includes("a file from a game update"), "Repair installs the file again");
+  await fullPage.getByText("Needs repair").waitFor({ state: "detached" });
+  check(true, "a repaired install leaves the list");
+
   step = "uninstall several";
   await openFullPage("reset");
   await pageButton("Choose…").click();

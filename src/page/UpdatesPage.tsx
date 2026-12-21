@@ -1,7 +1,9 @@
 import { ButtonItem, DialogBody, Field } from "@decky/ui";
-import { BUTTON, checkForUpdates, copyInstallUrl, downloadReshade, refreshModList, updateAllGames } from "../actions";
+import { useEffect } from "react";
+import { BUTTON, checkForUpdates, copyInstallUrl, downloadReshade, refreshModList, updateGames } from "../actions";
 import { Section } from "../layout";
-import { ago, plural, useButtonText } from "../store";
+import { clearNews, loadNews } from "../news";
+import { ago, newsSignal, plural, useButtonText, useSignal } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows } from "./common";
 
@@ -16,7 +18,14 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
     refresh: useButtonText(BUTTON.refresh),
     check: useButtonText(BUTTON.checkUpdates),
     copy: useButtonText(BUTTON.copyUrl),
+    updateNews: useButtonText(BUTTON.updateNews),
+    repair: useButtonText(BUTTON.repair),
   };
+  const news = useSignal(newsSignal);
+  const { broken = [], mod_updates: updates = [], new_mods: newMods = [] } = news ?? {};
+  useEffect(() => {
+    loadNews();
+  }, []);
   const pluginStatus = pluginUpdate?.latest
     ? pluginUpdate.update_available
       ? `Version ${pluginUpdate.latest} is available. Install it in Decky's settings: Developer, Install Plugin from URL.`
@@ -28,6 +37,50 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
   return (
     <DialogBody>
       <StatusRows deck={deck} page="updates" />
+      {(broken.length > 0 || text.repair) && (
+        <Section title="Needs repair">
+          {broken.map((g) => (
+            <Field key={g.appid} focusable label={g.name} description={g.issues.join(" ")} />
+          ))}
+          <ButtonItem
+            layout="inline"
+            label="Repair installs"
+            description="A game update or Steam's file check changed these. Repair installs the missing files again; replaced files go to the backups."
+            disabled={deck.locked || !broken.length}
+            onClick={() => updateGames(broken.map((g) => g.appid), BUTTON.repair)}
+          >
+            {text.repair ?? "Repair"}
+          </ButtonItem>
+        </Section>
+      )}
+      {(updates.length > 0 || text.updateNews) && (
+        <Section title="Mod updates">
+          <ButtonItem
+            layout="inline"
+            label="Newer mods available"
+            description={updates.map((g) => g.name).join(", ")}
+            disabled={deck.locked || !updates.length}
+            onClick={() => updateGames(updates.map((g) => g.appid), BUTTON.updateNews)}
+          >
+            {text.updateNews ?? "Update"}
+          </ButtonItem>
+        </Section>
+      )}
+      {newMods.length > 0 && (
+        <Section title="New mods">
+          {newMods.map((g) => (
+            <Field key={g.appid} focusable label={g.name} description={g.mod ?? undefined} />
+          ))}
+          <ButtonItem
+            layout="inline"
+            label="Clear this list"
+            description="These games had no HDR mod before. Install from the game's page or with Install on several games."
+            onClick={clearNews}
+          >
+            Clear
+          </ButtonItem>
+        </Section>
+      )}
       <Section title="ReShade">
         <Field focusable label="ReShade" description={latestReshade ? `Latest version: ${latestReshade}` : undefined}>
           {cachedReshade ?? "Not downloaded"}
@@ -49,7 +102,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
             label="Update all installed games"
             description={`The newest ReShade, RenoDX and Luma mods for ${plural(installed, "game")}`}
             disabled={deck.locked}
-            onClick={updateAllGames}
+            onClick={() => updateGames()}
           >
             {text.updateAll ?? "Update all"}
           </ButtonItem>

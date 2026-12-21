@@ -60,6 +60,21 @@ def _ini_value(path: str, section: str, key: str) -> Optional[str]:
         return None
 
 
+# Files of a mod that nothing rewrites while playing (its settings files may change).
+BINARY_EXTENSIONS = (".dll", ".exe", ".asi", ".addon", ".addon32", ".addon64")
+
+
+def _replaced_luma_files(target: str, luma_rec: Dict[str, Any]) -> List[str]:
+    """Binaries of a Luma mod that are not the installed ones any more."""
+    out = []
+    for entry in luma_rec.get("files") or []:
+        path = os.path.join(target, entry["rel"])
+        if (entry.get("sha256") and entry["rel"].lower().endswith(BINARY_EXTENSIONS)
+                and os.path.isfile(path) and _sha256(path) != entry["sha256"]):
+            out.append(entry["rel"])
+    return out
+
+
 def _sha256(path: str) -> Optional[str]:
     try:
         return sha256_file(path)
@@ -157,6 +172,32 @@ class Installer:
             "problems": self._problems(rec),
         }
 
+    def health(self, appid: int) -> List[str]:
+        """What broke the install since it was made, in words; empty when it is fine.
+
+        Besides missing files this compares the installed files with what was
+        installed: a game update or Steam's file check can put a game file back
+        over a Luma mod's file, and a game may ship a DLL under ReShade's name.
+        """
+        rec = self.record(appid)
+        if not rec or not os.path.isdir(rec["target_dir"]):
+            return []
+        status = self.status(appid)
+        issues = []
+        if status.get("missing_files"):
+            issues.append(f"Missing: {', '.join(status['missing_files'])}.")
+        target = rec["target_dir"]
+        changed = []
+        for part in (rec.get("reshade") or {}, rec.get("addon") or {}):
+            if part.get("file") and part.get("sha256"):
+                path = find_case_insensitive(target, part["file"])
+                if path and os.path.isfile(path) and _sha256(path) != part["sha256"]:
+                    changed.append(part["file"])
+        changed += [rel for rel in _replaced_luma_files(target, rec.get("luma") or {}) if rel not in changed]
+        if changed:
+            issues.append(f"Replaced: {', '.join(changed)}.")
+        return issues + list(status.get("problems") or [])
+
     def _problems(self, rec: Dict[str, Any]) -> List[str]:
         """Things that changed in the game folder since the install; "Update" fixes each."""
         target = rec["target_dir"]
@@ -243,7 +284,8 @@ class Installer:
             await progress(f"Downloading {name}…", None)
         try:
             download = await self.http.download(url, dest, progress=on_chunk, max_bytes=512 * 1024 * 1024)
-            self._remote[url] = download.remote
+            # The real size: Content-Length is missing or the compressed size on some hosts.
+            self._remote[url] = {**download.remote, "size": str(download.size)}
         except HttpError as err:
             if err.status == 404 and what == "the Luma mod":
                 raise InstallError(
@@ -330,6 +372,9 @@ class Installer:
                 current = find_case_insensitive(target, rec_part["file"])
                 if not current or not os.path.isfile(current) or sha256_file(current) != rec_part["sha256"]:
                     return False
+        # Luma's files too (Steam's file check puts game files back over them).
+        if _replaced_luma_files(target, old.get("luma") or {}):
+            return False
         status = self.status(appid)
         return not status.get("missing_files") and not status.get("problems")
 
@@ -477,9 +522,9 @@ class Installer:
         if opts.only_if_newer and old and self._up_to_date(game.appid, old, opts, target, dll_name, loader, version, addon_source, pkg):
             if addon_url and addon_source:
                 self._remove(addon_source)
-                # Installs from older versions have no server info yet; keep it: the next update can ask the server instead.
+                # The same file, maybe with a new date: the next update can ask the server instead of downloading.
                 rec_addon = (self.state.get(str(game.appid)) or {}).get("addon")
-                if rec_addon is not None and self._remote.get(addon_url) and not rec_addon.get("remote"):
+                if rec_addon is not None and self._remote.get(addon_url):
                     rec_addon["remote"] = self._remote[addon_url]
                     self._save()
             if pkg:
