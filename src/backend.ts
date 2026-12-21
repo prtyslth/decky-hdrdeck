@@ -61,6 +61,12 @@ export interface GameSummary {
   addon_kind: string | null;
   /** Mod tools found in the game that HDRDeck did not install (e.g. "OptiScaler", "RenoDX", "Luma"). */
   other_mods: string[];
+  /** The matched mod's title, when there is one. */
+  mod_title: string | null;
+  /** Anti-cheat found in the game folder, e.g. "Easy Anti-Cheat". */
+  anticheat: string[];
+  /** ReShade can be installed (its API is supported and nothing blocks the mod). */
+  can_install: boolean;
 }
 
 /** A file or folder of a mod tool in the game, relative to the game folder. */

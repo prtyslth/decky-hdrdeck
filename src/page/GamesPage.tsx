@@ -1,5 +1,7 @@
 import { ButtonItem, DialogBody, Field, Focusable, ToggleField } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
+import { installSeveral } from "../actions";
+import { bulkCandidates } from "../BulkInstallModal";
 import { closeSections } from "../Collapsible";
 import { FaChevronRight } from "react-icons/fa";
 import { GameSummary } from "../backend";
@@ -8,7 +10,7 @@ import { GameIcon } from "../GameIcon";
 import { Section } from "../layout";
 import { Progress } from "../Progress";
 import { onGameChanged } from "../QuickAccess";
-import { gameStatus, groupGames, hasMod, runningAppId } from "../store";
+import { gameStatus, groupGames, hasMod, plural, runningAppId } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows, pageState } from "./common";
 
@@ -93,6 +95,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
   }
 
   const visible = (games ?? []).filter((g) => !filterMods || hasMod(g));
+  const bulkCount = bulkCandidates(games ?? []).length;
   const running = visible.find((g) => g.appid === runningAppId());
   const row = (g: GameSummary) => (
     <Field
@@ -115,6 +118,17 @@ export function GamesPage({ deck }: { deck: Deck }) {
     <>
       <StatusRows deck={deck} page="games" lastAction={false} />
       <Section>
+        {bulkCount > 0 && (
+          <ButtonItem
+            layout="inline"
+            label="Install on several games"
+            description={`${plural(bulkCount, "game")} without HDRDeck ${bulkCount === 1 ? "has" : "have"} a mod. Pick them from a checklist; games with anti-cheat or other mods are not ticked.`}
+            disabled={deck.locked || !settings}
+            onClick={() => installSeveral(games ?? [], !!settings?.manage_launch_options)}
+          >
+            Choose…
+          </ButtonItem>
+        )}
         <ToggleField
           label="Only games with an HDR mod"
           description="Games with mods installed stay in the list"

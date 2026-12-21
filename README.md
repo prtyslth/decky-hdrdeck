@@ -43,13 +43,15 @@ Every push to `main` builds, tests and publishes a new release automatically (`.
 ## Use
 
 1. Open the Quick Access Menu (`…` button) → **HDRDeck**.
-2. Pick a game. A game that's running is selected automatically. The list is grouped into *Installed by HDRDeck*, *Other mods installed*, *HDR mod available* (RenoDX or Luma) and *Other games*.
+2. Press **Select a game** and pick one. A game that's running is selected automatically. The list is grouped into *Installed by HDRDeck*, *Other mods installed*, *HDR mod available* (RenoDX or Luma) and *Other games*.
 3. Press **Install ReShade and RenoDX** (or **Install ReShade and Luma**), then start the game.
 4. Open the overlay: hold **L1 + R1** and press **☰** (the Menu button right of the screen), or press the **Home** key. The mod's settings are in the *Add-ons* tab. ReShade doesn't hide the controller from the game, so the game still reacts to the buttons while the menu is open: pause it first. If that gets in the way, turn **Open ReShade with the controller** off on the **Settings** page and bind Home to a back button in the game's Steam Input layout (Keyboard → Home).
 
-The Quick Access panel only holds the selected game. The gear next to the panel's title (or **All games and settings** at the bottom) opens HDRDeck as a full screen, with these pages:
+The Quick Access panel only holds the selected game: its icon and name as a header, one main button (Install or Update), and the rarer actions (Install ReShade only, add or remove the mod, Uninstall) under **Advanced options**. *Details* are on the full page. Games with anti-cheat say so in every list.
 
-- **Games**: every game in groups, with the running game on top. Select a game for the same controls as in the panel; **B** goes back to the list.
+The gear next to the panel's title opens HDRDeck as a full screen, with these pages:
+
+- **Games**: every game in groups, with the running game on top. Select a game for the same controls as in the panel; **B** goes back to the list. **Install on several games** opens a checklist of the games that have a mod but no HDRDeck install yet. Only the safe ones are ticked: games with other mods or a generic engine mod are listed under *Check first*, and games with anti-cheat under *Anti-cheat: ban risk*, which need a second confirmation.
 - **Updates**: ReShade, the RenoDX and Luma mod lists and HDRDeck itself, and **Update all** for every installed game.
 - **Settings**: launch options, RHI's game fixes, the controller shortcut and which games are listed.
 - **Other plugins**: which of your HDRDeck games MAKO, lsfg-vk or Decky Framegen get in the way of, and what HDRDeck checks for.

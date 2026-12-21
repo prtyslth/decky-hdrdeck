@@ -334,6 +334,10 @@ class Plugin:
             "addon_installed": bool(rec.get("addon")),
             "addon_kind": (rec.get("addon") or {}).get("kind"),
             "other_mods": cleanup.tools(cleanup.ModFile(**m) for m in self._other_mods(app, scan)),
+            "mod_title": ctx.match.title if ctx.match.kind != "none" else None,
+            "anticheat": list(scan.anticheat),
+            # ReShade can go in (a DLL name for its API, nothing blocking the mod).
+            "can_install": bool(scan.dll_name) and not ctx.blocked,
         }
 
     # ------------------------------------------------------------ lifecycle

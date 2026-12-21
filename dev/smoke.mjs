@@ -42,9 +42,10 @@ page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
 page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.text()}`));
 
 const qam = page.locator("#qam");
-const section = (title) => qam.locator(`section[data-section="${title}"]`);
+// The panel shows one game, under its header (no section title): its "section" is the panel.
+const section = (title) => (["Game", "HDRDeck"].includes(title) ? qam.locator(`section[data-section="${title}"]`) : qam);
 // The panel's game choice: a button that opens the list of games in a dialog.
-const gamePicker = qam.locator(".item", { has: page.locator("label", { hasText: /^\d+ games?$/ }) }).locator("button");
+const gamePicker = qam.getByRole("button", { name: /^(Select a game|Change game)$/ });
 const pickerModal = page.locator(".modal", { hasText: "Select a game" });
 const pickerRows = () => pickerModal.locator(".field").evaluateAll((rows) => rows.map((r) => ({
   name: r.querySelector("label").textContent,
@@ -68,7 +69,7 @@ const showQam = async () => {
   if (!(await qam.count())) await page.locator("#toggle-qam").click();
   await qam.waitFor();
 };
-const openFullPage = async (tab, via = "All games and settings") => {
+const openFullPage = async (tab, via = "gear") => {
   if (!(await fullPage.count())) {
     await showQam();
     if (via === "gear") await qam.locator(".titlebar button").click();
@@ -115,6 +116,23 @@ const setOpen = async (label, open) => {
   if (isOpen !== open) await expander(label).click();
   await qam.locator(visible).first().waitFor({ state: open ? "visible" : "detached" });
 };
+// The panel opens rarer buttons under Advanced options.
+const advanced = async (name) => {
+  await setOpen("Advanced options", true);
+  return button(name);
+};
+// Details are only on the full page: opens the game there and returns the page's text.
+const detailsOnPage = async (name) => {
+  await openFullPage("games");
+  await fullPage.locator('[data-page="games"] .field').filter({ has: page.getByText(name, { exact: true }) }).first().click();
+  await fullPage.locator('[data-field="Details"][role="button"]').click();
+  await fullPage.locator('[data-field="Game folder"]').waitFor();
+  const text = await fullPage.innerText();
+  await fullPage.getByRole("button", { name: "Back to all games", exact: true }).click();
+  await page.locator("#close-page").click();
+  await showQam();
+  return text;
+};
 const state = async () => (await fetch(`${base}/state`)).json();
 // Waits for something outside the page (a file the backend writes).
 const eventually = async (fn, message) => {
@@ -155,7 +173,9 @@ try {
   await shot("1-open");
   // B in the game list closes only the dialog.
   await openPicker();
-  check(await pickerModal.locator(".field").first().evaluate((e) => e.contains(document.activeElement) || e === document.activeElement), "the game list takes the focus when it opens");
+  check(await pickerModal.evaluate((e) => e.contains(document.activeElement)), "the game list takes the focus when it opens");
+  check((await pickerModal.locator(".toggle", { hasText: "Only games with an HDR mod" }).count()) === 1, "the HDR-mod filter is in the game list, not in the panel");
+  check(!(await qam.locator(".toggle", { hasText: "Only games with an HDR mod" }).count()), "so the panel has one row less");
   await page.keyboard.press("Escape");
   await pickerModal.waitFor({ state: "detached" });
   check((await qam.count()) === 1, "B in the game list closes only the list, not HDRDeck");
@@ -170,7 +190,7 @@ try {
   await selectGame("ELDEN RING");
   await gamePicker.click();
   check((await pickerModal.count()) === 0, "the game list does not open again right after a pick");
-  check((await gamePicker.innerText()) === "ELDEN RING", "the button shows the picked game");
+  check((await gamePicker.innerText()) === "Change game" && (await qam.locator('[data-field="ELDEN RING"] .icon img').count()) === 1, "the panel shows the picked game with its icon as a header");
   await page.waitForTimeout(700);
   await gamePicker.click();
   await pickerModal.waitFor();
@@ -181,17 +201,22 @@ try {
   let text = await section("ELDEN RING").innerText();
   check(text.includes("RenoDX mod") && text.includes("ELDEN RING") && !/[✅🚧⚠★]/u.test(text), "matched mod is shown, without symbols");
   check(text.includes("Will be installed as dxgi.dll") && !text.includes("DX12, 64-bit"), "DLL name is shown, details are collapsed");
-  await setOpen("Details", true);
-  check((await section("ELDEN RING").innerText()).includes("DX12, 64-bit"), "detected API and bitness are in Details");
-  await setOpen("Details", false);
-  check(text.indexOf("Anti-cheat: Easy Anti-Cheat") >= 0 && text.indexOf("Anti-cheat: Easy Anti-Cheat") < text.indexOf("RenoDX mod"), "the anti-cheat warning is the first thing in the game");
+  check(!(await expander("Details").count()), "the panel has no Details: they are on the full page");
+  check(!(await button("Install ReShade only").count()), "the panel has one main button: Install ReShade only is under Advanced options");
+  check(!(await qam.getByText("All games and settings").count()), "no button for the full page: the gear opens it");
+  check((await detailsOnPage("ELDEN RING")).includes("DX12, 64-bit"), "detected API and bitness are in the full page's Details");
+  check(text.includes("Anti-cheat, ban risk online"), "the game's header warns about anti-cheat");
+  const gameBody = text.slice(text.indexOf("Change game"));
+  check(gameBody.indexOf("Anti-cheat: Easy Anti-Cheat") >= 0 && gameBody.indexOf("Anti-cheat: Easy Anti-Cheat") < gameBody.indexOf("RenoDX mod"), "the anti-cheat warning is the first thing in the game");
 
   step = "install";
   await button("Install ReShade and RenoDX").click();
   await confirmModal("Existing files found", "Move to backup");
   await confirmModal("Anti-cheat detected", "Install anyway");
   await qam.locator(".progress").first().waitFor();
-  check(await button("Install ReShade only").isDisabled(), "buttons are locked while installing");
+  const pressedButton = qam.locator(".item", { has: page.locator(".description .progress") }).locator("button");
+  await pressedButton.waitFor();
+  check(await pressedButton.isDisabled(), "buttons are locked while installing");
   const panelBox = await qam.boundingBox();
   const barBox = await qam.locator(".progress").first().boundingBox();
   check(barBox.x + barBox.width <= panelBox.x + panelBox.width, "progress bar stays inside the panel");
@@ -206,7 +231,7 @@ try {
   check(pressedText !== "Install ReShade and RenoDX" && !pressedText.startsWith("ELDEN RING"), `the install button shows the progress ("${pressedText}")`);
   await shot("2-installing");
   await waitToast("ELDEN RING: ReShade 6.6.2 as dxgi.dll + renodx-");
-  await button("Uninstall").waitFor();
+  await button("Update").waitFor();
   check(((await launchOptions())[ELDEN] ?? "") === "", "no launch options for dxgi.dll: Proton loads it by itself");
   text = await section("ELDEN RING").innerText();
   check(text.includes("6.6.2") && text.includes("Installed as dxgi.dll") && !text.includes("Launch options missing"), "installed state is shown");
@@ -346,9 +371,9 @@ try {
   await qam.locator(".progress").first().waitFor();
   await shot("4-reopened");
   await waitToast("Lies of P: ReShade 6.6.2 as dxgi.dll + renodx-ue-extended.addon64");
-  await button("Uninstall").waitFor();
+  await button("Update").waitFor();
   check(!(await section("Lies of P").innerText()).includes("Launch options missing"), "install finished although the menu was closed");
-  check(!(await button("Uninstall").isDisabled()), "buttons unlock when the install is done");
+  check(!(await button("Update").isDisabled()), "buttons unlock when the install is done");
   text = await section("Lies of P").innerText();
   check(text.includes("Turn HDR off in the game's display settings"), "the in-game HDR setting the mod needs is shown");
   const hdrSelect = qam.locator('[data-dropdown="In-game HDR"] select');
@@ -367,20 +392,19 @@ try {
   check(text.includes("Will be installed as ReShade64.dll, loaded by HelixSR Scaler"), "HelixSR Scaler is detected and will load ReShade");
   check(text.includes("Other mods in this game") && text.includes("HelixSR"), "other mods are listed");
   check(/HelixSR: [^ ;]+\.[a-z]+/i.test(text), `the other-mods row names the files it found (${text.match(/HelixSR: [^\n]*/)?.[0]})`);
-  await setOpen("Details", true);
-  check((await section("Cyberpunk 2077").innerText()).includes("Insert opens its menu, L1 + R1 + ☰ (or Home) opens ReShade"), "hotkeys of both menus are explained");
-  check((await section("Cyberpunk 2077").innerText()).includes("found by"), "details say why each mod file was detected");
-  await setOpen("Details", false);
+  const cpDetails = await detailsOnPage("Cyberpunk 2077");
+  check(cpDetails.includes("Insert opens its menu, L1 + R1 + ☰ (or Home) opens ReShade"), "hotkeys of both menus are explained");
+  check(/found by|listed in/.test(cpDetails), "details say why each mod file was detected");
   await button("Install ReShade and RenoDX").click(); // no "existing DLL" dialog: HelixSR's dxgi.dll stays
   await waitToast("Cyberpunk 2077: ReShade 6.6.2 as ReShade64.dll + renodx-");
-  await button("Uninstall").waitFor();
+  await button("Update").waitFor();
   const cpDir = path.join((await state()).home, ".local/share/Steam/steamapps/common/Cyberpunk 2077/bin/x64");
   check(readFileSync(path.join(cpDir, "dxgi.dll")).includes("HelixSR Scaler"), "HelixSR's dxgi.dll is untouched");
   check(readFileSync(path.join(cpDir, "OptiScaler.ini"), "utf8").includes("LoadReshade=true"), "OptiScaler.ini loads ReShade");
   check(((await launchOptions())[CP] ?? "") === "", "no launch option is needed for HelixSR as dxgi.dll");
   check(!(await section("Cyberpunk 2077").innerText()).includes("Launch options missing"), "launch options count as fine");
   await shot("6-helixsr");
-  await button("Uninstall").click();
+  await (await advanced("Uninstall")).click();
   await confirmModal("Uninstall", "Uninstall");
   await waitToast("Removed ReShade64.dll");
   check(readFileSync(path.join(cpDir, "OptiScaler.ini"), "utf8").includes("LoadReshade=auto"), "uninstall puts OptiScaler.ini back");
@@ -454,19 +478,18 @@ try {
   check(text.includes("The build that comes with the Luma mod. Will be installed as dxgi.dll"), "the ReShade row says Luma brings its own build");
   await button("Install ReShade and Luma").click();
   await waitToast("Mafia III: Definitive Edition: Luma's ReShade 6.8.0 as dxgi.dll + Luma-Mafia III.addon");
-  await button("Remove Luma mod").waitFor();
+  await button("Update").waitFor();
+  check((await (await advanced("Remove Luma mod")).count()) === 1, "removing the mod is under Advanced options");
   check((await toasts()).includes("Installed: ReShade 6.8.0 + Luma"), "the toast names Luma");
   text = await section("Mafia III: Definitive Edition").innerText();
   check(text.includes("Replaced the game's nvngx_dlss.dll"), "the outcome names the game file the mod replaced");
   check(!text.includes("A newer ReShade is available"), "no ReShade update is offered for the mod's own build");
   const mafiaDir = path.join((await state()).home, ".local/share/Steam/steamapps/common/Mafia III");
   check(existsSync(path.join(mafiaDir, "Luma/Mafia III")) && readFileSync(path.join(mafiaDir, "nvngx_dlss.dll"), "utf8") === "Luma's DLSS", "the mod's folder and files are in the game");
-  await setOpen("Details", true);
-  check((await section("Mafia III: Definitive Edition").innerText()).includes("Replaced game files"), "Details list the replaced game files");
-  await setOpen("Details", false);
+  check((await detailsOnPage("Mafia III: Definitive Edition")).includes("Replaced game files"), "Details list the replaced game files");
   check(((await launchOptions())[MAFIA] ?? "") === "", "no launch options for dxgi.dll");
   await shot("9-luma");
-  await button("Uninstall").click();
+  await (await advanced("Uninstall")).click();
   await confirmModal("Uninstall", "Uninstall");
   await waitToast("restored nvngx_dlss.dll");
   check(readFileSync(path.join(mafiaDir, "nvngx_dlss.dll"), "utf8") === "the game's own DLSS", "uninstall puts the game's own file back");
@@ -484,7 +507,7 @@ try {
   await selectGame("Alice: Madness Returns");
   await section("Alice: Madness Returns").getByText("Decky Framegen and ReShade clash", { exact: true }).waitFor();
   check(true, "Decky Framegen in the launch options is spotted");
-  await button("Install ReShade only").click();
+  await (await advanced("Install ReShade only")).click();
   await waitToast("cannot load ReShade in 32-bit games");
   const aliceDir = path.join(home, ".local/share/Steam/steamapps/common/Alice Madness Returns/Binaries/Win32");
   check(!existsSync(path.join(aliceDir, "d3d9.dll")), "ReShade does not go where Decky Framegen would replace it");
@@ -513,7 +536,7 @@ try {
 
   step = "uninstall";
   await selectGame("ELDEN RING");
-  await button("Uninstall").click();
+  await (await advanced("Uninstall")).click();
   await confirmModal("Uninstall", "Uninstall");
   await waitToast("restored dxgi.dll");
   await button("Install ReShade and RenoDX").waitFor();
@@ -521,6 +544,30 @@ try {
   check(readFileSync(path.join(gameDir, "dxgi.dll")).includes("some other mod"), "the original dxgi.dll is back");
   check(!existsSync(path.join(gameDir, "ReShade.ini")), "plugin files are gone");
   await shot("5-uninstalled");
+
+  step = "install on several games";
+  await openFullPage("games");
+  await fullPage.locator('[data-page="games"]').getByText("Install on several games").waitFor();
+  await pageButton("Choose…").click();
+  const bulk = page.locator(".modal", { hasText: "Install HDR mods" });
+  await bulk.waitFor();
+  const bulkSections = await bulk.locator(".dialog-section").evaluateAll((els) => els.map((e) => e.dataset.section));
+  check(bulkSections.some((t) => /^Anti-cheat: ban risk/.test(t)), `games with anti-cheat are listed apart (${bulkSections.join(" | ")})`);
+  const bulkToggle = (name) => bulk.locator(".toggle", { hasText: name }).first().locator("input");
+  check(!(await bulkToggle("ELDEN RING").isChecked()), "a game with anti-cheat is not ticked");
+  check(await bulkToggle("Mafia III: Definitive Edition").isChecked(), "a game with its own mod and nothing in the way is ticked");
+  check(!(await bulk.locator(".toggle", { hasText: "Lies of P" }).count()), "games with HDRDeck already are not listed");
+  await bulk.getByRole("button", { name: "Select none", exact: true }).click();
+  check((await bulk.innerText()).includes("Tick at least one game."), "the dialog says why Install is off");
+  await bulkToggle("ELDEN RING").click();
+  check((await bulk.innerText()).includes("Will install in 1 game. 1 of them has anti-cheat."), "the summary repeats the anti-cheat risk");
+  await bulk.getByRole("button", { name: "Install in 1 game", exact: true }).click();
+  await confirmModal("Anti-cheat: ban risk", "Install anyway");
+  check(true, "anti-cheat games need a second, explicit yes");
+  await waitToast("Installed in 1 game");
+  check(!!(await state()).installs[ELDEN], "the ticked game is installed");
+  await page.locator("#close-page").click();
+  await showQam();
 
   step = "update all";
   await openFullPage("updates");
@@ -552,7 +599,7 @@ try {
   await pageButton("Reset…").click();
   await resetDialog.waitFor();
   check((await resetDialog.locator(".toggle", { hasText: "Lies of P" }).locator("input").isChecked()), "games with mods are preselected");
-  check((await resetDialog.locator(".toggle", { hasText: "ELDEN RING" }).count()) === 0, "without Steam settings only games with mods are listed");
+  check((await resetDialog.locator(".toggle", { hasText: "DOOM Eternal" }).count()) === 0, "without Steam settings only games with mods are listed");
   const sections = await resetDialog.locator(".dialog-section").evaluateAll((els) => els.map((e) => e.dataset.section));
   check(sections[0] === "1. What to reset" && /^2\. Games \(\d+ of \d+ selected\)$/.test(sections[1] ?? ""), `the dialog separates what is reset from the games (${sections.join(" | ")})`);
   await dialogToggle("Clear launch options", true);

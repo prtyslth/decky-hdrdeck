@@ -1,19 +1,35 @@
-// The Quick Access panel: the current game, and a way to the full-screen page.
-import { ButtonItem, Field, Navigation, ToggleField } from "@decky/ui";
-import { useEffect, useMemo, useState } from "react";
+// The Quick Access panel: the current game. The gear in its header opens the full-screen page.
+import { ButtonItem, Field, Navigation } from "@decky/ui";
+import { useEffect, useState } from "react";
 import { BUTTON, copyInstallUrl } from "./actions";
 import { closeSections } from "./Collapsible";
 import { GameDetail } from "./GameDetail";
+import { GameIcon } from "./GameIcon";
 import { GamePicker } from "./GamePicker";
 import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
-import { PAGE_ROUTE, bumpData, hasMod, runningAppId, useButtonText } from "./store";
+import { PAGE_ROUTE, bumpData, gameStatus, runningAppId, useButtonText } from "./store";
 import { loadGames, loadOverview, useDeck } from "./useDeck";
 
 // The panel is re-mounted every time it opens; remember what the user picked.
 let lastSelected: number | null = null;
 let lastAutoSelected: number | null = null;
-let onlyWithMods = false;
+/** How long the panel shows "Last action" after it changed. */
+const LAST_ACTION_MS = 60_000;
+let lastActionSeen: { text: string; at: number } | null = null;
+
+/** `value` while it is new (changed less than `ms` ago); remembered across panel re-mounts. */
+function useRecent(value: string | null, ms: number): string | null {
+  const [, rerender] = useState(0);
+  if (value && value !== lastActionSeen?.text) lastActionSeen = { text: value, at: Date.now() };
+  const left = value && lastActionSeen ? lastActionSeen.at + ms - Date.now() : 0;
+  useEffect(() => {
+    if (left <= 0) return;
+    const timer = setTimeout(() => rerender((n) => n + 1), left + 50);
+    return () => clearTimeout(timer);
+  }, [value, left > 0]);
+  return left > 0 ? value : null;
+}
 
 /** Opens the full-screen HDRDeck page (all games, updates, settings). */
 export function openPage() {
@@ -31,7 +47,6 @@ export function QuickAccess() {
   const deck = useDeck();
   const { overview, games } = deck;
   const [selected, setSelected] = useState<number | null>(lastSelected);
-  const [filterMods, setFilterMods] = useState(onlyWithMods);
   const copyText = useButtonText(BUTTON.copyUrl);
 
   const select = (appid: number | null) => {
@@ -53,7 +68,9 @@ export function QuickAccess() {
     }
   }, [games]);
 
-  const visible = useMemo(() => (games ?? []).filter((g) => !filterMods || hasMod(g)), [games, filterMods]);
+  const current = games?.find((g) => g.appid === selected) ?? null;
+  // "Last action" only right after something happened; the full page keeps it.
+  const recentAction = useRecent(deck.lastAction, LAST_ACTION_MS);
   const settings = overview?.settings;
   const pluginUpdate = overview?.plugin_update;
 
@@ -71,24 +88,19 @@ export function QuickAccess() {
           </Row>
         ) : (
           <>
+            {current && (
+              // The chosen game as a header: icon, name and what is installed.
+              <Row>
+                <Field
+                  label={current.name}
+                  icon={<GameIcon appid={current.appid} size={40} />}
+                  description={gameStatus(current)}
+                  bottomSeparator="none"
+                />
+              </Row>
+            )}
             <Row>
-              <GamePicker
-                label={`${visible.length} game${visible.length === 1 ? "" : "s"}`}
-                games={visible}
-                selected={selected}
-                onPick={select}
-              />
-            </Row>
-            <Row>
-              <ToggleField
-                label="Only games with an HDR mod"
-                description="Games with mods installed stay in the list"
-                checked={filterMods}
-                onChange={(v) => {
-                  onlyWithMods = v;
-                  setFilterMods(v);
-                }}
-              />
+              <GamePicker games={games} selected={selected} onPick={select} />
             </Row>
           </>
         )}
@@ -108,33 +120,30 @@ export function QuickAccess() {
         />
       )}
 
-      <Section title="HDRDeck">
-        {deck.lastAction && (
-          <Row>
-            <Field label="Last action" description={deck.lastAction} />
-          </Row>
-        )}
-        {pluginUpdate?.update_available && (
-          <>
+      {(recentAction || pluginUpdate?.update_available) && (
+        <Section title="HDRDeck">
+          {recentAction && (
             <Row>
-              <Field
-                label="HDRDeck update available"
-                description={`Version ${pluginUpdate.latest} is out (you have ${pluginUpdate.current}). Install it in Decky's settings: Developer, Install Plugin from URL.`}
-              />
+              <Field label="Last action" description={recentAction} />
             </Row>
-            <Row>
-              <ButtonItem layout="below" onClick={() => copyInstallUrl(pluginUpdate.install_url)}>
-                {copyText ?? "Copy install URL"}
-              </ButtonItem>
-            </Row>
-          </>
-        )}
-        <Row>
-          <ButtonItem layout="below" description="Every game, updates, settings, reset and help" onClick={openPage}>
-            All games and settings
-          </ButtonItem>
-        </Row>
-      </Section>
+          )}
+          {pluginUpdate?.update_available && (
+            <>
+              <Row>
+                <Field
+                  label="HDRDeck update available"
+                  description={`Version ${pluginUpdate.latest} is out (you have ${pluginUpdate.current}). Install it in Decky's settings: Developer, Install Plugin from URL.`}
+                />
+              </Row>
+              <Row>
+                <ButtonItem layout="below" onClick={() => copyInstallUrl(pluginUpdate.install_url)}>
+                  {copyText ?? "Copy install URL"}
+                </ButtonItem>
+              </Row>
+            </>
+          )}
+        </Section>
+      )}
     </>
   );
 }
