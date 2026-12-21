@@ -76,6 +76,10 @@ export function HdrDeckPage() {
           } else if (!onGamesPage()) {
             evt.stopPropagation();
             toGamesPage();
+          } else {
+            // Steam does not always go back by itself from a plugin's page (the sidebar keeps B).
+            evt.stopPropagation();
+            Navigation.NavigateBack();
           }
         }}
       >

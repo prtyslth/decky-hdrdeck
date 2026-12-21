@@ -9,7 +9,7 @@ import unittest
 
 from helpers import ROOT, FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer, write
 
-from hdrdeck import launchopts, pe
+from hdrdeck import launchopts, pe, renodx
 from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL
 from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME
 
@@ -70,6 +70,49 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
 
     def game_dir(self):
         return os.path.join(self.elden, "Game")
+
+    async def test_bulk_summary_installs_next_to_helixsr(self):
+        self.add_helixsr()
+        games = {g["name"]: g for g in await self.plugin.list_games()}
+        elden = games["ELDEN RING"]
+        self.assertEqual(elden["loader"], "HelixSR Scaler")
+        self.assertEqual(elden["will_move"], [])  # HelixSR's dxgi.dll stays; it loads ReShade64.dll
+        self.assertIn("HelixSR", elden["other_mods"][0])
+
+    async def test_bulk_summary_lists_files_an_install_moves(self):
+        write(os.path.join(self.game_dir(), "d3d12.dll"), build_pe(True, dll=True, marker=b"ReShade by crosire"))
+        elden = {g["name"]: g for g in await self.plugin.list_games()}["ELDEN RING"]
+        self.assertIsNone(elden["loader"])
+        self.assertEqual(elden["will_move"], [n for n in elden["will_move"] if n.lower() in ("d3d12.dll", "dxgi.dll")])
+
+    async def test_bulk_summary_has_the_notes_and_manual_downloads(self):
+        await self.plugin.list_games()
+        self.plugin.catalog._manifest_overrides = renodx.Overrides({
+            "gameNotes": {"ELDEN RING": {"notes": "Turn off the in-game HDR first."}},
+            "installWarnings": {"ELDEN RING": {"renodx": "Needs the latest patch."}},
+            "forceExternalOnly": {"Alice: Madness Returns": {"url": "https://www.nexusmods.com/alice"}},
+        })
+        games = {g["name"]: g for g in await self.plugin.list_games()}
+        self.assertIn("Needs the latest patch.", games["ELDEN RING"]["notes"])
+        self.assertTrue(any("Turn off the in-game HDR first." in n for n in games["ELDEN RING"]["notes"]))
+        alice = games["Alice: Madness Returns"]
+        self.assertFalse(alice["mod_downloadable"])
+        self.assertEqual(alice["mod_page"], "https://www.nexusmods.com/alice")
+        lies = games["Lies of P"]  # Unreal Engine Extended: the HDR setting to use
+        self.assertTrue(any(n.startswith("Turn HDR off") for n in lies["notes"]), lies["notes"])
+
+    async def test_update_all_reports_the_step(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        self.assertTrue((await self.plugin.install(19680))["ok"])
+        self.decky.events.clear()
+        await self.plugin.update_all()
+        messages = [a[0]["message"] for name, a in self.decky.events if name == "hdrdeck_progress"]
+        self.assertTrue(any(m.startswith("(1/2) ") for m in messages), messages)
+        self.assertTrue(any(m.startswith("(2/2) ") for m in messages), messages)
+        fractions = [a[0]["fraction"] for name, a in self.decky.events if name == "hdrdeck_progress"]
+        self.assertTrue(all(0 <= f <= 1 for f in fractions))
+        self.assertEqual(fractions, sorted(fractions))  # the bar never goes back
+        self.assertIsNone(self.plugin._batch)
 
     async def test_list_games(self):
         games = {g["name"]: g for g in await self.plugin.list_games()}

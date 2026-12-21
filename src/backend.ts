@@ -67,6 +67,14 @@ export interface GameSummary {
   anticheat: string[];
   /** ReShade can be installed (its API is supported and nothing blocks the mod). */
   can_install: boolean;
+  /** Not installed yet: the OptiScaler / HelixSR Scaler that loads ReShade (it stays). */
+  loader: string | null;
+  /** Not installed yet: files of other installs an install moves to the backups. */
+  will_move: string[];
+  /** Not installed yet: what the game page notes (mod notes, RHI's warnings, the HDR setting). */
+  notes: string[];
+  /** The mod's page when it has to be downloaded by hand. */
+  mod_page: string | null;
 }
 
 /** A file or folder of a mod tool in the game, relative to the game folder. */

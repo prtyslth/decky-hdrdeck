@@ -30,6 +30,29 @@ SKIP_DIRS = {
     "java", "easyanticheat", "easyanticheat_eos", "battleye", "reshade-shaders",
 }
 
+# Anti-cheat that leaves no file to find, by Steam app ID.
+KNOWN_ANTICHEAT = {
+    2483190: "Forza Horizon 6 anti-cheat",  # built in; bans for software running alongside the game
+}
+
+
+def anticheat_warning(names: List[str]) -> str:
+    return (
+        "Anti-cheat detected (" + ", ".join(names) + "). ReShade with add-on support can get you banned online "
+        "and is often blocked. Use in offline/single-player only."
+    )
+
+
+def add_known_anticheat(scan: "GameScan", appid: int) -> "GameScan":
+    """Adds anti-cheat known for this game that the folder scan cannot see."""
+    name = KNOWN_ANTICHEAT.get(int(appid))
+    if name and name not in scan.anticheat:
+        scan.warnings = [w for w in scan.warnings if not w.startswith("Anti-cheat detected")]
+        scan.anticheat = scan.anticheat + [name]
+        scan.warnings.append(anticheat_warning(scan.anticheat))
+    return scan
+
+
 ANTICHEAT_DIRS = {"easyanticheat": "Easy Anti-Cheat", "easyanticheat_eos": "Easy Anti-Cheat", "battleye": "BattlEye"}
 ANTICHEAT_FILES = {
     "start_protected_game.exe": "Easy Anti-Cheat",
@@ -531,9 +554,7 @@ def scan_game(
             "so ReShade would be installed on its own next to it."
         )
     if scan.anticheat:
-        scan.warnings.append(
-            "Anti-cheat detected (" + ", ".join(scan.anticheat) + "). ReShade with add-on support can get you banned online and is often blocked. Use in offline/single-player only."
-        )
+        scan.warnings.append(anticheat_warning(scan.anticheat))
     if scan.engine == "unreal-legacy":
         scan.warnings.append("Unreal Engine 3 game: the generic Unreal RenoDX mod does not support UE3.")
     return scan

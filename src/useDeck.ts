@@ -7,6 +7,7 @@ import {
   ProgressEvent,
   bumpData,
   dataVersion,
+  inBatch,
   gamesSignal,
   lastActionSignal,
   latestReshadeSignal,
@@ -107,7 +108,7 @@ function subscribeEvents() {
     // A bar never shows more than 100%, whatever the backend sends.
     progress: addEventListener<[ProgressEvent]>("hdrdeck_progress", (event) =>
       progressSignal.set(
-        typeof event.fraction === "number" ? { ...event, fraction: Math.min(1, Math.max(0, event.fraction)) } : event,
+        inBatch(typeof event.fraction === "number" ? { ...event, fraction: Math.min(1, Math.max(0, event.fraction)) } : event),
       ),
     ),
     // The backend refreshed the mod list in the background.

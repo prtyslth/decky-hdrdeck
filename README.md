@@ -6,7 +6,7 @@ It installs **ReShade with full add-on support** and the matching HDR mod per ga
 
 It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) for Windows, adapted for Proton.
 
-> **Single-player only.** ReShade with add-on support can be blocked by anti-cheat or get you banned in online games. The plugin warns you when it detects Easy Anti-Cheat or BattlEye.
+> **Single-player only.** ReShade with add-on support can be blocked by anti-cheat or get you banned in online games. The plugin warns you when it detects Easy Anti-Cheat, BattlEye or EA Javelin, and for games known to have anti-cheat without such files (Forza Horizon 6).
 
 ## What it does
 
@@ -51,7 +51,7 @@ The Quick Access panel only holds the selected game: its icon and name as a head
 
 The gear next to the panel's title opens HDRDeck as a full screen, with these pages:
 
-- **Games**: every game in groups, with the running game on top. Select a game for the same controls as in the panel; **B** goes back to the list. **Install on several games** opens a checklist of the games that have a mod but no HDRDeck install yet. Only the safe ones are ticked: games with other mods or a generic engine mod are listed under *Check first*, and games with anti-cheat under *Anti-cheat: ban risk*, which need a second confirmation.
+- **Games**: every game in groups, with the running game on top. Select a game for the same controls as in the panel; **B** goes back to the list. **Install on several games** opens a checklist of the games that have a mod but no HDRDeck install yet. Only the safe ones are ticked. Games where an install would move files of another ReShade or mod to a backup, and games with a generic engine mod, are listed under *Check first*. Games with anti-cheat are listed under *Anti-cheat: ban risk* and need a second confirmation. HDRDeck installs next to HelixSR and OptiScaler (they load ReShade), so those games stay ticked. Each game shows the notes from its page, and games whose mod has to be downloaded by hand are listed apart. Batch actions show their step, e.g. (2/7), and the overall progress.
 - **Updates**: ReShade, the RenoDX and Luma mod lists and HDRDeck itself, and **Update all** for every installed game.
 - **Settings**: launch options, RHI's game fixes, the controller shortcut and which games are listed.
 - **Other plugins**: which of your HDRDeck games MAKO, lsfg-vk or Decky Framegen get in the way of, and what HDRDeck checks for.
