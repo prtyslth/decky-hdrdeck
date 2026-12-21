@@ -24,7 +24,7 @@ import {
 } from "./backend";
 import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions } from "./launchOptions";
 import { Collapsible } from "./Collapsible";
-import { Row, Section } from "./layout";
+import { Row, Section, useSurface } from "./layout";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
 import { ResetGameModal } from "./ResetGameModal";
@@ -154,6 +154,8 @@ interface Props {
 }
 
 export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, refresh, onChanged }: Props) {
+  // In the Quick Access panel: one main button, the rarer ones under Advanced options, no Details.
+  const compact = useSurface() === "panel";
   const [detail, setDetailState] = useState<Detail | null>(cachedDetails.get(appid) ?? null);
   const [error, setError] = useState<string | null>(null);
   const setDetail = (d: Detail) => {
@@ -582,8 +584,73 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     </Row>
   );
 
+  const installMod = match.downloadable && !detail.blocked;
+  const installModButton = (
+    <Row>
+      <ButtonItem
+        layout="below"
+        disabled={locked || !detail.dll_name || !match.downloadable || !!detail.blocked}
+        onClick={() => doInstall(true)}
+        description={actionBar("install")}
+      >
+        {actionText("install", `Install ReShade and ${mod}`)}
+      </ButtonItem>
+    </Row>
+  );
+  const installOnlyButton = (
+    <Row>
+      <ButtonItem
+        layout="below"
+        disabled={locked || !detail.dll_name}
+        onClick={() => doInstall(false)}
+        description={actionBar("install-only")}
+      >
+        {actionText("install-only", "Install ReShade only")}
+      </ButtonItem>
+    </Row>
+  );
+  const modButtons = (
+    <>
+      {!status.addon_file && match.downloadable && (
+        <Row>
+          <ButtonItem
+            layout="below"
+            disabled={locked || !!detail.blocked}
+            onClick={async () => {
+              const conflicts = await confirmMoves(true);
+              if (conflicts) await run("Install", () => installAddonOnly(appid, null, conflicts === "delete"), "add-mod");
+            }}
+            description={actionBar("add-mod")}
+          >
+            {actionText("add-mod", `Add ${mod} mod`)}
+          </ButtonItem>
+        </Row>
+      )}
+      {status.addon_file && (
+        <Row>
+          <ButtonItem
+            layout="below"
+            disabled={locked}
+            onClick={() => run("Remove", () => removeAddon(appid), "remove-mod")}
+            description={actionBar("remove-mod")}
+          >
+            {actionText("remove-mod", `Remove ${modWord(status.addon_kind)} mod`)}
+          </ButtonItem>
+        </Row>
+      )}
+    </>
+  );
+  const uninstallButton = (
+    <Row>
+      <ButtonItem layout="below" disabled={locked} onClick={doUninstall} description={actionBar("uninstall")}>
+        {actionText("uninstall", "Uninstall")}
+      </ButtonItem>
+    </Row>
+  );
+
   return (
-    <Section title={truncate(detail.name, 40)}>
+    // The panel shows the game's name and icon in its header already.
+    <Section title={compact ? undefined : truncate(detail.name, 40)}>
       {scan.anticheat.length > 0 && (
         // First thing in the game, before any button: mods here can get the account banned.
         <Row>
@@ -687,30 +754,15 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         </Row>
       )}
 
-      {!status.installed && (
-        <>
-          <Row>
-            <ButtonItem
-              layout="below"
-              disabled={locked || !detail.dll_name || !match.downloadable || !!detail.blocked}
-              onClick={() => doInstall(true)}
-              description={actionBar("install")}
-            >
-              {actionText("install", `Install ReShade and ${mod}`)}
-            </ButtonItem>
-          </Row>
-          <Row>
-            <ButtonItem
-              layout="below"
-              disabled={locked || !detail.dll_name}
-              onClick={() => doInstall(false)}
-              description={actionBar("install-only")}
-            >
-              {actionText("install-only", "Install ReShade only")}
-            </ButtonItem>
-          </Row>
-        </>
-      )}
+      {!status.installed &&
+        (installMod ? (
+          <>
+            {installModButton}
+            {!compact && installOnlyButton}
+          </>
+        ) : (
+          installOnlyButton
+        ))}
       {status.installed && (
         <>
           <Row>
@@ -718,33 +770,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               {actionText("update", updateText ?? "Update")}
             </ButtonItem>
           </Row>
-          {!status.addon_file && match.downloadable && (
-            <Row>
-              <ButtonItem
-                layout="below"
-                disabled={locked || !!detail.blocked}
-                onClick={async () => {
-                  const conflicts = await confirmMoves(true);
-                  if (conflicts) await run("Install", () => installAddonOnly(appid, null, conflicts === "delete"), "add-mod");
-                }}
-                description={actionBar("add-mod")}
-              >
-                {actionText("add-mod", `Add ${mod} mod`)}
-              </ButtonItem>
-            </Row>
-          )}
-          {status.addon_file && (
-            <Row>
-              <ButtonItem
-                layout="below"
-                disabled={locked}
-                onClick={() => run("Remove", () => removeAddon(appid), "remove-mod")}
-                description={actionBar("remove-mod")}
-              >
-                {actionText("remove-mod", `Remove ${modWord(status.addon_kind)} mod`)}
-              </ButtonItem>
-            </Row>
-          )}
+          {!compact && modButtons}
           {(launchOk === false || fixText) && (
             <Row>
               <ButtonItem layout="below" disabled={locked || launchOk !== false} onClick={fixLaunchOptions}>
@@ -752,11 +778,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               </ButtonItem>
             </Row>
           )}
-          <Row>
-            <ButtonItem layout="below" disabled={locked} onClick={doUninstall} description={actionBar("uninstall")}>
-              {actionText("uninstall", "Uninstall")}
-            </ButtonItem>
-          </Row>
+          {!compact && uninstallButton}
         </>
       )}
       {(status.installed || otherTools.length > 0) && (
@@ -812,74 +834,78 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         </Row>
       )}
 
-      <Collapsible id="game-details" label="Details">
-        <Row>
-          <Field label="Graphics" description={scan.engine === "unknown" ? undefined : scan.engine_label}>
-            {`${scan.api_label}, ${bits}`}
-          </Field>
-        </Row>
-        {match.notes && (
+      {!compact && (
+        <Collapsible id="game-details" label="Details">
           <Row>
-            <Field label="Mod notes" description={truncate(match.notes)} />
+            <Field label="Graphics" description={scan.engine === "unknown" ? undefined : scan.engine_label}>
+              {`${scan.api_label}, ${bits}`}
+            </Field>
           </Row>
-        )}
-        {status.replaced?.length ? (
+          {match.notes && (
+            <Row>
+              <Field label="Mod notes" description={truncate(match.notes)} />
+            </Row>
+          )}
+          {status.replaced?.length ? (
+            <Row>
+              <Field
+                label="Replaced game files"
+                description={
+                  `${status.replaced.join(", ")}: replaced by the Luma mod's ${status.replaced.length === 1 ? "version" : "versions"}. ` +
+                  "The game's own files are kept as a backup and come back when you uninstall or remove the mod."
+                }
+              />
+            </Row>
+          ) : null}
+          {detail.loader && (
+            <Row>
+              <Field
+                label={detail.loader.label}
+                description={
+                  "Installed in this game and loads ReShade, so both work together. Insert opens its menu, " +
+                  (settings.reshade_gamepad ? "L1 + R1 + ☰ (or Home) opens ReShade." : "Home opens ReShade.")
+                }
+              />
+            </Row>
+          )}
+          {compatInfo.map((n) => (
+            <Row key={`c${n.id}`}>
+              <Field label={n.title} description={n.text} />
+            </Row>
+          ))}
+          {detail.other_mods.slice(0, MAX_FILE_ROWS).map((f) => (
+            <Row key={`m${f.rel}`}>
+              <Field
+                label={<BreakAnywhere text={truncate(`${f.rel}${f.is_dir ? "/" : ""}`, 60)} />}
+                description={[f.tool, f.reason && (/^(listed|named)\b/.test(f.reason) ? f.reason : `found by ${f.reason}`)].filter(Boolean).join(", ")}
+              />
+            </Row>
+          ))}
+          {detail.other_mods.length > MAX_FILE_ROWS && (
+            <Row>
+              <Field
+                label={`${detail.other_mods.length - MAX_FILE_ROWS} more mod files`}
+                description={truncate(detail.other_mods.slice(MAX_FILE_ROWS).map((f) => `${f.rel} (${f.tool})`).join(", "), 400)}
+              />
+            </Row>
+          )}
+          {detail.notes.map((n, i) => (
+            <Row key={`n${i}`}>
+              <Field label="Note" description={truncate(n, 400)} />
+            </Row>
+          ))}
           <Row>
-            <Field
-              label="Replaced game files"
-              description={
-                `${status.replaced.join(", ")}: replaced by the Luma mod's ${status.replaced.length === 1 ? "version" : "versions"}. ` +
-                "The game's own files are kept as a backup and come back when you uninstall or remove the mod."
-              }
-            />
+            <Field label="Game folder" description={<BreakAnywhere text={detail.install_path} />} />
           </Row>
-        ) : null}
-        {detail.loader && (
           <Row>
-            <Field
-              label={detail.loader.label}
-              description={
-                "Installed in this game and loads ReShade, so both work together. Insert opens its menu, " +
-                (settings.reshade_gamepad ? "L1 + R1 + ☰ (or Home) opens ReShade." : "Home opens ReShade.")
-              }
-            />
+            <Field label="Executable" description={scan.exe ? <BreakAnywhere text={scan.exe} /> : "Not found"} />
           </Row>
-        )}
-        {compatInfo.map((n) => (
-          <Row key={`c${n.id}`}>
-            <Field label={n.title} description={n.text} />
-          </Row>
-        ))}
-        {detail.other_mods.slice(0, MAX_FILE_ROWS).map((f) => (
-          <Row key={`m${f.rel}`}>
-            <Field
-              label={<BreakAnywhere text={truncate(`${f.rel}${f.is_dir ? "/" : ""}`, 60)} />}
-              description={[f.tool, f.reason && (/^(listed|named)\b/.test(f.reason) ? f.reason : `found by ${f.reason}`)].filter(Boolean).join(", ")}
-            />
-          </Row>
-        ))}
-        {detail.other_mods.length > MAX_FILE_ROWS && (
-          <Row>
-            <Field
-              label={`${detail.other_mods.length - MAX_FILE_ROWS} more mod files`}
-              description={truncate(detail.other_mods.slice(MAX_FILE_ROWS).map((f) => `${f.rel} (${f.tool})`).join(", "), 400)}
-            />
-          </Row>
-        )}
-        {detail.notes.map((n, i) => (
-          <Row key={`n${i}`}>
-            <Field label="Note" description={truncate(n, 400)} />
-          </Row>
-        ))}
-        <Row>
-          <Field label="Game folder" description={<BreakAnywhere text={detail.install_path} />} />
-        </Row>
-        <Row>
-          <Field label="Executable" description={scan.exe ? <BreakAnywhere text={scan.exe} /> : "Not found"} />
-        </Row>
-      </Collapsible>
+        </Collapsible>
+      )}
 
       <Collapsible id="game-advanced" label="Advanced options">
+        {compact && !status.installed && installMod && installOnlyButton}
+        {compact && status.installed && modButtons}
         <Row>
           <Dropdown
             layout="below"
@@ -937,6 +963,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             {rescanText ?? "Rescan game files"}
           </ButtonItem>
         </Row>
+        {compact && status.installed && uninstallButton}
         {otherTools.length === 0 && resetButton}
         {(detail.backups.files > 0 || backupsText) && (
           <Row>

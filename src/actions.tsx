@@ -1,8 +1,10 @@
 // Plugin-wide actions, started from the full-screen page (and the panel's update notice).
 import { ConfirmModal, showModal } from "@decky/ui";
-import { checkPluginUpdate, deleteBackups, refreshCatalog, resetCandidates, updateAll, updateReshade } from "./backend";
+import { BulkInstallModal, bulkCandidates } from "./BulkInstallModal";
+import { GameSummary, checkPluginUpdate, deleteBackups, install, refreshCatalog, resetCandidates, updateAll, updateReshade } from "./backend";
 import { copyText } from "./clipboard";
 import { formatSize, invalidateDetails, invalidateModChoices } from "./GameDetail";
+import { applyLaunchOptions, readLaunchOptions } from "./launchOptions";
 import { resetWithOptions } from "./reset";
 import { ResetAllModal, ResetChoice } from "./ResetAllModal";
 import { bumpData, lastActionSignal, notify, onButton, plural, progressSignal } from "./store";
@@ -162,4 +164,56 @@ export async function deleteAllBackups(files: number, bytes: number) {
     }),
     "reset",
   );
+}
+
+/**
+ * "Install HDR mods": a checklist of the games that have a mod and no HDRDeck install yet. Only
+ * the safe ones are ticked; anti-cheat games need a second, explicit yes.
+ */
+export async function installSeveral(games: GameSummary[], manageLaunchOptions: boolean) {
+  const candidates = bulkCandidates(games);
+  const appids = await new Promise<number[] | null>((resolve) => {
+    showModal(<BulkInstallModal games={candidates} onDone={resolve} />);
+  });
+  if (!appids?.length) return;
+  const picked = candidates.filter((g) => appids.includes(g.appid));
+  const risky = picked.filter((g) => g.anticheat.length);
+  if (risky.length) {
+    const ok = await confirm(
+      "Anti-cheat: ban risk",
+      `${risky.map((g) => `${g.name} (${g.anticheat.join(", ")})`).join(", ")} ${risky.length === 1 ? "uses" : "use"} anti-cheat. ` +
+        "ReShade with add-ons can be blocked or get your account banned in online modes. Only continue if you play these games offline or single-player.",
+      "Install anyway",
+    );
+    if (!ok) return;
+  }
+  await guarded(async () => {
+    const done: string[] = [];
+    const failures: string[] = [];
+    for (const [i, game] of picked.entries()) {
+      progressSignal.set({ appid: game.appid, message: `Installing ${game.name} (${i + 1} of ${picked.length})`, fraction: i / picked.length });
+      try {
+        const options = await readLaunchOptions(game.appid);
+        // Other mods' files go to a backup (never deleted), as the dialog says.
+        const res = await install(game.appid, true, null, false, options);
+        if (!res.ok) {
+          failures.push(`${game.name}: ${res.error ?? "failed"}`);
+          continue;
+        }
+        if (manageLaunchOptions && res.status?.installed && !(await applyLaunchOptions(game.appid, res.previous_launch_dll)).ok) {
+          failures.push(`${game.name}: installed, but the launch options could not be set; its page says what to add`);
+          continue;
+        }
+        done.push(game.name);
+      } catch (e) {
+        failures.push(`${game.name}: ${e}`);
+      }
+    }
+    const title = failures.length
+      ? `Installed in ${done.length} of ${picked.length}`
+      : `Installed in ${plural(done.length, "game")}`;
+    notify(title, [done.length && `Installed: ${done.join(", ")}.`, failures.length && `Problems: ${failures.join("; ")}.`].filter(Boolean).join(" "));
+    invalidateDetails();
+    reloadAll();
+  }, "games");
 }

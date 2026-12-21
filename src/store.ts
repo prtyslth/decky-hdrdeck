@@ -151,6 +151,12 @@ export function groupGames(games: GameSummary[]): [string, GameSummary[]][] {
 
 /** One line about a game's mods, for lists. */
 export function gameStatus(g: GameSummary): string {
+  const status = modStatus(g);
+  // In every list, so nobody installs into such a game without seeing it.
+  return g.anticheat?.length ? `Anti-cheat, ban risk online. ${status}` : status;
+}
+
+function modStatus(g: GameSummary): string {
   if (g.installed) {
     if (!g.addon_installed) return "ReShade without an HDR mod";
     return g.addon_kind === "luma" ? "ReShade and Luma" : "ReShade and RenoDX";
