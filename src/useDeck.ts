@@ -12,6 +12,7 @@ import {
   latestReshadeSignal,
   notify,
   overviewSignal,
+  progressOrigin,
   progressSignal,
   running,
   scanning,
@@ -55,7 +56,8 @@ export function checkReshadeVersion(force: boolean) {
 }
 
 /** Runs an action with every button locked, in the panel and the page alike. */
-export async function guarded(action: () => Promise<void>) {
+export async function guarded(action: () => Promise<void>, origin: string | null = null) {
+  progressOrigin.set(origin);
   running.set(true);
   try {
     await action();
@@ -64,6 +66,7 @@ export async function guarded(action: () => Promise<void>) {
   } finally {
     // Always: the view may have been closed or re-created meanwhile (e.g. while a dialog was open).
     running.set(false);
+    progressOrigin.set(null);
   }
 }
 
@@ -85,6 +88,8 @@ export interface Deck {
   scanning: boolean;
   /** What a progress row should say right now, or null for no progress row. */
   progressLabel: string | null;
+  /** Which page started the running action (see progressOrigin). */
+  progressOrigin: string | null;
   progressFraction: number | null;
   latestReshade: string | null;
   lastAction: string | null;
@@ -121,6 +126,7 @@ function unsubscribeEvents() {
 }
 
 export function useDeck(): Deck {
+  const origin = useSignal(progressOrigin);
   const overview = useSignal(overviewSignal);
   const games = useSignal(gamesSignal);
   const busy = useSignal(running);
@@ -183,6 +189,10 @@ export function useDeck(): Deck {
     latestReshade,
     lastAction,
     version,
-    setBusy: (value: boolean) => running.set(value),
+    progressOrigin: origin,
+    setBusy: (value: boolean) => {
+      progressOrigin.set(value ? "games" : null);
+      running.set(value);
+    },
   };
 }

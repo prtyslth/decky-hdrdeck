@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import os
@@ -117,6 +118,7 @@ class FakeHttp:
     def __init__(self, routes: Optional[Dict[str, object]] = None) -> None:
         self.routes: Dict[str, object] = dict(routes or {})
         self.requests = []
+        self.heads = []
 
     def _resolve(self, url: str, headers):
         self.requests.append((url, dict(headers or {})))
@@ -150,7 +152,21 @@ class FakeHttp:
             fh.write(body)
         if progress:
             await progress(len(body), len(body))
-        return Download(path=dest, size=len(body), sha256=sha256_file(dest), final_url=url)
+        # Like a real server: an ETag that changes with the file.
+        etag = '"' + hashlib.sha256(body).hexdigest()[:16] + '"'
+        return Download(path=dest, size=len(body), sha256=sha256_file(dest), final_url=url, remote={"etag": etag})
+
+    async def remote_info(self, url, headers=None):
+        self.heads.append(url)
+        if url not in self.routes:
+            return None
+        value = self.routes[url]
+        if callable(value):
+            value = value(url, headers or {})
+        status, body = value if isinstance(value, tuple) else (200, value.encode() if isinstance(value, str) else value)
+        if status >= 400:
+            return None
+        return {"etag": '"' + hashlib.sha256(body).hexdigest()[:16] + '"'}
 
 
 def acf(appid: int, name: str, installdir: str, flags: int = 4, buildid: str = "100") -> str:

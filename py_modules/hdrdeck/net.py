@@ -6,8 +6,8 @@ import asyncio
 import hashlib
 import os
 import ssl
-from dataclasses import dataclass
-from typing import Awaitable, Callable, Dict, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 USER_AGENT = "decky-hdrdeck/0.3"
 
@@ -27,6 +27,33 @@ class Download:
     size: int
     sha256: str
     final_url: str
+    # How the server identifies this version of the file (ETag, Last-Modified, size), to tell
+    # later with a HEAD request whether it changed. Empty when the server sends none.
+    remote: Dict[str, str] = field(default_factory=dict)
+
+
+def _remote_info(headers: Any) -> Dict[str, str]:
+    info = {}
+    for key, name in (("etag", "ETag"), ("last_modified", "Last-Modified"), ("length", "Content-Length")):
+        value = headers.get(name)
+        if value:
+            info[key] = str(value).strip()
+    if headers.get("Content-Encoding", "identity").lower() not in ("", "identity"):
+        info.pop("length", None)
+    return info
+
+
+def same_remote(old: Dict[str, str], new: Optional[Dict[str, str]]) -> bool:
+    """True if two remote infos name the same file version; False when unsure."""
+    if not old or not new:
+        return False
+    if old.get("etag") and new.get("etag"):
+        return old["etag"] == new["etag"]
+    if old.get("last_modified") and new.get("last_modified"):
+        if old.get("length") and new.get("length") and old["length"] != new["length"]:
+            return False
+        return old["last_modified"] == new["last_modified"]
+    return False
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -131,6 +158,7 @@ class Http:
         digest = hashlib.sha256()
         size = 0
         final_url = url
+        remote: Dict[str, str] = {}
         try:
             if _HAVE_AIOHTTP:
                 timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=60)
@@ -139,6 +167,7 @@ class Http:
                         if resp.status >= 400:
                             raise HttpError(url, resp.status)
                         final_url = str(resp.url)
+                        remote = _remote_info(resp.headers)
                         # With Content-Encoding (gzip…) Content-Length counts the compressed bytes,
                         # while the chunks here are unpacked: the size is unknown then.
                         encoded = resp.headers.get("Content-Encoding", "identity").lower() not in ("", "identity")
@@ -168,4 +197,24 @@ class Http:
                     os.unlink(tmp)
                 except OSError:
                     pass
-        return Download(path=dest, size=size, sha256=digest.hexdigest(), final_url=final_url)
+        return Download(path=dest, size=size, sha256=digest.hexdigest(), final_url=final_url, remote=remote)
+
+    async def remote_info(self, url: str, headers: Optional[Dict[str, str]] = None) -> Optional[Dict[str, str]]:
+        """ETag / Last-Modified / size of `url` from a HEAD request (after redirects), or None."""
+        try:
+            if _HAVE_AIOHTTP:
+                timeout = aiohttp.ClientTimeout(total=self.timeout)
+                async with aiohttp.ClientSession(timeout=timeout) as session:
+                    async with session.head(url, headers=self._headers(headers), ssl=self._ssl, allow_redirects=True) as resp:
+                        return _remote_info(resp.headers) if resp.status < 400 else None
+
+            def head() -> Optional[Dict[str, str]]:
+                import urllib.request
+
+                req = urllib.request.Request(url, headers=self._headers(headers), method="HEAD")
+                with urllib.request.urlopen(req, timeout=self.timeout, context=self._ssl) as resp:
+                    return _remote_info(resp.headers) if resp.status < 400 else None
+
+            return await asyncio.get_running_loop().run_in_executor(None, head)
+        except Exception:  # noqa: BLE001 - any failure means "don't know", and the update downloads
+            return None

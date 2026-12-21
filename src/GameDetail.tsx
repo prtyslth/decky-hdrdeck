@@ -853,8 +853,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         {detail.other_mods.slice(0, MAX_FILE_ROWS).map((f) => (
           <Row key={`m${f.rel}`}>
             <Field
-              label={truncate(`${f.rel}${f.is_dir ? "/" : ""}`, 60)}
-              description={[f.tool, f.reason && `found by ${f.reason}`].filter(Boolean).join(", ")}
+              label={<BreakAnywhere text={truncate(`${f.rel}${f.is_dir ? "/" : ""}`, 60)} />}
+              description={[f.tool, f.reason && (/^(listed|named)\b/.test(f.reason) ? f.reason : `found by ${f.reason}`)].filter(Boolean).join(", ")}
             />
           </Row>
         ))}
@@ -872,10 +872,10 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           </Row>
         ))}
         <Row>
-          <Field label="Game folder" description={detail.install_path} />
+          <Field label="Game folder" description={<BreakAnywhere text={detail.install_path} />} />
         </Row>
         <Row>
-          <Field label="Executable" description={scan.exe ?? "Not found"} />
+          <Field label="Executable" description={scan.exe ? <BreakAnywhere text={scan.exe} /> : "Not found"} />
         </Row>
       </Collapsible>
 
@@ -953,4 +953,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       </Collapsible>
     </Section>
   );
+}
+
+/** Paths have long parts without spaces; they wrap anywhere instead of running off the panel. */
+function BreakAnywhere({ text }: { text: string }) {
+  return <span style={{ overflowWrap: "anywhere", wordBreak: "break-all" }}>{text}</span>;
 }

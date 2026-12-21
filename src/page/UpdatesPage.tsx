@@ -27,7 +27,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
 
   return (
     <DialogBody>
-      <StatusRows deck={deck} />
+      <StatusRows deck={deck} page="updates" />
       <Section title="ReShade">
         <Field focusable label="ReShade" description={latestReshade ? `Latest version: ${latestReshade}` : undefined}>
           {cachedReshade ?? "Not downloaded"}

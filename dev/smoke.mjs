@@ -272,10 +272,17 @@ try {
   await page.waitForFunction(() => document.activeElement?.textContent === "Back to all games");
   check(true, "opening a game moves the focus onto the game, not the sidebar");
   await shot("3b-page-game");
+  // Details opened here are closed again the next time a game opens.
+  await fullPage.locator('[data-field="Details"][role="button"]').click();
+  await fullPage.locator('[data-field="Game folder"]').waitFor();
   await pageButton("Back to all games").click();
   await installedGroup.waitFor();
   check(true, "and goes back to the list");
+  await page.waitForFunction((id) => document.activeElement?.classList.contains(`hdrdeck-game-${id}`), ELDEN);
+  check(true, "back in the list, the focus is on the game's row, not the sidebar");
   await installedGroup.getByText("ELDEN RING", { exact: true }).click();
+  await pageButton("Back to all games").waitFor();
+  check((await fullPage.locator('[data-field="Game folder"]').count()) === 0, "Details are closed again when a game opens");
   await pageButton("Back to all games").focus();
   await page.keyboard.press("Escape");
   await installedGroup.waitFor();
@@ -292,6 +299,11 @@ try {
   await page.keyboard.press("Escape");
   await fullPage.locator('[data-page="games"]').waitFor();
   check((await fullPage.count()) === 1, "B on another page goes back to the game list, not out of HDRDeck");
+  await openFullPage("settings");
+  await fullPage.locator('nav [data-tab="settings"]').focus();
+  await page.keyboard.press("Escape");
+  await fullPage.locator('[data-page="games"]').waitFor();
+  check((await fullPage.count()) === 1, "B in the sidebar on another page also goes back to the game list");
   await shot("3c-page-games");
   await page.locator("#close-page").click();
   await showQam();

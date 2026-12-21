@@ -7,6 +7,11 @@ import { Row } from "./layout";
 // reopened, so which sections are open is remembered outside the component.
 const openSections = new Map<string, boolean>();
 
+/** Closes the remembered sections whose id starts with `prefix` (when a game page is left). */
+export function closeSections(prefix: string) {
+  for (const id of [...openSections.keys()]) if (id.startsWith(prefix)) openSections.delete(id);
+}
+
 interface Props {
   /** Remembers the open state; unique per section. */
   id: string;

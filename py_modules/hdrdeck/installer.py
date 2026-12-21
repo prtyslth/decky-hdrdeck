@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set
 
 from . import compat, gameinfo, ini, luma, pe
-from .net import Http, HttpError
+from .net import Http, HttpError, same_remote
 from .reshade import ReShadeError, ReShadeManager
 from .util import find_case_insensitive, load_json, save_json, sha256_file
 
@@ -107,6 +107,8 @@ class Installer:
         self.reshade = reshade
         self.http = http
         self.log = logger
+        # What the server said about each mod download (net.Download.remote), for the install record.
+        self._remote: Dict[str, Dict[str, str]] = {}
         self.state: Dict[str, Dict[str, Any]] = load_json(state_path, {})
 
     # -- state ---------------------------------------------------------------
@@ -240,7 +242,8 @@ class Installer:
         if progress:
             await progress(f"Downloading {name}…", None)
         try:
-            await self.http.download(url, dest, progress=on_chunk, max_bytes=512 * 1024 * 1024)
+            download = await self.http.download(url, dest, progress=on_chunk, max_bytes=512 * 1024 * 1024)
+            self._remote[url] = download.remote
         except HttpError as err:
             if err.status == 404 and what == "the Luma mod":
                 raise InstallError(
@@ -249,6 +252,32 @@ class Installer:
                 ) from err
             raise InstallError(f"Downloading {what} failed: {err}") from err
         return dest
+
+    async def _unchanged_before_download(
+        self,
+        appid: int,
+        old: Dict[str, Any],
+        opts: InstallOptions,
+        target: str,
+        dll_name: str,
+        loader: Optional[Dict[str, Any]],
+        version: Optional[str],
+        match: Any,
+        is64: bool,
+        is_luma: bool,
+    ) -> bool:
+        """Can an update be skipped without downloading the mod? Asks the server (HEAD) whether
+        the mod file is still the version that was installed. When unsure, the update downloads."""
+        if opts.renodx:
+            if opts.local_addon:
+                return False
+            old_addon = old.get("addon") or {}
+            url = getattr(match, "url64" if is64 else "url32", None)
+            if not url or old_addon.get("url") != url or not old_addon.get("remote"):
+                return False
+            if not same_remote(old_addon["remote"], await self.http.remote_info(url)):
+                return False
+        return self._up_to_date(appid, old, opts, target, dll_name, loader, version, None, None, same_download=True, is_luma=is_luma)
 
     def _up_to_date(
         self,
@@ -261,6 +290,8 @@ class Installer:
         version: Optional[str],
         addon_source: Optional[str],
         pkg: Optional[luma.Package],
+        same_download: bool = False,
+        is_luma: bool = False,
     ) -> bool:
         """Would an update change nothing? Same place, ReShade version and mod file, nothing missing.
 
@@ -275,11 +306,19 @@ class Installer:
                 return False
             if (old.get("mode") == "optiscaler") != bool(loader):
                 return False
-            source = "luma" if pkg else "reshade.me"
-            new_version = (pkg.reshade_version or "bundled") if pkg else version
-            if old_rs.get("version") != new_version or (old_rs.get("source") or "reshade.me") != source:
+            if same_download and is_luma:
+                # The same Luma download brings the same ReShade.
+                if old_rs.get("source") != "luma":
+                    return False
+            else:
+                source = "luma" if pkg else "reshade.me"
+                new_version = (pkg.reshade_version or "bundled") if pkg else version
+                if old_rs.get("version") != new_version or (old_rs.get("source") or "reshade.me") != source:
+                    return False
+        if opts.renodx and same_download:
+            if not (old_addon.get("file") and old_addon.get("sha256")):
                 return False
-        if opts.renodx:
+        elif opts.renodx:
             if not addon_source or not old_addon.get("sha256"):
                 return False
             new_name = pkg.addon if pkg else os.path.basename(addon_source)
@@ -366,6 +405,10 @@ class Installer:
             except ReShadeError as err:
                 raise InstallError(str(err)) from err
 
+        if opts.only_if_newer and old and await self._unchanged_before_download(game.appid, old, opts, target, dll_name, loader, version, match, is64, is_luma):
+            # Same mod on the server as installed, nothing missing: no download at all.
+            return {"ok": True, "up_to_date": True, "status": self.status(game.appid), "warnings": warnings}
+
         addon_source: Optional[str] = None
         addon_url: Optional[str] = None
         addon_title = ""
@@ -434,6 +477,11 @@ class Installer:
         if opts.only_if_newer and old and self._up_to_date(game.appid, old, opts, target, dll_name, loader, version, addon_source, pkg):
             if addon_url and addon_source:
                 self._remove(addon_source)
+                # Installs from older versions have no server info yet; keep it: the next update can ask the server instead.
+                rec_addon = (self.state.get(str(game.appid)) or {}).get("addon")
+                if rec_addon is not None and self._remote.get(addon_url) and not rec_addon.get("remote"):
+                    rec_addon["remote"] = self._remote[addon_url]
+                    self._save()
             if pkg:
                 shutil.rmtree(pkg.root, ignore_errors=True)
             return {"ok": True, "up_to_date": True, "status": self.status(game.appid), "warnings": warnings}
@@ -572,6 +620,7 @@ class Installer:
                 rec["addon"] = {
                     **(carried_addon or {
                         "url": addon_url,
+                        "remote": self._remote.get(addon_url or "") or {},
                         "title": addon_title,
                         "kind": "local" if opts.local_addon else game.match.kind,
                         "mod_name": getattr(game.match, "mod_name", None),
