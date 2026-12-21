@@ -231,12 +231,16 @@ export const DialogControlsSection = ({ children }: any) => {
 };
 
 // Steam's settings layout: a list of categories on the left, the chosen one on the right.
-export const SidebarNavigation = ({ title, showTitle, pages, page: controlled, onPageRequested }: any) => {
-  const [own, setOwn] = useState(0);
+// Like Steam's: route-driven. The page whose route matches the current location is shown (the
+// first one otherwise), and a press replaces the location with the page's route. A page without
+// a route cannot be selected.
+export const SidebarNavigation = ({ title, showTitle, pages }: any) => {
   const visible = pages.filter((p: any) => p !== "separator" && p.visible !== false);
-  // Controlled like Steam's: `page` names the shown page, a click asks for another one.
-  const current = controlled !== undefined ? Math.max(0, visible.findIndex((p: any) => p.identifier === controlled)) : own;
-  const setCurrent = (i: number) => (onPageRequested ? onPageRequested(visible[i].identifier) : setOwn(i));
+  const location: string = (window as any).__route ?? "";
+  const current = Math.max(0, visible.findIndex((p: any) => p.route && location.startsWith(p.route)));
+  const setCurrent = (i: number) => {
+    if (visible[i].route) routerHistory.replace(visible[i].route);
+  };
   const page = visible[Math.min(current, visible.length - 1)];
   return (
     <div className="sidebar-nav">
@@ -310,4 +314,19 @@ export const DialogButtonSecondary = DialogButton;
 export function useParams<T>(): T {
   const w = window as any;
   return (w.__params ?? {}) as T;
+}
+
+// Steam's router history, as Decky finds it (findModuleExport(e => e.m_history)).
+const routerHistory = {
+  get location() {
+    return { pathname: (window as any).__route ?? "" };
+  },
+  replace(path: string) {
+    (window as any).__route = path;
+    window.dispatchEvent(new Event("hdrdeck-navigate"));
+  },
+};
+export function findModuleExport(filter: (e: any) => boolean): any {
+  const candidate = { m_history: routerHistory };
+  return filter(candidate) ? candidate : undefined;
 }
