@@ -2,12 +2,14 @@ import { DialogButton, Focusable, staticClasses } from "@decky/ui";
 import { definePlugin, routerHook } from "@decky/api";
 import { FaCog, FaMagic } from "react-icons/fa";
 import { HdrDeckPage } from "./page/HdrDeckPage";
+import { watchNews } from "./news";
 import { QuickAccess, openPage } from "./QuickAccess";
 import { PAGE_ROUTE, TITLE } from "./store";
 
 export default definePlugin(() => {
   // Not exact: the sidebar pages live under it (/hdrdeck/games, …).
   routerHook.addRoute(PAGE_ROUTE, HdrDeckPage);
+  const stopNews = watchNews();
   return {
     name: TITLE,
     // Like Decky's own header: the name, then a button for the full-screen page. Decky already
@@ -30,6 +32,7 @@ export default definePlugin(() => {
     content: <QuickAccess />,
     icon: <FaMagic />,
     onDismount() {
+      stopNews();
       routerHook.removeRoute(PAGE_ROUTE);
     },
   };

@@ -6,6 +6,8 @@ export interface Settings {
   show_all_games: boolean;
   /** GamepadNavigation=1 in ReShade.ini: L1 + R1 + Start opens the ReShade menu. */
   reshade_gamepad: boolean;
+  /** A toast for new mods, mod updates and installs a game update broke. */
+  notify_news: boolean;
 }
 
 /** Backed-up files of other installs and files removed by "Reset game". */
@@ -259,7 +261,25 @@ export const getCompat = callable<[appid: number, launchOptions: string | null],
 export const deleteBackups = callable<[appid: number | null], { ok: boolean; error?: string; files?: number; bytes?: number }>(
   "delete_backups",
 );
-export const updateAll = callable<[], UpdateAllResult>("update_all");
+/** Every installed game, or only the given ones. */
+export const updateAll = callable<[only: number[] | null], UpdateAllResult>("update_all");
+
+export interface NewsItems {
+  /** Games that had no mod before. */
+  new_mods: { appid: number; name: string; mod: string | null }[];
+  /** Installed mods with a newer download. */
+  mod_updates: { appid: number; name: string; mod: string | null }[];
+  /** Installs with missing or replaced files. */
+  broken: { appid: number; name: string; issues: string[] }[];
+}
+export interface News extends NewsItems {
+  /** What was not announced before. */
+  announce: NewsItems;
+  /** An action is running, so nothing was checked. */
+  busy?: boolean;
+}
+export const checkNews = callable<[announce: boolean, force: boolean], News>("check_news");
+export const clearNewMods = callable<[], { ok: boolean }>("clear_new_mods");
 export const removeAddon = callable<[appid: number], ActionResult>("remove_addon");
 export const uninstall = callable<[appid: number], ActionResult>("uninstall");
 export const resetGame = callable<[appid: number], ResetResult>("reset_game");

@@ -15,6 +15,7 @@ import {
 import { copyText } from "./clipboard";
 import { formatSize, invalidateDetails, invalidateModChoices } from "./GameDetail";
 import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions } from "./launchOptions";
+import { loadNews } from "./news";
 import { resetWithOptions } from "./reset";
 import { ResetAllModal, ResetChoice } from "./ResetAllModal";
 import { UninstallSeveralModal } from "./UninstallSeveralModal";
@@ -40,6 +41,8 @@ export const BUTTON = {
   copyUrl: "copy-url",
   downloadReshade: "download-reshade",
   updateAll: "update-all",
+  updateNews: "update-news",
+  repair: "repair",
   refresh: "refresh-mods",
   checkUpdates: "check-updates",
   deleteAllBackups: "delete-all-backups",
@@ -67,16 +70,19 @@ export const downloadReshade = () =>
     "updates",
   );
 
-export const updateAllGames = () =>
+/** Updates every installed game, or only the given ones; `button` shows the outcome. */
+export const updateGames = (only: number[] | null = null, button = BUTTON.updateAll) =>
   guarded(() =>
-    onButton(BUTTON.updateAll, "Updating…", async () => {
-      const res = await updateAll();
+    onButton(button, button === BUTTON.repair ? "Repairing…" : "Updating…", async () => {
+      const res = await updateAll(only);
+      invalidateDetails();
       reloadAll();
+      await loadNews();
       const bad = res.results.filter((r) => !r.ok);
       if (!bad.length) {
         const changed = res.results.filter((r) => !r.up_to_date).length;
         if (!changed) return "All up to date";
-        return `Updated ${plural(changed, "game")}`;
+        return `${button === BUTTON.repair ? "Repaired" : "Updated"} ${plural(changed, "game")}`;
       }
       return failed(`${bad.length} of ${res.results.length} failed`, bad.map((f) => `${f.name}: ${f.error}`).join(" "));
     }),
@@ -92,6 +98,7 @@ export const refreshModList = () =>
       await loadGames(true);
       bumpData();
       checkReshadeVersion(true);
+      await loadNews(true);
       return overview?.catalog.error ? failed("Refresh failed", overview.catalog.error) : "Updated";
     }),
     "updates",

@@ -166,7 +166,7 @@ class FakeHttp:
         status, body = value if isinstance(value, tuple) else (200, value.encode() if isinstance(value, str) else value)
         if status >= 400:
             return None
-        return {"etag": '"' + hashlib.sha256(body).hexdigest()[:16] + '"'}
+        return {"etag": '"' + hashlib.sha256(body).hexdigest()[:16] + '"', "length": str(len(body))}
 
 
 def acf(appid: int, name: str, installdir: str, flags: int = 4, buildid: str = "100") -> str:

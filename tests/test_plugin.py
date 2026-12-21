@@ -238,6 +238,60 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         all_results = (await self.plugin.update_all())["results"]
         self.assertEqual([(r["name"], r["up_to_date"]) for r in all_results], [("ELDEN RING", True)])
 
+    async def test_news_about_a_newer_mod(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        self.assertEqual((await self.plugin.check_news(True, True))["mod_updates"], [])
+        downloads = len([u for u, _ in self.http.requests if u == self.elden_url])
+        self.http.routes[self.elden_url] = addon(True, b"elden v2") + b"a longer build"
+        self.assertEqual((await self.plugin.check_news(True))["mod_updates"], [])  # asked a moment ago
+        news = await self.plugin.check_news(True, True)
+        self.assertEqual([g["name"] for g in news["mod_updates"]], ["ELDEN RING"])
+        self.assertEqual(len(news["announce"]["mod_updates"]), 1)
+        news = await self.plugin.check_news(True)
+        self.assertEqual((len(news["mod_updates"]), news["announce"]["mod_updates"]), (1, []))
+        self.assertEqual(len([u for u, _ in self.http.requests if u == self.elden_url]), downloads)  # only asked
+        self.http.routes.pop(self.elden_url)  # offline: the last answer stays
+        self.assertEqual(len((await self.plugin.check_news(False, True))["mod_updates"]), 1)
+        self.http.routes[self.elden_url] = addon(True, b"elden v2") + b"a longer build"
+        self.assertTrue((await self.plugin.update_all([1245620]))["ok"])
+        self.assertEqual((await self.plugin.check_news())["mod_updates"], [])
+
+    async def test_news_for_an_install_without_server_info(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        self.plugin.installer.state["1245620"]["addon"].pop("remote")
+        self.assertEqual((await self.plugin.check_news(False, True))["mod_updates"], [])
+        self.http.routes[self.elden_url] = addon(True, b"elden v2") + b"a longer build"
+        self.assertEqual(len((await self.plugin.check_news(False, True))["mod_updates"]), 1)
+
+    async def test_news_about_a_broken_install(self):
+        self.assertTrue((await self.plugin.install(1245620))["ok"])
+        self.assertTrue((await self.plugin.install(19680))["ok"])
+        self.assertEqual((await self.plugin.check_news())["broken"], [])
+        ini = os.path.join(self.game_dir(), "ReShade.ini")
+        write(ini, self.read(ini) + b"\n[OVERLAY]\nTutorialProgress=4\n")  # ReShade writes its settings
+        self.assertEqual((await self.plugin.check_news())["broken"], [])
+        write(os.path.join(self.game_dir(), "dxgi.dll"), build_pe(True, dll=True, marker=b"the game's own"))
+        news = await self.plugin.check_news(True)
+        self.assertEqual([(g["name"], g["issues"]) for g in news["broken"]], [("ELDEN RING", ["Replaced: dxgi.dll."])])
+        self.assertEqual(len(news["announce"]["broken"]), 1)
+        self.assertEqual([r["name"] for r in (await self.plugin.update_all([1245620]))["results"]], ["ELDEN RING"])
+        self.assertEqual((await self.plugin.check_news())["broken"], [])
+        # Uninstall puts back the file the game update brought.
+        self.assertTrue((await self.plugin.uninstall(1245620))["ok"])
+        self.assertIn(b"the game's own", self.read(os.path.join(self.game_dir(), "dxgi.dll")))
+
+    async def test_news_with_the_game_gone_busy_or_turned_off(self):
+        self.assertTrue((await self.plugin.install(19680))["ok"])
+        rec = self.plugin.installer.state["19680"]
+        os.unlink(os.path.join(rec["target_dir"], rec["reshade"]["file"]))
+        await self.plugin.set_settings({"notify_news": False})
+        news = await self.plugin.check_news(True)
+        self.assertEqual((len(news["broken"]), news["announce"]["broken"]), (1, []))
+        async with self.plugin.lock:
+            self.assertTrue((await self.plugin.check_news(True))["busy"])
+        os.unlink(os.path.join(os.path.dirname(os.path.dirname(self.alice)), "appmanifest_19680.acf"))
+        self.assertEqual((await self.plugin.check_news(True))["broken"], [])  # SD card out
+
     async def test_update_backs_up_a_replaced_dll(self):
         self.assertTrue((await self.plugin.install(1245620))["ok"])
         dll = os.path.join(self.game_dir(), "dxgi.dll")

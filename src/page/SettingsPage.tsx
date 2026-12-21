@@ -39,6 +39,14 @@ export function SettingsPage({ deck }: { deck: Deck }) {
           onChange={(v) => changeSetting({ reshade_gamepad: v })}
         />
       </Section>
+      <Section title="Notifications">
+        <ToggleField
+          label="Tell me about mod news"
+          description="A notification when a game gets an HDR mod, an installed mod has an update, or a game update breaks an install. The Updates page always lists them."
+          checked={settings.notify_news}
+          onChange={(v) => changeSetting({ notify_news: v })}
+        />
+      </Section>
       <Section title="Game list">
         <ToggleField
           label="Show games without a Windows .exe"

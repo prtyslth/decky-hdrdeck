@@ -14,6 +14,7 @@ from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, logcheck, luma, 
 from hdrdeck.anticheatdb import AntiCheatList
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
+from hdrdeck.news import News, mod_update
 from hdrdeck.renodx import CatalogStore, Match, match_game
 from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
 from hdrdeck.selfupdate import UpdateChecker
@@ -29,6 +30,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "show_all_games": False,
     # GamepadNavigation=1 in ReShade.ini: L1 + R1 + Start opens the ReShade menu.
     "reshade_gamepad": True,
+    # A toast for new mods, mod updates and installs a game update broke.
+    "notify_news": True,
 }
 # Names ReShade exports entry points for (there is no d3d8 proxy).
 # Proton installs these as native DLLs (DXVK, VKD3D-Proton), and Windows load
@@ -82,6 +85,7 @@ class Plugin:
         self.installer = Installer(
             os.path.join(self.settings_dir, "installs.json"), self.runtime_dir, self.reshade, self.http, decky.logger
         )
+        self.news = News(os.path.join(self.settings_dir, "news.json"))
         self.scan_cache_path = os.path.join(self.runtime_dir, "scan-cache.json")
         self.scan_cache: Dict[str, Any] = load_json(self.scan_cache_path, {})
         self._scan_dirty = False
@@ -699,12 +703,101 @@ class Plugin:
                 self.busy = None
             return {"ok": True, **info}
 
-    async def update_all(self) -> Dict[str, Any]:
-        """Updates ReShade and the downloaded addon of every game that is still installed."""
+    async def check_news(self, announce: bool = False, force: bool = False) -> Dict[str, Any]:
+        """Games that got a mod, mods with a newer download, and installs that broke.
+
+        With `announce`, "announce" holds what was not announced before (for the toast).
+        `force` asks the servers for mod updates now instead of twice a day.
+        """
+        empty: Dict[str, Any] = {"new_mods": [], "mod_updates": [], "broken": []}
+        if self.lock.locked():  # an install in progress looks broken
+            return {**empty, "announce": empty, "busy": True}
+        games = await self.list_games()
+        # Games whose mod the user picked or turned off say nothing about the mod list.
+        listed = [g for g in games if (self._prefs(g["appid"]).get("mod_choice") or "auto") == "auto"]
+        catalog_ok = bool(self.catalog.catalog.mods) and not self.catalog.summary().get("error")
+        # Only games that are there: with the SD card out, nothing is broken.
+        installed = [int(key) for key in list(self.installer.state) if int(key) in self.apps]
+        if force or self.news.updates_due():
+            await self._check_mod_updates(installed)
+        issues = {appid: await self._run(self.installer.health, appid) for appid in installed}
+        if self.lock.locked():  # started meanwhile: what was read may be half an install
+            return {**empty, "announce": empty, "busy": True}
+
+        def item(appid: int, **extra: Any) -> Dict[str, Any]:
+            return {"appid": appid, "name": self.apps[appid].name, **extra}
+
+        broken = [item(a, issues=i) for a, i in issues.items() if i and a in self.apps]
+        found = self.news.updates({a: self._download_info(a) for a in installed})
+        updates = [
+            item(a, mod=self._addon_record(a).get("title"), length=v.get("length")) for a, v in found.items() if a in self.apps
+        ]
+        new = self.news.new_mods(listed, catalog_ok)
+        result: Dict[str, Any] = {"new_mods": new, "mod_updates": updates, "broken": broken, "announce": empty}
+        if announce and self.settings["notify_news"]:
+            result["announce"] = self.news.unannounced(new, updates, broken)
+        try:
+            self.news.save()
+        except OSError as err:
+            decky.logger.warning("Could not save the news: %s", err)
+        return result
+
+    def _addon_record(self, appid: int) -> Dict[str, Any]:
+        return (self.installer.record(appid) or {}).get("addon") or {}
+
+    def _download_info(self, appid: int) -> Dict[str, str]:
+        """Server info and size of the installed mod's download; empty when unknown."""
+        rec = self._addon_record(appid)
+        info = dict(rec.get("remote") or {})
+        if not rec.get("url") or rec.get("kind") == "local":
+            return {}
+        if not info.get("size") and rec.get("kind") != "luma" and rec.get("file"):
+            # Installed by an older version. A RenoDX mod is copied as downloaded (a Luma mod is a ZIP).
+            target = (self.installer.record(appid) or {}).get("target_dir") or ""
+            path = find_case_insensitive(target, rec["file"])
+            try:
+                info["size"] = str(os.path.getsize(path)) if path else ""
+            except OSError:
+                pass
+        return info
+
+    async def _check_mod_updates(self, appids: List[int]) -> None:
+        """Asks the servers (no downloads) whether the installed mods changed."""
+        info = {a: self._download_info(a) for a in appids}
+        addons = {a: self._addon_record(a)["url"] for a in appids if info[a].get("size")}
+        urls = set(addons.values())
+
+        async def ask(url: str) -> Tuple[str, Optional[Dict[str, str]]]:
+            try:
+                return url, await self.http.remote_info(url, {"Accept-Encoding": "identity"})  # the real size
+            except Exception as err:
+                decky.logger.info("Could not check %s: %s", url, err)
+                return url, None
+
+        remote = dict(await asyncio.gather(*(ask(u) for u in sorted(urls))))
+        if urls and not any(remote.values()):
+            return  # offline: ask again next time
+        self.news.set_updates({
+            a: {"from": info[a]["size"], "length": (remote[url] or {}).get("length")}
+            for a, url in addons.items()
+            if mod_update(info[a], remote[url])
+        })
+
+    async def clear_new_mods(self) -> Dict[str, Any]:
+        """Empties the list of games that got a mod."""
+        self.news.clear_new(await self.list_games())
+        self.news.save()
+        return {"ok": True}
+
+    async def update_all(self, only: Optional[List[int]] = None) -> Dict[str, Any]:
+        """Updates ReShade and the downloaded addon of every game that is still installed (or of `only`)."""
         await self._load_apps()
         results = []
         # Games currently not installed (or on an SD card that is out) are skipped.
         appids = [int(key) for key in list(self.installer.state.keys()) if int(key) in self.apps]
+        if only is not None:
+            wanted = {int(a) for a in only}
+            appids = [a for a in appids if a in wanted]
         for index, appid in enumerate(appids):
             self._batch = (index, len(appids))
             try:
