@@ -122,7 +122,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
           <ButtonItem
             layout="inline"
             label="Install on several games"
-            description={`${plural(bulkCount, "game")} without HDRDeck ${bulkCount === 1 ? "has" : "have"} a mod. Pick them from a checklist; games with anti-cheat or other mods are not ticked.`}
+            description={`${plural(bulkCount, "game")} without HDRDeck ${bulkCount === 1 ? "has" : "have"} a mod. Pick them from a checklist; games with anti-cheat, files to move or a generic mod are not ticked.`}
             disabled={deck.locked || !settings}
             onClick={() => installSeveral(games ?? [], !!settings?.manage_launch_options)}
           >

@@ -6,7 +6,7 @@ All heavy lifting lives in py_modules/hdrdeck.
 
 import asyncio
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import decky
 
@@ -87,6 +87,7 @@ class Plugin:
         self.lock = asyncio.Lock()
         self.latest_reshade: Optional[str] = None
         self.busy: Optional[str] = None
+        self._batch: Optional[Tuple[int, int]] = None  # (index, total) during "Update all"
         self._refresh_task: Optional["asyncio.Task[Any]"] = None
         self.updates = UpdateChecker(self.http, getattr(decky, "DECKY_PLUGIN_VERSION", "dev"))
 
@@ -98,6 +99,11 @@ class Plugin:
             pass
 
     async def _progress(self, appid: int, message: str, fraction: Optional[float] = None) -> None:
+        if self._batch and self._batch[1] > 1:
+            # Part of "Update all": "(2/7) …" and the bar covers the whole batch.
+            index, total = self._batch
+            message = f"({index + 1}/{total}) {message}"
+            fraction = (index + min(1.0, max(0.0, fraction or 0.0))) / total
         self.busy = message
         await self._emit("hdrdeck_progress", {"appid": appid, "message": message, "fraction": fraction})
 
@@ -182,7 +188,7 @@ class Plugin:
         # modification time, so the cached scan is not trusted after that.
         if not force and cached and cached.get("key") == key and cached.get("mtime") == _mtime(cached["scan"].get("target_dir")):
             try:
-                return _scan_from_dict(cached["scan"])
+                return gameinfo.add_known_anticheat(_scan_from_dict(cached["scan"]), app.appid)
             except (TypeError, KeyError):
                 pass
         def work() -> gameinfo.GameScan:
@@ -195,7 +201,7 @@ class Plugin:
         scan = await self._run(work)
         self.scan_cache[str(app.appid)] = {"key": key, "scan": scan.to_dict(), "mtime": _mtime(scan.target_dir)}
         self._scan_dirty = True
-        return scan
+        return gameinfo.add_known_anticheat(scan, app.appid)
 
     @staticmethod
     def _mod_dirs(app: steam.SteamApp, scan: gameinfo.GameScan) -> List[str]:
@@ -322,6 +328,35 @@ class Plugin:
             return str(manifest["reshade"])
         return scan.dll_name
 
+    def _install_plan(
+        self, app: steam.SteamApp, scan: gameinfo.GameScan, status: Dict[str, Any], is_luma: bool
+    ) -> Tuple[Optional[str], Optional[Dict[str, Any]], List[str], List[str]]:
+        """What an install would do: ReShade's DLL name, the loader that loads it (OptiScaler or
+        HelixSR Scaler, which stay as they are), and the files of other installs it would move to
+        the backups (restored on uninstall)."""
+        installed_dll = (status.get("dll_name") or "").lower()
+        foreign = {name: kind for name, kind in scan.existing_proxies.items() if name.lower() != installed_dll}
+        dll_name = self._effective_dll(app, scan)
+        loader = scan.optiscaler if scan.optiscaler and scan.optiscaler.get("dll") and scan.is64 is not False else None
+        if loader:
+            # ReShade goes next to it as ReShade64.dll and is loaded by it (see installer).
+            dll_name = gameinfo.RESHADE_VIA_OPTISCALER
+            foreign.pop(loader["dll"], None)
+        keep = [n for n in (status.get("dll_name"), loader["dll"] if loader else None) if n]
+        moves_reshade = set(gameinfo.foreign_reshade(scan.target_dir, keep))
+        if dll_name:
+            moves_reshade |= {name for name in foreign if name.lower() == dll_name.lower()}
+        keep_addon = [status["addon_file"]] if status.get("addon_file") else []
+        moves_addons = gameinfo.renodx_addons(scan.target_dir, keep_addon) + gameinfo.luma_addons(scan.target_dir, keep_addon)
+        if is_luma and not status.get("luma_dirs") and scan.target_dir:
+            # Another Luma install's folder is moved aside with it.
+            folder = find_case_insensitive(scan.target_dir, "Luma")
+            if folder and os.path.isdir(folder):
+                moves_addons.append(os.path.basename(folder) + "/")
+        if self._prefs(app.appid).get("mod_choice") == "keep":
+            moves_addons = []  # the user keeps their own RenoDX mod
+        return dll_name, loader, sorted(moves_reshade), moves_addons
+
     def _summary(self, app: steam.SteamApp, scan: gameinfo.GameScan, ctx: GameContext) -> Dict[str, Any]:
         rec = self.installer.record(app.appid) or {}
         return {
@@ -338,7 +373,43 @@ class Plugin:
             "anticheat": list(scan.anticheat),
             # ReShade can go in (a DLL name for its API, nothing blocking the mod).
             "can_install": bool(scan.dll_name) and not ctx.blocked,
+            **self._bulk_info(app, scan, ctx, bool(rec)),
         }
+
+    def _bulk_info(self, app: steam.SteamApp, scan: gameinfo.GameScan, ctx: GameContext, installed: bool) -> Dict[str, Any]:
+        """For "Install on several games": what loads ReShade, what an install would move,
+        and the notes the game page shows (the mod's notes, RHI's warnings, the HDR setting)."""
+        info: Dict[str, Any] = {"loader": None, "will_move": [], "notes": [], "mod_page": None}
+        if installed or ctx.match.kind == "none":
+            return info
+        match = ctx.match
+        if not match.downloadable:
+            info["mod_page"] = match.page
+        ov = self.catalog.overrides
+        notes: List[str] = []
+        warnings = ov.get("installWarnings", app.name)
+        if isinstance(warnings, dict):
+            for key in ("reshade", "luma" if match.kind == "luma" else "renodx"):
+                if warnings.get(key):
+                    notes.append(str(warnings[key]))
+        if match.notes:
+            notes.append(match.notes)
+        reshade_note = ov.note("reshadeGameInfo", app.name)
+        if reshade_note:
+            notes.append(f"ReShade: {reshade_note}")
+        if match.generic_id == "ue-extended":
+            plan = self._hdr_plan(app)
+            hdr = "on" if plan["path"] == "game" else "off"
+            notes.append(f"Turn HDR {hdr} in the game's display settings. " + str(plan.get("comment") or "").strip())
+        info["notes"] = [n.strip() for n in notes if n and n.strip()]
+        if scan.target_dir and os.path.isdir(scan.target_dir):
+            try:
+                _, loader, moves_reshade, moves_addons = self._install_plan(app, scan, {}, match.kind == "luma")
+            except OSError:
+                return info
+            info["loader"] = loader["label"] if loader else None
+            info["will_move"] = moves_reshade + moves_addons
+        return info
 
     # ------------------------------------------------------------ lifecycle
     async def _main(self) -> None:
@@ -428,29 +499,8 @@ class Plugin:
             warnings.append(ctx.blocked)
         reshade_note = ov.note("reshadeGameInfo", app.name)
         status = self.installer.status(app.appid)
-        installed_dll = (status.get("dll_name") or "").lower()
-        foreign = {name: kind for name, kind in scan.existing_proxies.items() if name.lower() != installed_dll}
-        dll_name = self._effective_dll(app, scan)
-        loader = scan.optiscaler if scan.optiscaler and scan.optiscaler.get("dll") and scan.is64 is not False else None
-        if loader:
-            # ReShade goes next to it as ReShade64.dll and is loaded by it (see installer).
-            dll_name = gameinfo.RESHADE_VIA_OPTISCALER
-            foreign.pop(loader["dll"], None)
         warnings.extend(status.get("problems") or [])
-        # Files of other installs that an install would move to the backups (restored on uninstall).
-        keep = [n for n in (status.get("dll_name"), loader["dll"] if loader else None) if n]
-        moves_reshade = set(gameinfo.foreign_reshade(scan.target_dir, keep))
-        if dll_name:
-            moves_reshade |= {name for name in foreign if name.lower() == dll_name.lower()}
-        keep_addon = [status["addon_file"]] if status.get("addon_file") else []
-        moves_addons = gameinfo.renodx_addons(scan.target_dir, keep_addon) + gameinfo.luma_addons(scan.target_dir, keep_addon)
-        if is_luma and not status.get("luma_dirs") and scan.target_dir:
-            # Another Luma install's folder is moved aside with it.
-            folder = find_case_insensitive(scan.target_dir, "Luma")
-            if folder and os.path.isdir(folder):
-                moves_addons.append(os.path.basename(folder) + "/")
-        if self._prefs(app.appid).get("mod_choice") == "keep":
-            moves_addons = []  # the user keeps their own RenoDX mod
+        dll_name, loader, moves_reshade, moves_addons = self._install_plan(app, scan, status, is_luma)
         latest = self.latest_reshade
         return {
             "appid": app.appid,
@@ -477,8 +527,12 @@ class Plugin:
             "blocked": ctx.blocked,
             "notes": [f"ReShade: {reshade_note}"] if reshade_note else [],
             "warnings": warnings,
-            "foreign_proxies": foreign,
-            "will_move": {"reshade": sorted(moves_reshade), "addons": moves_addons},
+            "foreign_proxies": {
+                name: kind
+                for name, kind in scan.existing_proxies.items()
+                if name.lower() != (status.get("dll_name") or "").lower() and not (loader and name == loader["dll"])
+            },
+            "will_move": {"reshade": moves_reshade, "addons": moves_addons},
             "dir_choices": sorted({os.path.dirname(c.rel) or "." for c in scan.candidates}),
             "launch_hint": self._launch_options(app.appid, "", None, commit=False)["options"] if status.get("installed") else "",
             "hdr": self._sync_hdr_path(app, ctx),
@@ -645,11 +699,15 @@ class Plugin:
         """Updates ReShade and the downloaded addon of every game that is still installed."""
         await self._load_apps()
         results = []
-        for key in list(self.installer.state.keys()):
-            appid = int(key)
-            if appid not in self.apps:
-                continue  # game currently not installed (or its SD card is out)
-            res = await self.update(appid)
+        # Games currently not installed (or on an SD card that is out) are skipped.
+        appids = [int(key) for key in list(self.installer.state.keys()) if int(key) in self.apps]
+        for index, appid in enumerate(appids):
+            self._batch = (index, len(appids))
+            try:
+                await self._progress(appid, f"Checking {self.apps[appid].name}…")
+                res = await self.update(appid)
+            finally:
+                self._batch = None
             results.append({
                 "appid": appid, "name": self.apps[appid].name, "ok": bool(res.get("ok")),
                 "error": res.get("error"), "up_to_date": bool(res.get("up_to_date")),

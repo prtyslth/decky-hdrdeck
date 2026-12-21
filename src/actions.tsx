@@ -1,13 +1,13 @@
 // Plugin-wide actions, started from the full-screen page (and the panel's update notice).
 import { ConfirmModal, showModal } from "@decky/ui";
-import { BulkInstallModal, bulkCandidates } from "./BulkInstallModal";
+import { BulkInstallModal, bulkCandidates, bulkManual } from "./BulkInstallModal";
 import { GameSummary, checkPluginUpdate, deleteBackups, install, refreshCatalog, resetCandidates, updateAll, updateReshade } from "./backend";
 import { copyText } from "./clipboard";
 import { formatSize, invalidateDetails, invalidateModChoices } from "./GameDetail";
 import { applyLaunchOptions, readLaunchOptions } from "./launchOptions";
 import { resetWithOptions } from "./reset";
 import { ResetAllModal, ResetChoice } from "./ResetAllModal";
-import { bumpData, lastActionSignal, notify, onButton, plural, progressSignal } from "./store";
+import { bumpData, forEachInBatch, inBatch, lastActionSignal, notify, onButton, plural, progressSignal } from "./store";
 import { checkReshadeVersion, guarded, loadGames, loadOverview, reloadAll } from "./useDeck";
 
 export function confirm(title: string, description: string, ok: string): Promise<boolean> {
@@ -117,10 +117,10 @@ export async function resetAllGames(manageLaunchOptions: boolean) {
     let modded = 0;
     let cleared = 0;
     let proton = 0;
-    for (const [i, game] of picked.entries()) {
-      progressSignal.set({ appid: game.appid, message: `Resetting ${game.name}`, fraction: i / Math.max(1, picked.length) });
+    await forEachInBatch(picked, async (game) => {
+      progressSignal.set(inBatch({ appid: game.appid, message: `Resetting ${game.name}`, fraction: 0 }));
       const mods = choice.mods && game.modded;
-      if (!mods && !choice.launchOptions && !choice.proton) continue;
+      if (!mods && !choice.launchOptions && !choice.proton) return;
       const outcome = await resetWithOptions(
         game.appid,
         { mods, launchOptions: choice.launchOptions, proton: choice.proton },
@@ -130,7 +130,7 @@ export async function resetAllGames(manageLaunchOptions: boolean) {
       if (mods) modded += 1;
       if (outcome?.launchCleared) cleared += 1;
       if (outcome?.protonReset) proton += 1;
-    }
+    });
     notify(
       failed ? `Reset ${plural(picked.length, "game")}, ${failed} failed` : `Reset ${plural(picked.length, "game")}`,
       [
@@ -173,7 +173,7 @@ export async function deleteAllBackups(files: number, bytes: number) {
 export async function installSeveral(games: GameSummary[], manageLaunchOptions: boolean) {
   const candidates = bulkCandidates(games);
   const appids = await new Promise<number[] | null>((resolve) => {
-    showModal(<BulkInstallModal games={candidates} onDone={resolve} />);
+    showModal(<BulkInstallModal games={candidates} manual={bulkManual(games)} onDone={resolve} />);
   });
   if (!appids?.length) return;
   const picked = candidates.filter((g) => appids.includes(g.appid));
@@ -190,25 +190,25 @@ export async function installSeveral(games: GameSummary[], manageLaunchOptions: 
   await guarded(async () => {
     const done: string[] = [];
     const failures: string[] = [];
-    for (const [i, game] of picked.entries()) {
-      progressSignal.set({ appid: game.appid, message: `Installing ${game.name} (${i + 1} of ${picked.length})`, fraction: i / picked.length });
+    await forEachInBatch(picked, async (game) => {
+      progressSignal.set(inBatch({ appid: game.appid, message: `Installing ${game.name}`, fraction: 0 }));
       try {
         const options = await readLaunchOptions(game.appid);
         // Other mods' files go to a backup (never deleted), as the dialog says.
         const res = await install(game.appid, true, null, false, options);
         if (!res.ok) {
           failures.push(`${game.name}: ${res.error ?? "failed"}`);
-          continue;
+          return;
         }
         if (manageLaunchOptions && res.status?.installed && !(await applyLaunchOptions(game.appid, res.previous_launch_dll)).ok) {
           failures.push(`${game.name}: installed, but the launch options could not be set; its page says what to add`);
-          continue;
+          return;
         }
         done.push(game.name);
       } catch (e) {
         failures.push(`${game.name}: ${e}`);
       }
-    }
+    });
     const title = failures.length
       ? `Installed in ${done.length} of ${picked.length}`
       : `Installed in ${plural(done.length, "game")}`;

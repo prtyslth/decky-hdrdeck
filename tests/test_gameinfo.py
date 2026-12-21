@@ -85,6 +85,16 @@ class ScanTests(unittest.TestCase):
         self.assertEqual(scan.existing_proxies, {"DXGI.dll": "OptiScaler"})
         self.assertTrue(any("Anti-cheat" in w for w in scan.warnings))
 
+    def test_known_anticheat_without_files(self):
+        make(self.root, {"ForzaHorizon6.exe": build_pe(True, imports=["d3d12.dll"], padding=2 * MB)})
+        scan = gameinfo.scan_game(self.root, "Forza Horizon 6", "ForzaHorizon6")
+        self.assertEqual(scan.anticheat, [])
+        gameinfo.add_known_anticheat(scan, 2483190)
+        gameinfo.add_known_anticheat(scan, 2483190)  # once only
+        self.assertEqual(scan.anticheat, ["Forza Horizon 6 anti-cheat"])
+        self.assertEqual(len([w for w in scan.warnings if w.startswith("Anti-cheat detected")]), 1)
+        self.assertEqual(gameinfo.add_known_anticheat(gameinfo.GameScan(self.root), 1245620).anticheat, [])
+
     def test_opengl_vulkan_and_native(self):
         make(self.root, {"gl.exe": build_pe(True, imports=["opengl32.dll"])})
         self.assertEqual(gameinfo.scan_game(self.root, "GL", "GL").dll_name, "opengl32.dll")

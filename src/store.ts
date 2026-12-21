@@ -58,6 +58,33 @@ export const gamesSignal = signal<GameSummary[] | null>(null);
 /** The game list is being (re)scanned. */
 export const scanning = signal(false);
 export const progressSignal = signal<ProgressEvent | null>(null);
+
+/** The step of a batch action (install on several games, reset all), or null outside one. */
+export const batchSignal = signal<{ index: number; total: number } | null>(null);
+
+/** A progress event as part of the running batch: "(2/7) …" and the overall fraction. */
+export function inBatch(event: ProgressEvent): ProgressEvent {
+  const batch = batchSignal.get();
+  if (!batch || batch.total < 2) return event;
+  const step = Math.min(1, Math.max(0, typeof event.fraction === "number" ? event.fraction : 0));
+  return {
+    ...event,
+    message: `(${batch.index + 1}/${batch.total}) ${event.message}`,
+    fraction: (batch.index + step) / batch.total,
+  };
+}
+
+/** Runs `step` for each item with the batch counter set, so every progress row shows it. */
+export async function forEachInBatch<T>(items: T[], step: (item: T, index: number) => Promise<void>): Promise<void> {
+  try {
+    for (const [index, item] of items.entries()) {
+      batchSignal.set({ index, total: items.length });
+      await step(item, index);
+    }
+  } finally {
+    batchSignal.set(null);
+  }
+}
 /** The game action running now and the button that started it, so that button can show the progress. */
 export const activeActionSignal = signal<{ appid: number; button: string } | null>(null);
 export const latestReshadeSignal = signal<string | null>(null);

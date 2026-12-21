@@ -332,7 +332,10 @@ try {
   await fullPage.locator('[data-page="games"]').waitFor();
   check((await fullPage.count()) === 1, "B in the sidebar on another page also goes back to the game list");
   await shot("3c-page-games");
-  await page.locator("#close-page").click();
+  await fullPage.locator('nav [data-tab="games"]').focus();
+  await page.keyboard.press("Escape");
+  await fullPage.waitFor({ state: "detached" });
+  check(true, "B on the game list leaves the full page");
   await showQam();
 
   step = "advanced";
