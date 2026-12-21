@@ -22,7 +22,7 @@ import {
   uninstall,
   update,
 } from "./backend";
-import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions } from "./launchOptions";
+import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions, startProtonLog, stopProtonLog } from "./launchOptions";
 import { Collapsible } from "./Collapsible";
 import { Row, Section, useSurface } from "./layout";
 import { Progress } from "./Progress";
@@ -173,12 +173,14 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     rescan: `rescan-${appid}`,
     backups: `delete-backups-${appid}`,
     log: `check-log-${appid}`,
+    record: `record-log-${appid}`,
     update: `update-${appid}`,
   };
   const fixText = useButtonText(buttonId.fix);
   const rescanText = useButtonText(buttonId.rescan);
   const backupsText = useButtonText(buttonId.backups);
   const logText = useButtonText(buttonId.log);
+  const recordText = useButtonText(buttonId.record);
   const updateText = useButtonText(buttonId.update);
   const [logCheck, setLogCheck] = useState(logChecks.get(appid) ?? null);
   // Findings from before an install, update or reset no longer apply.
@@ -418,6 +420,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           short = "Uninstalled (see notes)";
         }
       }
+      if (res.proton_log) await stopProtonLog(appid);
       report(short, body + ".");
     } catch (e) {
       report("Uninstall failed", `Uninstall failed: ${e}`);
@@ -504,11 +507,23 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       // Steam's last-played time tells "not started since the install" from "ReShade did not load".
       const overview = (window as any).appStore?.GetAppOverviewByAppID?.(appid);
       const result = await checkLog(appid, Number(overview?.rt_last_time_played ?? 0));
+      if (result.proton?.stop && !(await stopProtonLog(appid))) {
+        result.findings.push({
+          level: "info",
+          title: "The detailed log is still on",
+          text: "Steam did not take the change. Remove PROTON_LOG=1 from the game's launch options.",
+        });
+      }
       logChecks.set(appid, result);
       if (alive.current) setLogCheck(result);
       const problems = result.findings.filter((f) => f.level === "error" || f.level === "warning").length;
       return problems ? `${problems} problem${problems === 1 ? "" : "s"} found` : "No problems found";
     });
+
+  const doRecordLog = () =>
+    onButton(buttonId.record, "Turning on…", async () =>
+      (await startProtonLog(appid)) ? "On: start the game once" : "Could not turn it on",
+    );
 
   const fixLaunchOptions = async () => {
     await onButton(buttonId.fix, "Fixing…", async () => {
@@ -811,6 +826,18 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               <Field label={f.title} description={f.text} />
             </Row>
           ))}
+          {status.installed && logCheck && !logCheck.proton && logCheck.findings.some((f) => f.level !== "ok") && (
+            <Row>
+              <ButtonItem
+                layout="below"
+                description="Turns on Proton's own log for the next launch. Start the game, then check again; the log is turned off afterwards. The game may load slower."
+                disabled={locked || !!recordText}
+                onClick={doRecordLog}
+              >
+                {recordText ?? "Record a detailed log"}
+              </ButtonItem>
+            </Row>
+          )}
         </>
       )}
       {otherTools.length > 0 && resetButton}

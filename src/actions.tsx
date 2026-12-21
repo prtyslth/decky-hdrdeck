@@ -14,7 +14,7 @@ import {
 } from "./backend";
 import { copyText } from "./clipboard";
 import { formatSize, invalidateDetails, invalidateModChoices } from "./GameDetail";
-import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions } from "./launchOptions";
+import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions, stopProtonLog } from "./launchOptions";
 import { loadNews } from "./news";
 import { resetWithOptions } from "./reset";
 import { ResetAllModal, ResetChoice } from "./ResetAllModal";
@@ -189,6 +189,7 @@ export async function uninstallSeveral(games: GameSummary[], manageLaunchOptions
           const cleared = await clearLaunchOptions(game.appid, res.launch_dll ?? "", res.launch_env ?? []);
           if (!cleared.ok) failures.push(`${game.name}: uninstalled, but the launch options could not be cleaned up`);
         }
+        if (res.proton_log) await stopProtonLog(game.appid);
         done.push(game.name);
       } catch (e) {
         failures.push(`${game.name}: ${e}`);

@@ -210,10 +210,13 @@ export interface ActionResult {
   restored?: string[];
   /** Game files a Luma mod replaced in this install. */
   replaced?: string[];
+  /** HDRDeck had turned Proton's log on; PROTON_LOG=1 has to leave the launch options. */
+  proton_log?: boolean;
 }
 
 export interface ResetResult {
   ok: boolean;
+  proton_log?: boolean;
   error?: string | null;
   removed?: string[];
   restored?: string[];
@@ -298,7 +301,10 @@ export interface LogCheck {
   reshade: { version: string; bits: number; dll: string; exe: string } | null;
   apis: string[];
   findings: LogFinding[];
+  /** Proton's log of that launch, when there is one. `stop`: HDRDeck turned it on, so turn it off again. */
+  proton: { log: string; version: string | null; stop: boolean } | null;
 }
+export const recordProtonLog = callable<[appid: number, current: string], { options: string; changed: boolean }>("record_proton_log");
 export const checkLog = callable<[appid: number, lastPlayed: number], LogCheck>("check_log");
 
 export const resetCandidates = callable<[], { appid: number; name: string; files: number; modded: boolean }[]>(

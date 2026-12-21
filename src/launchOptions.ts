@@ -1,4 +1,4 @@
-import { launchOptionsApply, launchOptionsClear, launchOptionsOk } from "./backend";
+import { launchOptionsApply, launchOptionsClear, launchOptionsOk, recordProtonLog } from "./backend";
 
 /**
  * Reads a game's current Steam launch options. Resolves to null if Steam does
@@ -64,6 +64,19 @@ export async function clearLaunchOptions(appid: number, dlls: string | string[],
   const next = await launchOptionsClear(before, dlls, env);
   if (next !== before && !writeLaunchOptions(appid, next)) return { ok: false, after: null };
   return { ok: true, after: next };
+}
+
+/** Makes Proton write its log at the next launch. */
+export async function startProtonLog(appid: number): Promise<boolean> {
+  const before = await readLaunchOptions(appid);
+  if (before === null) return false;
+  const next = await recordProtonLog(appid, before);
+  return !next.changed || writeLaunchOptions(appid, next.options);
+}
+
+/** Turns the log off again; false if Steam did not take it. */
+export async function stopProtonLog(appid: number): Promise<boolean> {
+  return (await clearLaunchOptions(appid, [], ["PROTON_LOG"])).ok;
 }
 
 /** true = launch options are as they should be, false = need fixing, null = could not read them. */

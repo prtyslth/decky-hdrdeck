@@ -1,5 +1,5 @@
 import { resetGame } from "./backend";
-import { clearLaunchOptions, readLaunchOptions } from "./launchOptions";
+import { clearLaunchOptions, readLaunchOptions, stopProtonLog } from "./launchOptions";
 
 /** What a reset touches; each part can be picked on its own. */
 export interface ResetOptions {
@@ -79,6 +79,9 @@ export async function resetWithOptions(
     if (!opts.launchOptions && manageLaunchOptions && (res.launch_dlls?.length || res.launch_env?.length)) {
       const cleared = await clearLaunchOptions(appid, res.launch_dlls ?? [], res.launch_env ?? []);
       if (!cleared.ok) parts.push("could not clean up the launch options");
+    }
+    if (!opts.launchOptions && res.proton_log && !(await stopProtonLog(appid))) {
+      parts.push("could not take PROTON_LOG=1 out of the launch options");
     }
   }
   let launchCleared = false;
