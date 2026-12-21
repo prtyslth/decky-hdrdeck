@@ -348,6 +348,20 @@ try {
   await page.keyboard.press("Escape");
   await fullPage.waitFor({ state: "detached" });
   check(true, "B on the game list leaves the full page");
+  // The same with Decky 4's module search, and when Steam's history cannot be found at all.
+  await openFullPage("settings");
+  await page.evaluate(() => (window.__decky4 = true));
+  await fullPage.locator('nav [data-tab="settings"]').focus();
+  await page.keyboard.press("Escape");
+  await fullPage.locator('[data-page="games"]').waitFor();
+  check((await fullPage.count()) === 1, "Decky 4: B on another page goes back to the game list");
+  await openFullPage("settings");
+  await page.evaluate(() => (window.__decky4 = "none"));
+  await fullPage.locator('nav [data-tab="settings"]').focus();
+  await page.keyboard.press("Escape");
+  await fullPage.waitFor({ state: "detached" });
+  check(true, "without Steam's history, B leaves the page instead of getting stuck");
+  await page.evaluate(() => delete window.__decky4);
   await showQam();
 
   step = "advanced";

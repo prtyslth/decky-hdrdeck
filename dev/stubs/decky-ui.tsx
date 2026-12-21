@@ -326,7 +326,12 @@ const routerHistory = {
     window.dispatchEvent(new Event("hdrdeck-navigate"));
   },
 };
+// window.__decky4: like Decky 4, where only findVar finds it. "none": nothing does.
 export function findModuleExport(filter: (e: any) => boolean): any {
+  return (window as any).__decky4 ? undefined : findVar(filter);
+}
+export function findVar(filter: (e: any) => boolean): any {
+  if ((window as any).__decky4 === "none") return undefined;
   const candidate = { m_history: routerHistory };
   return filter(candidate) ? candidate : undefined;
 }
