@@ -43,7 +43,7 @@ export function HelpPage({ deck }: { deck: Deck }) {
         <Field
           focusable
           label="Game updates"
-          description="A game update can remove the installed files. The game's page says so, and Update puts them back."
+          description="A game update can remove or replace installed files. HDRDeck tells you, and Repair on the Updates page puts them back."
         />
       </Section>
       <Section title="About">

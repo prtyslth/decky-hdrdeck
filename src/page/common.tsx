@@ -11,6 +11,8 @@ export const pageState = {
   lastGame: null as number | null,
   /** Set while a game is open: closes it, back to the list. B anywhere on the page uses it. */
   closeGame: null as (() => void) | null,
+  /** The category the sidebar shows, e.g. "settings". */
+  shown: "games",
 };
 
 /** Progress of a running action and the outcome of the last one, at the top of a page. */

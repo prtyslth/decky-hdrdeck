@@ -1,6 +1,7 @@
 // The full-screen page (Decky route), laid out like Steam's and Decky's settings.
-import { Focusable, Navigation, SidebarNavigation, findModuleExport } from "@decky/ui";
-import { ReactNode, useState } from "react";
+import * as DFL from "@decky/ui";
+import { Focusable, Navigation, SidebarNavigation } from "@decky/ui";
+import { ReactNode, useLayoutEffect, useState } from "react";
 import { FaCog, FaGamepad, FaPuzzlePiece, FaQuestionCircle, FaSyncAlt, FaUndo } from "react-icons/fa";
 import { SurfaceContext } from "../layout";
 import { PAGE_ROUTE, TITLE } from "../store";
@@ -13,35 +14,38 @@ import { ResetPage } from "./ResetPage";
 import { SettingsPage } from "./SettingsPage";
 import { UpdatesPage } from "./UpdatesPage";
 
-/** Steam's router history (the one Decky itself uses), or null if it cannot be found. */
-function routerHistory(): { location?: { pathname?: string }; replace(path: string): void } | null {
-  try {
-    const history = findModuleExport((e: any) => e?.m_history)?.m_history;
-    return history && typeof history.replace === "function" ? history : null;
-  } catch {
-    return null;
+type RouterHistory = { replace(path: string): void };
+
+/** Steam's router history, or null if it cannot be found (it is internal to Steam and moves). */
+function routerHistory(): RouterHistory | null {
+  const has = (e: any) => typeof e?.m_history?.replace === "function";
+  // Decky 4 finds only exported objects with findModuleExport; findVar (new there) looks at the rest.
+  for (const find of [DFL.findModuleExport, (DFL as any).findVar]) {
+    try {
+      const history = find?.(has)?.m_history;
+      if (history) return history;
+    } catch {
+      // try the next way
+    }
   }
+  return null;
 }
 
 const GAMES_ROUTE = `${PAGE_ROUTE}/games`;
 
-function onGamesPage(): boolean {
-  const path = routerHistory()?.location?.pathname;
-  // The bare route shows the first page, Games.
-  return !path || path === PAGE_ROUTE || path === `${PAGE_ROUTE}/` || path.startsWith(GAMES_ROUTE);
-}
-
-/** Switches to the game list the way the sidebar does, so B there still leaves HDRDeck. */
-function toGamesPage() {
-  const history = routerHistory();
-  if (history) history.replace(GAMES_ROUTE);
-  else Navigation.Navigate(GAMES_ROUTE);
+/** Notes which page the sidebar shows: it only mounts the current one. */
+function Shown({ id, children }: { id: string; children: ReactNode }) {
+  useLayoutEffect(() => {
+    pageState.shown = id;
+  }, [id]);
+  return <>{children}</>;
 }
 
 export function HdrDeckPage() {
   // A new visit starts at the game list.
   useState(() => {
     pageState.game = null;
+    pageState.shown = "games";
     return null;
   });
   const deck = useDeck();
@@ -53,7 +57,11 @@ export function HdrDeckPage() {
     visible: true,
     title,
     icon,
-    content,
+    content: (
+      <Shown key={identifier} id={identifier}>
+        {content}
+      </Shown>
+    ),
   });
   const pages = [
     page("games", "Games", <FaGamepad />, <GamesPage deck={deck} />),
@@ -70,17 +78,17 @@ export function HdrDeckPage() {
       <Focusable
         style={{ height: "100%" }}
         onCancelButton={(evt) => {
+          evt.stopPropagation();
           if (pageState.closeGame) {
-            evt.stopPropagation();
             pageState.closeGame();
-          } else if (!onGamesPage()) {
-            evt.stopPropagation();
-            toGamesPage();
-          } else {
-            // Steam does not always go back by itself from a plugin's page (the sidebar keeps B).
-            evt.stopPropagation();
-            Navigation.NavigateBack();
+            return;
           }
+          // Switch to the game list the way the sidebar does (replace), so B there leaves HDRDeck.
+          // Without the history B leaves right away: Navigate would add a step and trap B in a loop.
+          const history = pageState.shown === "games" ? null : routerHistory();
+          if (history) history.replace(GAMES_ROUTE);
+          // Steam does not always go back by itself from a plugin's page (the sidebar keeps B).
+          else Navigation.NavigateBack();
         }}
       >
         <SidebarNavigation title={TITLE} showTitle pages={pages} />

@@ -49,8 +49,40 @@ jobs:
           path: out/decky-hdrdeck.zip
           if-no-files-found: error
 
+  # Drives the real UI against the real backend in a headless browser (see dev/README.md).
+  ui:
+    runs-on: ubuntu-latest
+    env:
+      NODE_PATH: /tmp/playwright/node_modules
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: npm install --prefix /tmp/playwright playwright@1.63.0 && /tmp/playwright/node_modules/.bin/playwright install --with-deps chromium
+      - run: pnpm ui:test
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ui-screenshots
+          path: dev/out/*.png
+
   release:
-    needs: build
+    needs: [build, ui]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -69,11 +101,13 @@ jobs:
         run: |
           version=$(python3 -c "import json; print(json.load(open('package.json'))['version'])")
           tag="v${version}-build.${GITHUB_RUN_NUMBER}"
-          subject=$(git log -1 --format=%s "$GITHUB_SHA")
+          # A merged pull request has its title in the body of the merge commit.
+          subject=$(git log -1 --format=%b "$GITHUB_SHA" | head -n 1)
+          subject=${subject:-$(git log -1 --format=%s "$GITHUB_SHA")}
           gh release create "$tag" out/decky-hdrdeck.zip \
             --target "$GITHUB_SHA" \
             --title "HDRDeck ${version} (build ${GITHUB_RUN_NUMBER})" \
-            --notes "Built from ${GITHUB_SHA::7}: ${subject}
+            --notes "${subject} (${GITHUB_SHA::7})
 
           Install on the Steam Deck: Decky → Settings → Developer → Install Plugin from URL:
           https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/decky-hdrdeck.zip" \
