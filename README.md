@@ -72,7 +72,7 @@ Below the buttons, **Details** shows the graphics API, mod notes and file locati
 - pick a different mod under **HDR mod** (any RenoDX wiki mod, a generic engine mod, a Luma mod, none, or **Keep my own RenoDX mod** when you installed one yourself),
 - force the ReShade DLL name (`dxgi.dll`, `d3d11.dll`, `d3d12.dll`, `d3d9.dll`, `opengl32.dll`, `dinput8.dll`, …),
 - choose a different install folder from the executables that were found,
-- install an `.addon64`/`.addon32` you downloaded yourself. This is for mods that are only on Nexus or Discord: download the file to `~/Downloads` and use **Install addon from file**,
+- install an `.addon64`/`.addon32` you downloaded yourself. This is for mods that are only on Nexus or Discord: download the file to `~/Downloads` and use **Install addon from file** (it is right below **Open mod page** for these games),
 - reset the game, and delete its backups.
 
 If reshade.me can't be reached, put `ReShade_Setup_X.Y.Z_Addon.exe` into `~/Downloads`. The plugin uses it automatically.

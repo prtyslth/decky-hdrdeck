@@ -360,10 +360,12 @@ try {
   check((await installedGroup.innerText()).includes("ReShade and RenoDX"), "the page lists every game with what is installed");
   check((await installedGroup.locator(".icon img").count()) >= 1, "the page's game list shows Steam icons");
   await installedGroup.getByText("ELDEN RING", { exact: true }).click();
-  await pageSection("ELDEN RING").getByText("Installed as dxgi.dll", { exact: false }).first().waitFor();
+  await fullPage.locator('[data-page="games"]').getByText("Installed as dxgi.dll", { exact: false }).first().waitFor();
   check(true, "a game opens from the list, with the same actions as in the panel");
-  await page.waitForFunction(() => document.activeElement?.textContent === "Back to all games");
-  check(true, "opening a game moves the focus onto the game, not the sidebar");
+  await page.waitForFunction(() => document.activeElement?.textContent === "Update");
+  check(true, "opening a game puts the focus on its main button, not the sidebar");
+  const header = fullPage.locator('[data-field="ELDEN RING"]');
+  check((await header.locator(".icon img").count()) === 1 && (await header.innerText()).includes("ReShade and RenoDX"), "the game page shows the game's icon, name and what is installed");
   await shot("3b-page-game");
   // Details opened here are closed again the next time a game opens.
   await fullPage.locator('[data-field="Details"][role="button"]').click();
@@ -717,6 +719,36 @@ try {
   check((await launchOptions())[SF] === "-quick", "and its own launch options");
   check(!(await page.evaluate(() => window.__verified ?? [])).includes(SF), "Steam is not asked to verify it");
 
+  step = "game page";
+  await openFullPage("games");
+  await fullPage.locator('[data-page="games"] .field').filter({ has: page.getByText("Mafia III: Definitive Edition", { exact: true }) }).first().click();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Install ReShade and Luma");
+  check(true, "in a game without HDRDeck, Install has the focus");
+  const order = await fullPage.locator('[data-page="games"] button').allInnerTexts();
+  check(order.indexOf("Install ReShade and Luma") === 1, `and is the first button after Back (${order.slice(0, 4).join(" | ")})`);
+  await shot("8d-page-install");
+  await pageButton("Back to all games").click();
+  // One A press opens the game and could reach the button that gets the focus: nothing may install.
+  await page.evaluate(() => {
+    const row = [...document.querySelectorAll('[data-page="games"] .field')].find((e) => e.textContent.includes("Mafia III: Definitive Edition"));
+    row.click();
+    return new Promise((done) => setTimeout(() => {
+      document.querySelector(".hdrdeck-primary button")?.click();
+      done();
+    }, 150));
+  });
+  await page.waitForTimeout(700);
+  check(!(await state()).installs[360430] && !(await page.locator(".modal").count()), "the press that opens a game does not press Install");
+  await pageButton("Install ReShade only").click();
+  await pageButton("Add Luma mod").or(pageButton("Update")).first().waitFor();
+  check((await fullPage.locator(".hdrdeck-primary button").innerText()) !== "Install ReShade only" && (await fullPage.locator(".hdrdeck-primary button").innerText()).startsWith("Add"), "with ReShade but no mod, adding the mod is the main button");
+  check((await pageButton("Update").count()) === 1, "and Update is still there");
+  await pageButton("Uninstall").click();
+  await confirmModal("Remove ReShade", "Uninstall");
+  await pageButton("Install ReShade and Luma").waitFor();
+  await page.locator("#close-page").click();
+  await showQam();
+
   step = "needs Proton";
   const HADES = 1145360;
   await selectGame("Hades");
@@ -753,13 +785,19 @@ try {
   check((await page.evaluate(() => document.activeElement?.textContent)) === "Check again", "the focus stays on the button, which now checks again");
   await button("Check again").click();
   await button("Still the Linux version").waitFor();
+  await openFullPage("games");
+  await fullPage.locator('[data-page="games"] .field').filter({ has: page.getByText("Hades", { exact: true }) }).first().click();
+  await pageButton("Check again").waitFor();
+  await page.waitForTimeout(700);
   const world = path.dirname((await state()).home);
   const hadesDir = findDir(world, "Hades");
-  writeFileSync(path.join(hadesDir, "Hades.exe"), readFileSync(path.join(findDir(world, "DOOMEternal"), "DOOMEternalx64vk.exe")));
-  await button("Check again").waitFor();
-  await button("Check again").click();
-  await qam.locator('[data-field="ReShade"]').waitFor();
-  check(!(await button("Check again").count()), "once the Windows files are there, the normal game page opens");
+  writeFileSync(path.join(hadesDir, "Hades.exe"), readFileSync(path.join(findDir(world, "Mafia III"), "mafia3definitiveedition.exe")));
+  await pageButton("Check again").click();
+  await pageButton("Install ReShade and RenoDX").waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent === "Install ReShade and RenoDX");
+  check(true, "once the Windows files are there, the normal game page opens with the focus on Install");
+  await page.locator("#close-page").click();
+  await showQam();
 
   step = "reset all";
   await openFullPage("reset");

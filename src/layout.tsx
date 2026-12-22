@@ -3,6 +3,9 @@
 import { DialogControlsSection, DialogControlsSectionHeader, PanelSection, PanelSectionRow } from "@decky/ui";
 import { ReactNode, createContext, useContext } from "react";
 
+/** Around a game's main button, which gets the focus when the game opens on the page. */
+export const PRIMARY_CLASS = "hdrdeck-primary";
+
 export type Surface = "panel" | "page";
 export const SurfaceContext = createContext<Surface>("panel");
 
