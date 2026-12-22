@@ -10,7 +10,7 @@ import { GameIcon } from "../GameIcon";
 import { PRIMARY_CLASS, Section } from "../layout";
 import { Progress } from "../Progress";
 import { onGameChanged } from "../QuickAccess";
-import { gameStatus, groupGames, hasMod, modStatus, plural, runningAppId } from "../store";
+import { closedByPress, gameStatus, groupGames, hasMod, modStatus, plural, runningAppId } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows, pageState } from "./common";
 
@@ -35,6 +35,9 @@ export function GamesPage({ deck }: { deck: Deck }) {
   const returning = useRef(false);
   const showingGame = game !== null && !!settings && !!overview && !!games?.some((g) => g.appid === game);
 
+  // Changes when Steam brought the Windows version: the page is a new one then, with a new main button.
+  const hasExe = games?.find((g) => g.appid === game)?.has_exe;
+
   useEffect(() => {
     if (!showingGame) return;
     pageState.closeGame = () => setGame(null);
@@ -44,7 +47,9 @@ export function GamesPage({ deck }: { deck: Deck }) {
     let tries = 0;
     let first: HTMLElement | null = null;
     const timer = setInterval(() => {
-      const moved = first && document.activeElement !== first && document.activeElement !== document.body;
+      const doc = gameView.current?.ownerDocument; // Steam's window, not the one plugins run in
+      if (!doc) return;
+      const moved = first?.isConnected && doc.activeElement !== first && doc.activeElement !== doc.body;
       const main = gameView.current?.querySelector<HTMLElement>(`.${PRIMARY_CLASS} button:not([disabled])`);
       if (main && !moved) main.focus();
       if (main || moved || ++tries > 60) return clearInterval(timer);
@@ -57,7 +62,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
       clearInterval(timer);
       pageState.closeGame = null;
     };
-  }, [showingGame, game]);
+  }, [showingGame, game, hasExe]);
 
   useEffect(() => {
     if (game !== null || !returning.current) return;
@@ -129,7 +134,10 @@ export function GamesPage({ deck }: { deck: Deck }) {
       focusable
       highlightOnFocus
       preferredFocus={g.appid === pageState.lastGame}
-      onActivate={() => setGame(g.appid)}
+      onActivate={() => {
+        closedByPress(); // the game's main button gets the focus right away
+        setGame(g.appid);
+      }}
       childrenContainerWidth="min"
     >
       <FaChevronRight />

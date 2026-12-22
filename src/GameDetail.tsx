@@ -30,7 +30,7 @@ import { NeedsProton } from "./NeedsProton";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
 import { ResetGameModal } from "./ResetGameModal";
-import { activeActionSignal, isShortcut, lastPlayed, onButton, progressSignal, setButtonText, useButtonText, useSignal } from "./store";
+import { activeActionSignal, isSamePress, isShortcut, lastPlayed, onButton, progressSignal, setButtonText, useButtonText, useSignal } from "./store";
 
 /** The mod list for the "HDR mod" dropdown, one group per kind of mod. */
 function modGroups(choices: { data: string; label: string }[]): DropdownOption[] {
@@ -635,9 +635,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
 
   const installMod = match.downloadable && !detail.blocked;
   // The mod is only offered on its own page.
-  const manual = match.kind !== "none" && !match.downloadable;
+  const manual = !keepOwn && match.kind !== "none" && !match.downloadable;
   // Then its file is picked right there; otherwise that is an advanced option.
-  const showFileButton = manual && !isLuma && !status.installed;
+  const showFileButton = manual && !isLuma && !status.addon_file;
   const openModPage = () => {
     Navigation.CloseSideMenus();
     Navigation.NavigateToExternalWeb(externalPage!);
@@ -649,48 +649,21 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       </ButtonItem>
     </Row>
   );
-  const installOnlyButton = (
+  const addMod = async () => {
+    const conflicts = await confirmMoves(true);
+    if (conflicts) await run("Install", () => installAddonOnly(appid, null, conflicts === "delete"), "add-mod");
+  };
+  const removeModButton = status.addon_file && (
     <Row>
       <ButtonItem
         layout="below"
-        disabled={locked || !detail.dll_name}
-        onClick={() => doInstall(false)}
-        description={actionBar("install-only")}
+        disabled={locked}
+        onClick={() => run("Remove", () => removeAddon(appid), "remove-mod")}
+        description={actionBar("remove-mod")}
       >
-        {actionText("install-only", "Install ReShade only")}
+        {actionText("remove-mod", `Remove ${modWord(status.addon_kind)} mod`)}
       </ButtonItem>
     </Row>
-  );
-  const modButtons = (
-    <>
-      {!status.addon_file && match.downloadable && (
-        <Row>
-          <ButtonItem
-            layout="below"
-            disabled={locked || !!detail.blocked}
-            onClick={async () => {
-              const conflicts = await confirmMoves(true);
-              if (conflicts) await run("Install", () => installAddonOnly(appid, null, conflicts === "delete"), "add-mod");
-            }}
-            description={actionBar("add-mod")}
-          >
-            {actionText("add-mod", `Add ${mod} mod`)}
-          </ButtonItem>
-        </Row>
-      )}
-      {status.addon_file && (
-        <Row>
-          <ButtonItem
-            layout="below"
-            disabled={locked}
-            onClick={() => run("Remove", () => removeAddon(appid), "remove-mod")}
-            description={actionBar("remove-mod")}
-          >
-            {actionText("remove-mod", `Remove ${modWord(status.addon_kind)} mod`)}
-          </ButtonItem>
-        </Row>
-      )}
-    </>
   );
   const uninstallButton = (
     <Row>
@@ -736,28 +709,36 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     );
   }
 
-  // The one thing to do next. It is always the same element, so the focus stays on it when an
-  // install turns "Install" into "Update".
-  const installText = installMod ? `Install ReShade and ${mod}` : "Install ReShade only";
-  const primary = status.installed ? (
-    <ButtonItem layout="below" disabled={locked} onClick={doUpdate} description={actionBar("update")}>
-      {actionText("update", updateText ?? "Update")}
-    </ButtonItem>
-  ) : manual && externalPage ? (
-    <ButtonItem layout="below" onClick={openModPage}>
-      Open mod page
-    </ButtonItem>
-  ) : (
-    <ButtonItem
-      layout="below"
-      disabled={locked || !detail.dll_name}
-      onClick={() => doInstall(installMod)}
-      description={actionBar(installMod ? "install" : "install-only")}
-    >
-      {actionText(installMod ? "install" : "install-only", installText)}
+  // The one thing to do next: get the mod in, then keep it up to date. It is always the same
+  // element, so the focus stays on it when an install turns "Install" into "Update".
+  const updateMod = { id: "update", text: updateText ?? "Update", onClick: doUpdate, disabled: false };
+  const installOnly = { id: "install-only", text: "Install ReShade only", onClick: () => doInstall(false), disabled: !detail.dll_name };
+  const main = status.addon_file
+    ? updateMod
+    : manual && externalPage
+      ? { id: "mod-page", text: "Open mod page", onClick: openModPage, disabled: false }
+      : status.installed
+        ? installMod && !keepOwn
+          ? { id: "add-mod", text: `Add ${mod} mod`, onClick: addMod, disabled: false }
+          : updateMod
+        : installMod
+          ? { id: "install", text: `Install ReShade and ${mod}`, onClick: () => doInstall(true), disabled: !detail.dll_name }
+          : installOnly;
+  const actionButton = (action: typeof main, onClick = action.onClick) => (
+    <ButtonItem layout="below" disabled={locked || action.disabled} onClick={onClick} description={actionBar(action.id)}>
+      {actionText(action.id, action.text)}
     </ButtonItem>
   );
-  const primaryIsInstallOnly = !installMod && !(manual && externalPage);
+  // On the page it has the focus right after a game was opened with A; that press must not reach it.
+  const primary = actionButton(main, () => (!compact && isSamePress() ? undefined : main.onClick()));
+  // What the main button is not doing right now. In the panel these are under Advanced options.
+  const otherActions = (
+    <>
+      {!status.installed && main !== installOnly && <Row>{actionButton(installOnly)}</Row>}
+      {status.installed && main !== updateMod && <Row>{actionButton(updateMod)}</Row>}
+      {removeModButton}
+    </>
+  );
 
   return (
     <>
@@ -794,7 +775,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           <div className={PRIMARY_CLASS}>{primary}</div>
         </Row>
         {showFileButton && fileButton}
-        {manual && (
+        {manual && !status.addon_file && (
           <Row>
             <Field
               label="Manual download"
@@ -942,7 +923,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           </Row>
         )}
         {otherTools.length > 0 && resetButton}
-        {externalPage && !(manual && !status.installed) && (
+        {externalPage && main.id !== "mod-page" && (
           <Row>
             <ButtonItem layout="below" onClick={openModPage}>
               Open mod page
@@ -951,8 +932,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
         )}
       </Part>
       <Part title="More">
-        {!compact && !status.installed && !primaryIsInstallOnly && installOnlyButton}
-        {!compact && status.installed && modButtons}
+        {!compact && otherActions}
         {!compact && status.installed && uninstallButton}
         {lastAction && (
           <Row>
@@ -1033,8 +1013,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           </Collapsible>
         )}
         <Collapsible id="game-advanced" label="Advanced options">
-          {compact && !status.installed && (installMod || manual) && installOnlyButton}
-          {compact && status.installed && modButtons}
+          {compact && otherActions}
           <Row>
             <Dropdown
               layout="below"
