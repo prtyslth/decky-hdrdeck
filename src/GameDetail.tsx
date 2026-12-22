@@ -861,7 +861,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               </Row>
             </>
           )}
-          {logCheck?.reshade && (
+          {!askHdr && logCheck?.reshade && (
             <Row>
               <Field
                 label="Last launch"
@@ -873,18 +873,18 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               />
             </Row>
           )}
-          {logCheck?.findings.map((f, i) => (
+          {!askHdr && logCheck?.findings.map((f, i) => (
             <Row key={`log-${i}`}>
               <Field label={f.title} description={f.text} />
             </Row>
           ))}
-          {logCheck && saidNo.has(appid) && (
+          {!askHdr && logCheck && saidNo.has(appid) && (
             // The log can be fine and the picture still not HDR: the game's own setting is the usual reason.
             <Row>
               <Field label="The game's HDR setting" description={hdr ? HDR_CHOICE_HELP : NO_HDR_HELP} />
             </Row>
           )}
-          {status.installed && logCheck && !logCheck.proton && (saidNo.has(appid) || logCheck.findings.some((f) => f.level !== "ok")) && (
+          {!askHdr && status.installed && logCheck && !logCheck.proton && (saidNo.has(appid) || logCheck.findings.some((f) => f.level !== "ok")) && (
             <Row>
               <ButtonItem
                 layout="below"
