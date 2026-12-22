@@ -6,11 +6,11 @@ import { closeSections } from "../Collapsible";
 import { FaChevronRight } from "react-icons/fa";
 import { GameSummary } from "../backend";
 import { GameDetail } from "../GameDetail";
-import { GameIcon, GameTitle } from "../GameIcon";
+import { GameIcon, GameTitle, ModStatus } from "../GameIcon";
 import { PRIMARY_CLASS, Section } from "../layout";
 import { Progress } from "../Progress";
 import { onGameChanged } from "../QuickAccess";
-import { closedByPress, gameStatus, groupGames, hasMod, modStatus, plural, runningAppId } from "../store";
+import { closedByPress, groupGames, hasMod, plural, runningAppId } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows, pageState } from "./common";
 
@@ -99,7 +99,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
             {summary && (
               // Like the panel's header: icon, name and what is installed.
               <Field
-                label={<GameTitle name={summary.name} status={modStatus(summary)} />}
+                label={<GameTitle name={summary.name} status={<ModStatus game={summary} />} />}
                 icon={<GameIcon appid={game} size={48} />}
                 bottomSeparator="none"
               />
@@ -129,7 +129,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
       className={`hdrdeck-game-${g.appid}`}
       label={g.name}
       icon={<GameIcon appid={g.appid} size={32} />}
-      description={gameStatus(g)}
+      description={<ModStatus game={g} warnAnticheat />}
       focusable
       highlightOnFocus
       preferredFocus={g.appid === pageState.lastGame}

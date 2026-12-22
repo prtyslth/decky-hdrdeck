@@ -36,6 +36,7 @@ TOOL_APPIDS = {
 }
 
 STATE_FULLY_INSTALLED = 4
+STATE_UPDATING = 2 | 256 | 512 | 1024  # update required, running, paused, started
 
 
 @dataclass
@@ -49,6 +50,7 @@ class SteamApp:
     last_updated: int
     size_on_disk: int
     shortcut: bool = False  # a non-Steam game (see shortcuts.py)
+    updating: bool = False  # Steam has an update to download or is at it
 
     def to_dict(self) -> Dict:
         return asdict(self)
@@ -126,6 +128,7 @@ def read_app_manifest(path: str, library: str) -> Optional[SteamApp]:
         buildid=str(vdf.get(state, "buildid") or ""),
         last_updated=_int(vdf.get(state, "LastUpdated")),
         size_on_disk=_int(vdf.get(state, "SizeOnDisk")),
+        updating=bool(_int(vdf.get(state, "StateFlags")) & STATE_UPDATING),
     )
 
 

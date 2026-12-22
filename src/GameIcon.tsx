@@ -1,5 +1,7 @@
-import { gamepadDialogClasses } from "@decky/ui";
+import { gamepadDialogClasses, gamepadTabbedPageClasses } from "@decky/ui";
 import { ReactNode } from "react";
+import { GameSummary } from "./backend";
+import { modStatus } from "./store";
 
 /** The game's icon as Steam shows it in the library, or null if Steam has none. */
 export function gameIconUrl(appid: number): string | null {
@@ -22,7 +24,7 @@ export function GameIcon({ appid, size = 24 }: { appid: number; size?: number })
  * A game's name with its status right below, next to a large icon. Steam puts a Field's own
  * description under the icon, so this is the label, with Steam's style for descriptions.
  */
-export function GameTitle({ name, status }: { name: string; status: string }) {
+export function GameTitle({ name, status }: { name: string; status: ReactNode }) {
   const steamStyle = gamepadDialogClasses?.FieldDescription;
   return (
     <div>
@@ -31,6 +33,31 @@ export function GameTitle({ name, status }: { name: string; status: string }) {
         {status}
       </div>
     </div>
+  );
+}
+
+/**
+ * A game's installed mods as labels, then the rest of its status as text. The labels are the
+ * number badges of Steam's library tabs; without Steam's style the mods are listed as text.
+ */
+export function ModStatus({ game, warnAnticheat }: { game: GameSummary; warnAnticheat?: boolean }) {
+  const { mods, text } = modStatus(game);
+  const { TabBadge: shape, TabCountBadge: color } = gamepadTabbedPageClasses ?? {};
+  // In every list, so nobody installs into such a game without seeing it.
+  const warning = warnAnticheat && game.anticheat?.length ? "Anti-cheat, ban risk online. " : "";
+  if (!mods.length || !shape || !color) return <>{warning + [mods.join(", "), text].filter(Boolean).join(". ")}</>;
+  return (
+    <>
+      {warning && <div>{warning}</div>}
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px", marginTop: "2px" }}>
+        {mods.map((mod) => (
+          <span key={mod} className={`${shape} ${color}`} style={{ whiteSpace: "nowrap" }}>
+            {mod}
+          </span>
+        ))}
+        {text && <span>{text}</span>}
+      </div>
+    </>
   );
 }
 

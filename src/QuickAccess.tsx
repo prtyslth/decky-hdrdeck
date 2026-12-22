@@ -4,13 +4,12 @@ import { useEffect, useState } from "react";
 import { BUTTON, copyInstallUrl, updatePlugin } from "./actions";
 import { closeSections } from "./Collapsible";
 import { GameDetail } from "./GameDetail";
-import { GameIcon, GameTitle } from "./GameIcon";
+import { GameIcon, GameTitle, ModStatus } from "./GameIcon";
 import { GamePicker } from "./GamePicker";
 import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
-import { showSplash } from "./Splash";
 import { useCanSelfUpdate } from "./selfUpdate";
-import { PAGE_ROUTE, bumpData, modStatus, runningAppId, useButtonText } from "./store";
+import { PAGE_ROUTE, bumpData, runningAppId, useButtonText } from "./store";
 import { loadGames, loadOverview, useDeck } from "./useDeck";
 
 // The panel is re-mounted every time it opens; remember what the user picked.
@@ -71,10 +70,6 @@ export function QuickAccess() {
     }
   }, [games]);
 
-  useEffect(() => {
-    if (overview) showSplash(overview.splash, overview.settings.reshade_gamepad);
-  }, [overview]);
-
   const current = games?.find((g) => g.appid === selected) ?? null;
   // "Last action" only right after something happened; the full page keeps it.
   const recentAction = useRecent(deck.lastAction, LAST_ACTION_MS);
@@ -101,7 +96,7 @@ export function QuickAccess() {
               <Row>
                 <Field
                   // Anti-cheat has its own row right below.
-                  label={<GameTitle name={current.name} status={modStatus(current)} />}
+                  label={<GameTitle name={current.name} status={<ModStatus game={current} />} />}
                   icon={<GameIcon appid={current.appid} size={40} />}
                   bottomSeparator="none"
                 />

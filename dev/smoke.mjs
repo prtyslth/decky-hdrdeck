@@ -152,18 +152,13 @@ const shot = (name) => page.screenshot({ path: path.join(shots, `${name}.png`), 
 try {
   step = "open";
   await page.goto(base);
-  const welcome = page.locator(".modal", { hasText: "Welcome to HDRDeck" });
-  await welcome.waitFor();
-  check((await welcome.innerText()).includes("Hold L1 + R1"), "the first time, a welcome explains HDRDeck");
-  await shot("0-welcome");
-  await welcome.getByRole("button", { name: "Get started", exact: true }).click();
-  await welcome.waitFor({ state: "detached" });
+  await gamePicker.waitFor();
   await page.locator("#toggle-qam").click();
   await qam.waitFor({ state: "detached" });
   await showQam();
   await gamePicker.waitFor();
   await page.waitForTimeout(500);
-  check(!(await page.locator(".modal").count()), "the welcome does not come back");
+  check(!(await page.locator(".modal").count()), "no dialog opens by itself, not even the first time");
   check((await gamePicker.innerText()) === "Select a game", "the game button asks for a game");
   await openPicker();
   const rows = await pickerRows();
@@ -361,7 +356,7 @@ try {
   check((await pageSection("ReShade").innerText()).includes("Latest version: 6.6.2"), "latest ReShade version is shown");
   await openFullPage("games");
   const installedGroup = pageSection("Installed by HDRDeck (1)");
-  check((await installedGroup.innerText()).includes("ReShade 6.6.2, RenoDX"), "the page lists every game with what is installed");
+  check((await installedGroup.locator(".tab-badge.tab-count-badge").allInnerTexts()).join() === "ReShade 6.6.2,RenoDX", "the page lists every game with what is installed");
   check((await installedGroup.locator(".icon img").count()) >= 1, "the page's game list shows Steam icons");
   await installedGroup.getByText("ELDEN RING", { exact: true }).click();
   await fullPage.locator('[data-page="games"]').getByText("Installed as dxgi.dll", { exact: false }).first().waitFor();
@@ -369,7 +364,7 @@ try {
   await page.waitForFunction(() => document.activeElement?.textContent === "Update");
   check(true, "opening a game puts the focus on its main button, not the sidebar");
   const header = fullPage.locator('[data-field="ELDEN RING"]');
-  check((await header.locator(".icon img").count()) === 1 && (await header.innerText()).includes("ReShade 6.6.2, RenoDX"), "the game page shows the game's icon, name and what is installed");
+  check((await header.locator(".icon img").count()) === 1 && (await header.locator(".tab-badge.tab-count-badge").allInnerTexts()).join() === "ReShade 6.6.2,RenoDX", "the game page shows the game's icon, name and what is installed");
   await shot("3b-page-game");
   // Details opened here are closed again the next time a game opens.
   await fullPage.locator('[data-field="Details"][role="button"]').click();
@@ -757,6 +752,7 @@ try {
   const HADES = 1145360;
   await selectGame("Hades");
   await button("Switch to Proton…").waitFor();
+  const waiting = qam.locator('[data-field="Waiting for the Windows version"]');
   check(!(await button("Install ReShade and RenoDX").count()), "a Linux version offers no install");
   await shot("8c-needs-proton");
   await page.waitForTimeout(700); // a press right after a dialog (here: the game list) is ignored
@@ -772,7 +768,14 @@ try {
   await page.evaluate(() => (window.__noToolList = true));
   await button("Switch to Proton…").click();
   await confirmModal("Switch to the Windows version", "Switch");
-  await qam.locator('[data-field="Set to proton_10"]').waitFor();
+  await qam.locator('[data-field="Switching to Proton"]').waitFor();
+  check(await button("Switch to Proton…").isEnabled(), "while Steam is asked, the row says so and the button stays as it is");
+  // Steam re-creates the panel when a dialog opens: the switch must not get lost with the old one.
+  await page.locator("#toggle-qam").click();
+  await qam.waitFor({ state: "detached" });
+  await showQam();
+  await waiting.waitFor();
+  check((await page.evaluate((id) => window.__compatTools[id], HADES)) === "proton_10", "a panel re-created during the switch shows the next step");
   check(true, "without a list from Steam, the known versions are tried until it takes one");
   await page.evaluate((id) => {
     window.__noToolList = false;
@@ -795,23 +798,28 @@ try {
   const switchButton = await button("Switch to Proton…").elementHandle();
   await switchModal.getByRole("button", { name: "Switch", exact: true }).click();
   await switchButton.evaluate((b) => b.focus()); // Steam gives the focus back to the pressed button
-  await qam.locator('[data-field="Set to proton_10"]').waitFor();
+  await waiting.waitFor();
   check((await page.evaluate((id) => window.__compatTools[id], HADES)) === "proton_10", "it counts as switched when Steam reports the version behind it");
-  await button("Check again").waitFor();
-  check((await page.evaluate(() => document.activeElement?.textContent)) === "Check again", "the focus stays on the button, which now checks again");
-  await button("Check again").click();
-  await button("Still the Linux version").waitFor();
+  await button("Open Downloads").waitFor();
+  check((await page.evaluate(() => document.activeElement?.textContent)) === "Open Downloads", "the focus stays on the button, which now opens Steam's downloads");
+  check((await waiting.innerText()).includes("proton_10"), "the page names the Proton in use");
+  await shot("8d-waiting-for-windows");
   await openFullPage("games");
   await fullPage.locator('[data-page="games"] .field').filter({ has: page.getByText("Hades", { exact: true }) }).first().click();
-  await pageButton("Check again").waitFor();
-  await page.waitForTimeout(700);
+  await pageButton("Open Downloads").waitFor();
   const world = path.dirname((await state()).home);
-  const hadesDir = findDir(world, "Hades");
-  writeFileSync(path.join(hadesDir, "Hades.exe"), readFileSync(path.join(findDir(world, "Mafia III"), "mafia3definitiveedition.exe")));
-  await pageButton("Check again").click();
-  await pageButton("Install ReShade and RenoDX").waitFor();
+  const manifest = path.join(findDir(world, "Hades"), "..", "..", "appmanifest_1145360.acf");
+  const installedManifest = readFileSync(manifest, "utf8");
+  const setFlags = (flags) => writeFileSync(manifest, installedManifest.replace(/("StateFlags"\s+)"\d+"/, `$1"${flags}"`));
+  setFlags(1026); // Steam is updating it
+  writeFileSync(path.join(findDir(world, "Hades"), "Hades.exe"), readFileSync(path.join(findDir(world, "Mafia III"), "mafia3definitiveedition.exe")));
+  await page.waitForResponse((r) => r.request().postData()?.includes("windows_ready"), { timeout: 15000 });
+  await page.waitForTimeout(500);
+  check(await pageButton("Open Downloads").isVisible(), "a download that is not finished does not count, even with an .exe there");
+  setFlags(4);
+  await pageButton("Install ReShade and RenoDX").waitFor({ timeout: 15000 });
   await page.waitForFunction(() => document.activeElement?.textContent === "Install ReShade and RenoDX");
-  check(true, "once the Windows files are there, the normal game page opens with the focus on Install");
+  check(true, "once the download is done, the normal game page opens by itself with the focus on Install");
   await page.locator("#close-page").click();
   await showQam();
 
@@ -889,12 +897,20 @@ try {
 
   step = "what's new";
   const whatsNew = page.locator(".modal", { hasText: "What's new in HDRDeck" });
-  await openFullPage("help");
+  await openFullPage("settings");
+  await fullPage.locator(".item", { hasText: "How to get HDR in a game" }).locator("button").click();
+  const welcome = page.locator(".modal", { hasText: "Welcome to HDRDeck" });
+  await welcome.waitFor();
+  check((await welcome.innerText()).includes("Hold L1 + R1"), "Settings opens the welcome, which explains HDRDeck");
+  await shot("0-welcome");
+  await welcome.getByRole("button", { name: "Get started", exact: true }).click();
+  await welcome.waitFor({ state: "detached" });
+  await page.waitForTimeout(700); // a press right after a dialog is ignored
   await fullPage.locator(".item", { hasText: "The changes of the last versions" }).locator("button").click();
   await whatsNew.waitFor();
   await page.keyboard.press("Escape");
   await whatsNew.waitFor({ state: "detached" });
-  check((await fullPage.count()) === 1, "Help opens the news again, and B closes only that");
+  check((await fullPage.count()) === 1, "Settings opens the news too, and B closes only that");
   const showNews = fullPage.locator(".item", { hasText: "The changes of the last versions" }).locator("button");
   await showNews.click();
   await whatsNew.waitFor();
@@ -911,20 +927,9 @@ try {
   await showNews.click();
   await whatsNew.waitFor();
   check(true, "a later press does");
+  await shot("9b-whats-new");
   await page.keyboard.press("Escape");
   await whatsNew.waitFor({ state: "detached" });
-  const toastsBefore = await toasts();
-  await fetch(`${base}/seen?version=0.3.0`);
-  await page.reload();
-  await whatsNew.waitFor();
-  check((await whatsNew.locator(".dialog-section").count()) === 3, "after an update, the changes of the last versions are shown");
-  await shot("9b-whats-new");
-  await whatsNew.getByRole("button", { name: "Close", exact: true }).click();
-  await page.reload();
-  await gamePicker.waitFor();
-  await page.waitForTimeout(500);
-  check(!(await page.locator(".modal").count()), "and only once");
-  await page.evaluate((t) => (window.__toasts = [...t, ...(window.__toasts ?? [])]), toastsBefore);
 
   step = "toasts";
   const long = (await toasts()).filter((t) => t.length > 42);

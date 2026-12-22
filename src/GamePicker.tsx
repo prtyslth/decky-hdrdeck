@@ -12,8 +12,8 @@ import {
 import { useState } from "react";
 import { FaChevronRight } from "react-icons/fa";
 import { GameSummary } from "./backend";
-import { GameIcon } from "./GameIcon";
-import { closedByPress, gameStatus, groupGames, hasMod, isSamePress } from "./store";
+import { GameIcon, ModStatus } from "./GameIcon";
+import { closedByPress, groupGames, hasMod, isSamePress } from "./store";
 
 /**
  * The panel's game choice: a button that opens the list of games in a dialog.
@@ -46,7 +46,7 @@ function GamePickerModal({ games: all, selected, onPick, closeModal }: PickerPro
       key={g.appid}
       label={g.name}
       icon={<GameIcon appid={g.appid} size={32} />}
-      description={gameStatus(g)}
+      description={<ModStatus game={g} warnAnticheat />}
       focusable
       highlightOnFocus
       preferredFocus={g.appid === selected}

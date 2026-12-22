@@ -7,6 +7,14 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.18.0",
+    changes: [
+      { title: "No more dialogs on their own", text: "Welcome and What's new only open from the Settings page." },
+      { title: "Installed mods as labels", text: "What is installed in a game stands out below its name." },
+      { title: "Switch to Proton", text: "The page shows one clear step at a time and goes on by itself when Steam has downloaded the Windows version." },
+    ],
+  },
+  {
     version: "0.17.1",
     changes: [
       { title: "Switch to Proton", text: "It no longer depends on a list that newer Steam versions don't give out. If it still fails, the page says what was tried." },
@@ -58,16 +66,3 @@ export const RELEASES: Release[] = [
     ],
   },
 ];
-
-const parts = (version: string) => version.split("-")[0].split(".").map(Number);
-
-export function isNewer(a: string, b: string): boolean {
-  const [x, y] = [parts(a), parts(b)];
-  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
-  return false;
-}
-
-/** The versions after `since`, at most the last three: nobody reads a longer list. */
-export function releasesSince(since: string): Release[] {
-  return RELEASES.filter((r) => isNewer(r.version, since)).slice(0, 3);
-}

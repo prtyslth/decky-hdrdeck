@@ -1,6 +1,8 @@
-import { DialogBody, ToggleField } from "@decky/ui";
+import { ButtonItem, DialogBody, ToggleField } from "@decky/ui";
 import { Section } from "../layout";
 import { Progress } from "../Progress";
+import { showWelcome, showWhatsNew } from "../Splash";
+import { isSamePress } from "../store";
 import { Deck, changeSetting } from "../useDeck";
 
 export function SettingsPage({ deck }: { deck: Deck }) {
@@ -63,6 +65,14 @@ export function SettingsPage({ deck }: { deck: Deck }) {
           checked={settings.experimental}
           onChange={(v) => changeSetting({ experimental: v })}
         />
+      </Section>
+      <Section title="About HDRDeck">
+        <ButtonItem layout="inline" label="What's new" description="The changes of the last versions" onClick={() => isSamePress() || showWhatsNew()}>
+          Show
+        </ButtonItem>
+        <ButtonItem layout="inline" label="Welcome" description="How to get HDR in a game" onClick={() => isSamePress() || showWelcome(settings.reshade_gamepad)}>
+          Show
+        </ButtonItem>
       </Section>
     </DialogBody>
   );

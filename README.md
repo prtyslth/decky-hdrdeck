@@ -43,7 +43,7 @@ Every push to `main` builds, tests and publishes a new release automatically (`.
 
 ## Use
 
-The first time HDRDeck opens it shows a short welcome, and after an update it shows once what is new. Both can be opened again on the **Help** page.
+New to HDRDeck? **Welcome** on the **Settings** page explains it in short. **What's new** next to it lists the changes of the last versions.
 
 1. Open the Quick Access Menu (`…` button) → **HDRDeck**.
 2. Press **Select a game** and pick one. A game that's running is selected automatically. The list is grouped into *Installed by HDRDeck*, *Other mods installed*, *HDR mod available* (RenoDX or Luma) and *Other games*.
