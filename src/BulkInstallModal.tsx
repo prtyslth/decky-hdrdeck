@@ -48,7 +48,7 @@ export function bulkCandidates(games: GameSummary[]): GameSummary[] {
 
 /** Games with a mod that has to be downloaded by hand (e.g. from Nexus): left out, with the reason. */
 export function bulkManual(games: GameSummary[]): GameSummary[] {
-  return games.filter((g) => !g.installed && !g.mod_downloadable && g.mod_kind !== "none");
+  return games.filter((g) => !g.installed && g.has_exe && !g.mod_downloadable && g.mod_kind !== "none");
 }
 
 interface Props {

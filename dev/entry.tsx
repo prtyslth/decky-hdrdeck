@@ -16,7 +16,7 @@ w.SteamClient = {
     RegisterForAppDetails(appid: number, callback: (details: any) => void) {
       const timer = setTimeout(() => callback(
           // A non-Steam game's options are in a field of their own.
-          isShortcut(appid) ? { strShortcutLaunchOptions: launchOptions[appid] ?? "" } : { strLaunchOptions: launchOptions[appid] ?? "" },
+          isShortcut(appid) ? { strShortcutLaunchOptions: launchOptions[appid] ?? "" } : { strLaunchOptions: launchOptions[appid] ?? "", strCompatToolName: w.__compatTools?.[appid] ?? "" },
         ), 5);
       return { unregister: () => clearTimeout(timer) };
     },
@@ -29,7 +29,17 @@ w.SteamClient = {
       launchOptions[appid] = options;
       showLaunchOptions();
     },
+    GetAvailableCompatTools: async () => [
+      ...(w.__protonStable ? [{ strToolName: "proton-stable", strDisplayName: "Proton Stable" }] : []),
+      { strToolName: "GE-Proton10-25", strDisplayName: "GE-Proton10-25" },
+      { strToolName: "proton_experimental", strDisplayName: "Proton Experimental" },
+      { strToolName: "proton_11", strDisplayName: "Proton 11.0 (Beta)" },
+      { strToolName: "proton_9", strDisplayName: "Proton 9.0-4" },
+      { strToolName: "proton_10", strDisplayName: "Proton 10.0-3" },
+    ],
     SpecifyCompatTool(appid: number, tool: string) {
+      if (w.__steamRefuses) return;
+      if (tool === "proton-stable") tool = "proton_10"; // reported as the version behind it
       (w.__compatTools = w.__compatTools ?? {})[appid] = tool;
     },
     VerifyApp(appid: number) {

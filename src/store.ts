@@ -195,13 +195,20 @@ export function isSamePress(): boolean {
   return Date.now() - lastClose < REOPEN_GUARD_MS;
 }
 
+/** The Linux version is installed, and the Windows one has a mod. */
+export function needsProton(g: GameSummary): boolean {
+  return !g.has_exe && !g.installed && g.mod_kind !== "none";
+}
+
 /** The game list in groups: HDRDeck installs, other mods, games with a RenoDX or Luma mod, the rest. */
 export function groupGames(games: GameSummary[]): [string, GameSummary[]][] {
-  const rest = games.filter((g) => !g.installed && !g.other_mods.length);
+  const linux = games.filter(needsProton);
+  const rest = games.filter((g) => !g.installed && !g.other_mods.length && !needsProton(g));
   const groups: [string, GameSummary[]][] = [
     ["Installed by HDRDeck", games.filter((g) => g.installed)],
-    ["Other mods installed", games.filter((g) => !g.installed && g.other_mods.length)],
+    ["Other mods installed", games.filter((g) => !g.installed && g.other_mods.length && !needsProton(g))],
     ["HDR mod available", rest.filter((g) => g.mod_kind !== "none")],
+    ["Needs Proton", linux],
     ["Other games", rest.filter((g) => g.mod_kind === "none")],
   ];
   return groups.filter(([, list]) => list.length);
@@ -216,6 +223,8 @@ export function gameStatus(g: GameSummary): string {
 
 /** What is installed or available, without the anti-cheat warning. */
 export function modStatus(g: GameSummary): string {
+  if (needsProton(g)) return `${g.mod_kind === "luma" ? "Luma" : g.mod_kind === "generic" ? "Generic RenoDX" : "RenoDX"} mod for the Windows version`;
+  if (!g.has_exe && !g.installed) return "Linux version, no HDR mod";
   if (g.installed) {
     if (!g.addon_installed) return "ReShade without an HDR mod";
     return g.addon_kind === "luma" ? "ReShade and Luma" : "ReShade and RenoDX";

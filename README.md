@@ -12,7 +12,7 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 
 | Step | How |
 |---|---|
-| Finds your games | Reads every Steam library (internal storage and SD card) from `libraryfolders.vdf` and `appmanifest_*.acf`. Proton, Steam runtimes and redistributables are skipped. Native Linux builds (no `.exe`) are hidden by default. |
+| Finds your games | Reads every Steam library (internal storage and SD card) from `libraryfolders.vdf` and `appmanifest_*.acf`. Proton, Steam runtimes and redistributables are skipped. Native Linux builds (no `.exe`) are listed under *Needs Proton* when a mod was made for the game, and hidden otherwise. **Switch to Proton** on the game's page sets the newest stable Proton, after a confirmation; Steam then downloads the Windows version. |
 | Finds non-Steam games | Reads the Windows games you added to Steam yourself (`shortcuts.vdf`). See [Non-Steam games](#non-steam-games). |
 | Finds the right folder | Looks for the real game `.exe`: Unreal `…/Binaries/Win64/*-Shipping.exe`, Unity's `UnityPlayer.dll` folder, and otherwise the best-scoring executable (launchers, crash handlers and redistributables are ignored). |
 | Detects bitness and graphics API | Reads the PE header and import table (including delay-loaded DLLs) and picks ReShade's DLL name: `dxgi.dll` for DX10/11/12, `d3d9.dll` for DX9, or `opengl32.dll`. |

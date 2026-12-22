@@ -90,6 +90,12 @@ const setToggle = async (label, on, root = qam) => {
 const launchOptions = () => page.evaluate(() => window.__launchOptions);
 const toasts = () => page.evaluate(() => window.__toasts ?? []);
 // An outcome is a short toast plus, for details, the "Last action" row.
+const findDir = (root, name) => {
+  for (const e of readdirSync(root, { withFileTypes: true, recursive: true })) {
+    if (e.isDirectory() && e.name === name && (e.parentPath ?? e.path).endsWith("common")) return path.join(e.parentPath ?? e.path, name);
+  }
+  throw new Error(`no folder ${name}`);
+};
 const waitToast = async (text) => {
   await page.waitForFunction(
     (t) =>
@@ -162,13 +168,14 @@ try {
   await openPicker();
   const rows = await pickerRows();
   const labels = rows.map((r) => r.name);
-  check(labels.length === 8 && labels.includes("Starfield"), `game list has the 7 Windows games and the non-Steam one (${labels.join(" | ")})`);
+  check(labels.length === 9 && labels.includes("Starfield"), `game list has the 7 Windows games, a Linux one and the non-Steam one (${labels.join(" | ")})`);
   check(labels.every((l) => !/[★☆●◐✅🚧⚠]/u.test(l)), "game names are plain, no symbols");
   const groupOf = (name) => rows.find((r) => r.name === name)?.group;
   check((await groupOf("ELDEN RING")) === "HDR mod available" && (await groupOf("DOOM Eternal")) === "Other games", "games are grouped by mod availability");
   check((await groupOf("Mafia III: Definitive Edition")) === "HDR mod available", "a game with a Luma mod counts as having one");
   check((await groupOf("Cyberpunk 2077")) === "Other mods installed", "games with other mods get their own group");
-  check(!labels.some((l) => /Hades|Proton/.test(l)), "native Linux games and Proton are hidden");
+  check(!labels.some((l) => /Proton/.test(l)), "Proton is not listed as a game");
+  check((await groupOf("Hades")) === "Needs Proton", "a Linux game with a mod made for its Windows version has its own group");
   check(rows.filter((r) => r.icon).length >= 7, "the game list shows each game's Steam icon");
   await page.keyboard.press("Escape");
   await pickerModal.waitFor({ state: "detached" });
@@ -709,6 +716,50 @@ try {
   check(readdirSync(sfDir).join() === "Starfield.exe", "the reset leaves only the game");
   check((await launchOptions())[SF] === "-quick", "and its own launch options");
   check(!(await page.evaluate(() => window.__verified ?? [])).includes(SF), "Steam is not asked to verify it");
+
+  step = "needs Proton";
+  const HADES = 1145360;
+  await selectGame("Hades");
+  await button("Switch to Proton…").waitFor();
+  check(!(await button("Install ReShade and RenoDX").count()), "a Linux version offers no install");
+  await shot("8c-needs-proton");
+  await page.waitForTimeout(700); // a press right after a dialog (here: the game list) is ignored
+  await page.evaluate(() => (window.__steamRefuses = true));
+  await button("Switch to Proton…").click();
+  await confirmModal("Switch to the Windows version", "Switch");
+  await qam.getByText("Steam did not take the switch").waitFor();
+  check((await qam.innerText()).includes("Compatibility"), "if Steam does not take it, the page says how to do it by hand");
+  await page.waitForTimeout(700);
+  await button("Switch to Proton…").waitFor();
+  await page.evaluate(() => (window.__steamRefuses = false));
+  const switchModal = page.locator(".modal", { hasText: "Switch to the Windows version" });
+  await button("Switch to Proton…").click();
+  await switchModal.waitFor();
+  check(/Proton 10\.0-3/.test(await switchModal.innerText()) && /Steam Cloud/.test(await switchModal.innerText()), "it names the newest stable Proton and warns about saves");
+  await switchModal.getByRole("button", { name: "Cancel", exact: true }).click();
+  await switchModal.waitFor({ state: "detached" });
+  check(!(await page.evaluate((id) => window.__compatTools?.[id], HADES)), "nothing is switched without a yes");
+  await page.waitForTimeout(700); // a press right after a dialog is ignored
+  await page.evaluate(() => (window.__protonStable = true));
+  await button("Switch to Proton…").click();
+  await switchModal.waitFor();
+  check((await switchModal.innerText()).includes("Proton Stable"), "Proton Stable is preferred when Steam has it");
+  const switchButton = await button("Switch to Proton…").elementHandle();
+  await switchModal.getByRole("button", { name: "Switch", exact: true }).click();
+  await switchButton.evaluate((b) => b.focus()); // Steam gives the focus back to the pressed button
+  await qam.locator('[data-field="Set to proton_10"]').waitFor();
+  check((await page.evaluate((id) => window.__compatTools[id], HADES)) === "proton_10", "it counts as switched when Steam reports the version behind it");
+  await button("Check again").waitFor();
+  check((await page.evaluate(() => document.activeElement?.textContent)) === "Check again", "the focus stays on the button, which now checks again");
+  await button("Check again").click();
+  await button("Still the Linux version").waitFor();
+  const world = path.dirname((await state()).home);
+  const hadesDir = findDir(world, "Hades");
+  writeFileSync(path.join(hadesDir, "Hades.exe"), readFileSync(path.join(findDir(world, "DOOMEternal"), "DOOMEternalx64vk.exe")));
+  await button("Check again").waitFor();
+  await button("Check again").click();
+  await qam.locator('[data-field="ReShade"]').waitFor();
+  check(!(await button("Check again").count()), "once the Windows files are there, the normal game page opens");
 
   step = "reset all";
   await openFullPage("reset");

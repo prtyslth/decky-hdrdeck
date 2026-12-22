@@ -411,7 +411,7 @@ class Plugin:
             "mod_title": ctx.match.title if ctx.match.kind != "none" else None,
             "anticheat": list(scan.anticheat),
             # ReShade can go in (a DLL name for its API, nothing blocking the mod).
-            "can_install": bool(scan.dll_name) and not ctx.blocked,
+            "can_install": scan.has_windows_exe and bool(scan.dll_name) and not ctx.blocked,
             **self._bulk_info(app, scan, ctx, bool(rec)),
         }
 
@@ -531,9 +531,16 @@ class Plugin:
             except Exception as err:
                 decky.logger.warning("Scan of %s failed: %s", app.name, err)
                 continue
+            ctx = self._context(app, scan)
             if not scan.has_windows_exe and not self.settings["show_all_games"]:
-                continue
-            result.append(self._summary(app, scan, self._context(app, scan)))
+                # A Linux version: listed when switching to the Windows one gets it a mod made for it
+                # (a generic one is only a guess), or when HDRDeck was installed before a switch back.
+                if ctx.match.kind not in ("named", "luma") and not self.installer.record(app.appid):
+                    continue
+            if not scan.has_windows_exe and not force:
+                scan = await self._scan(app, True)  # the Windows version may have arrived meanwhile
+                ctx = self._context(app, scan)
+            result.append(self._summary(app, scan, ctx))
         self._save_scan_cache()
         return result
 
@@ -541,6 +548,8 @@ class Plugin:
         await self._ensure_catalog()
         app = await self._app(appid)
         scan = await self._scan(app, rescan)
+        if not rescan and not scan.has_windows_exe:
+            scan = await self._scan(app, True)  # the Windows version may have arrived meanwhile
         self._save_scan_cache()
         picked = self._pick(app, scan)
         ctx = self._context(app, scan)
@@ -631,6 +640,8 @@ class Plugin:
                 await self._ensure_catalog()
                 app = await self._app(appid)
                 scan = await self._scan(app, force=True)
+                if not scan.has_windows_exe:
+                    raise InstallError("No Windows version of the game is installed. Switch it to Proton first.")
                 ctx = self._context(app, scan)
                 if opts.renodx and not opts.local_addon and ctx.match.kind == "luma":
                     opts.reshade = True  # a Luma mod comes with the ReShade it was built for
