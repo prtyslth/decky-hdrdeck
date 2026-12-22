@@ -538,13 +538,11 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     setDetail({ ...detail, status: { ...status, ask_hdr: null } });
     if (worked) saidNo.delete(appid);
     else saidNo.add(appid);
-    try {
-      await hdrAnswered(appid);
-    } catch (e) {
-      console.error("[HDRDeck] hdr_answered failed", e);
-    }
+    const saved = hdrAnswered(appid).catch((e) => console.error("[HDRDeck] hdr_answered failed", e));
+    // Right away, so the button never shows an earlier check's result.
     if (worked) setButtonText(buttonId.log, "Enjoy the game", 3000);
     else await doCheckLog();
+    await saved;
     load();
   };
 

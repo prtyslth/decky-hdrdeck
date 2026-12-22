@@ -18,7 +18,7 @@ from hdrdeck.net import Http
 from hdrdeck.news import News, mod_update
 from hdrdeck.renodx import CatalogStore, Match, match_game
 from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
-from hdrdeck.selfupdate import UpdateChecker
+from hdrdeck.selfupdate import UpdateChecker, parse_version
 from hdrdeck.util import find_case_insensitive, load_json, normalize_name, save_json
 
 SCAN_VERSION = 7
@@ -75,6 +75,12 @@ class Plugin:
         self.settings_path = os.path.join(self.settings_dir, "settings.json")
         self.settings: Dict[str, Any] = {**DEFAULT_SETTINGS, **load_json(self.settings_path, {})}
         self.settings.setdefault("games", {})
+        if "seen_version" not in self.settings:
+            # "": never opened, so the welcome is due. Decided now: files from the first start
+            # would make a new user look like one from before this was recorded.
+            used = any(os.path.exists(os.path.join(self.settings_dir, f)) for f in ("settings.json", "installs.json", "news.json"))
+            self.settings["seen_version"] = "0.0.0" if used else ""
+            self._save_settings()
         self.settings.pop("dxvk_hdr", None)  # setting removed: Steam sets DXVK_HDR itself
 
         self.http = Http()
@@ -468,7 +474,7 @@ class Plugin:
     async def get_overview(self) -> Dict[str, Any]:
         return {
             "version": getattr(decky, "DECKY_PLUGIN_VERSION", "dev"),
-            "settings": {k: v for k, v in self.settings.items() if k not in ("games", "proton_logs")},
+            "settings": {k: v for k, v in self.settings.items() if k not in ("games", "proton_logs", "seen_version")},
             "catalog": self.catalog.summary(),
             "reshade": {"cached": self.reshade.cached_versions(), "latest": self.latest_reshade},
             "downloads_dir": self.downloads_dir,
@@ -476,7 +482,24 @@ class Plugin:
             "backups": self.installer.backup_info(),
             "busy": (self.busy or "Working…") if self.lock.locked() else None,
             "plugin_update": self.updates.cached(),
+            "splash": self._splash(),
         }
+
+    def _splash(self) -> Optional[Dict[str, str]]:
+        """The welcome on first use, "What's new" after an update to another version, or nothing."""
+        seen = self.settings["seen_version"]
+        if not seen:
+            return {"kind": "welcome", "since": ""}
+        before, now = parse_version(seen), parse_version(self.updates.current)
+        if before and now and now[:3] > before[:3]:
+            return {"kind": "update", "since": seen}
+        return None
+
+    async def splash_seen(self) -> Dict[str, Any]:
+        now = parse_version(self.updates.current)
+        self.settings["seen_version"] = ".".join(str(n) for n in now[:3]) if now else "0.0.0"
+        self._save_settings()
+        return {"ok": True}
 
     async def set_settings(self, values: Dict[str, Any]) -> Dict[str, Any]:
         gamepad = self.settings["reshade_gamepad"]

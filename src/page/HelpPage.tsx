@@ -1,4 +1,5 @@
 import { ButtonItem, DialogBody, Field, Navigation } from "@decky/ui";
+import { showWelcome, showWhatsNew } from "../Splash";
 import { Section } from "../layout";
 import { Deck } from "../useDeck";
 
@@ -55,6 +56,12 @@ export function HelpPage({ deck }: { deck: Deck }) {
         <Field focusable label="Version">
           {deck.overview?.version ?? ""}
         </Field>
+        <ButtonItem layout="inline" label="What's new" description="The changes of the last versions" onClick={() => showWhatsNew()}>
+          Show
+        </ButtonItem>
+        <ButtonItem layout="inline" label="Welcome" description="How to get HDR in a game" onClick={() => showWelcome(gamepad)}>
+          Show
+        </ButtonItem>
         <ButtonItem
           layout="inline"
           label="Manual"

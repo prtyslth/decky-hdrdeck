@@ -165,6 +165,9 @@ def main() -> None:
                 self._send(200, json.dumps({"events": events, "next": since + len(events)}).encode())
             elif url.path == "/state":  # for tests: where the fake home is
                 self._send(200, json.dumps({"home": home, "installs": plugin.installer.state}).encode())
+            elif url.path == "/seen":  # for tests: as if this version was used last
+                plugin.settings["seen_version"] = urllib.parse.parse_qs(url.query)["version"][0]
+                self._send(200, b"{}")
             elif url.path in static:
                 path, content_type = static[url.path]
                 with open(path, "rb") as fh:
