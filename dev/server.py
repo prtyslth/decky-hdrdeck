@@ -52,6 +52,12 @@ class SlowHttp(FakeHttp):
         return await super().download(url, dest, headers, None, max_bytes)
 
 
+WITCHER_ROW = (
+    "| The Witcher 2: Assassins of Kings Enhanced Edition | X | [![Nexus Mods][nexus]](https://www.nexusmods.com/witcher2/mods/1180)"
+    " | \u2705 | | [\U0001f4cc](https://github.com/Filoppi/Luma-Framework/wiki#the-witcher-2-assassins-of-kings-enhanced-edition) |"
+)
+
+
 def build_world(base: str, delay: float):
     """Fake home with a Steam library on "internal storage" and an "SD card"."""
     home = os.path.join(base, "home")
@@ -88,6 +94,9 @@ def build_world(base: str, delay: float):
         "mafia3definitiveedition.exe": build_pe(True, imports=["dxgi.dll", "d3d11.dll"], padding=2 * MB),
         "nvngx_dlss.dll": b"the game's own DLSS",
     })
+    add_game(libs["root"], 20920, "The Witcher 2: Assassins of Kings Enhanced Edition", "the witcher 2", {  # Luma on Nexus, needs dgVoodoo
+        "bin/witcher2.exe": build_pe(False, imports=["d3d9.dll"], padding=MB),
+    })
     add_game(libs["root"], 1145360, "Hades", "Hades", {"Hades.x86_64": b"\x7fELF"})  # native Linux build
     add_game(libs["root"], 2805730, "Proton 9.0", "Proton 9.0", {"files/bin/wine.exe": build_pe(True)})
     # A non-Steam game, and an entry for a launcher (which is not a game).
@@ -103,7 +112,8 @@ def build_world(base: str, delay: float):
     catalog = parse_wiki(fixture("wiki-Mods.md"))
     routes = {
         WIKI_URL: fixture("wiki-Mods.md"),
-        RHI_MANIFEST_URL: fixture("rhi-manifest.json"),
+        RHI_MANIFEST_URL: fixture("rhi-manifest.json").replace(
+            '"lumaRequiresDgVoodoo": [', '"lumaRequiresDgVoodoo": ["The Witcher 2: Assassins of Kings Enhanced Edition",', 1),
         RHI_UNREAL_URL: fixture("RenoDXdb-unreal.json"),
         RHI_DB_URL: fixture("RenoDXdb.json"),
         RESHADE_HOME: '<a href="/downloads/ReShade_Setup_6.6.2_Addon.exe">',
@@ -113,7 +123,7 @@ def build_world(base: str, delay: float):
         catalog.find_mod("Cyberpunk 2077").url64: addon(True, b"cp2077"),
         catalog.find_mod("Alice: Madness Returns").url32: addon(False, b"alice"),
         catalog.generics["ue-extended"].url64: addon(True, b"ue-ext"),
-        luma.WIKI_URL: fixture("luma-Home.md"),
+        luma.WIKI_URL: fixture("luma-Home.md").replace("\n| Mafia III", "\n" + WITCHER_ROW + "\n| Mafia III", 1),
         "https://github.com/Filoppi/Luma-Framework/releases/latest/download/Luma-Mafia_III.zip": luma_zip(
             True, "Mafia III", {"nvngx_dlss.dll": b"Luma's DLSS"}
         ),
@@ -127,6 +137,7 @@ def build_world(base: str, delay: float):
     plugin = importlib.import_module("main").Plugin()
     for obj in (plugin, plugin.reshade, plugin.catalog, plugin.installer, plugin.updates):
         obj.http = http_client
+    plugin.settings["experimental"] = True  # the UI test turns it off and on again
     plugin.updates.current = "0.4.0-build.5"  # an older build than the fake latest release
     return plugin, decky, home
 

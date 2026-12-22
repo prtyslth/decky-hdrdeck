@@ -2,7 +2,7 @@
 
 A [Decky Loader](https://github.com/SteamDeckHomebrew/decky-loader) plugin for per-game HDR and graphics mods on the Steam Deck and other SteamOS handhelds, run from the Quick Access Menu.
 
-It installs **ReShade with full add-on support** and the matching HDR mod per game: a **[RenoDX](https://github.com/clshortfuse/renodx)** mod, or a **[Luma](https://github.com/Filoppi/Luma-Framework)** mod for games RenoDX has none for. Games are detected automatically, and each game is matched to its mod automatically.
+It installs **ReShade with full add-on support** and the matching HDR mod per game: a **[RenoDX](https://github.com/clshortfuse/renodx)** mod, or a **[Luma](https://github.com/Filoppi/Luma-Framework)** mod for games RenoDX has none for ([experimental](#experimental-features)). Games are detected automatically, and each game is matched to its mod automatically.
 
 It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) for Windows, adapted for Proton.
 
@@ -92,6 +92,10 @@ The game's entry has an **In-game HDR** setting that says which one to use:
 
 HDRDeck writes the choice into `ReShade.ini` right away (with RHI's per-game render-target upgrades for that path); it applies the next time the game starts. Restart the game after changing its HDR setting: switching it while playing can crash the game with RenoDX loaded. Installs that HDRDeck never configured keep whatever they are set to now.
 
+### Experimental features
+
+Luma mods and non-Steam games are less tested, so they are off until you turn on **Experimental features** in HDRDeck's settings. Turning it off again hides them, but whatever HDRDeck installed stays and can still be updated and uninstalled.
+
 ### Luma mods
 
 [Luma](https://github.com/Filoppi/Luma-Framework), by Filoppi (Pumbo) and other modders, is another HDR mod framework built on ReShade add-ons. Its mods cover games RenoDX has no mod for, for example Mafia II and III, Metal Gear Solid V, Dishonored 2, Nioh, Quantum Break and Watch Dogs 2. HDRDeck reads the finished mods from the [Luma wiki](https://github.com/Filoppi/Luma-Framework/wiki), with RHI's Luma name mappings and notes when RHI's fixes are on.
@@ -102,13 +106,15 @@ HDRDeck writes the choice into `ReShade.ini` right away (with RHI's per-game ren
 - has a download on Luma's GitHub releases for the game's bitness,
 - is for a DirectX 10, 11 or 12 game,
 - doesn't need dgVoodoo and has no install warning in RHI's manifest,
-- and the game has no OptiScaler or HelixSR Scaler (Luma zips can bring their own `nvngx_dlss.dll`, so there it stays your choice).
+- and the game has no OptiScaler or HelixSR Scaler (Luma zips can bring their own `nvngx_dlss.dll`, so that combination is untested).
 
-Luma's generic Unreal Engine mod is never picked by itself (RenoDX's Unreal Engine Extended is), but you can pick it, and any other Luma mod, under Advanced options, **HDR mod**, where RenoDX and Luma mods each have their own group. When a game has both kinds of mod, the other one is shown as **Also available** right below the mod, with a button to switch to it. Once a mod is installed, Automatic keeps that kind of mod, so an update never swaps RenoDX for Luma or back.
+A game with no RenoDX mod at all gets its Luma mod offered in any case, unless the game uses a DirectX version the mod can't work with. HDRDeck then notes what to look out for (a generic or unfinished mod, OptiScaler or HelixSR Scaler in the game), and **Install on several games** doesn't tick it.
+
+Luma's generic Unreal Engine mod isn't picked over RenoDX's Unreal Engine Extended, but you can pick it, and any other Luma mod, under Advanced options, **HDR mod**, where RenoDX and Luma mods each have their own group. When a game has both kinds of mod, the other one is shown as **Also available** right below the mod, with a button to switch to it. Once a mod is installed, Automatic keeps that kind of mod, so an update never swaps RenoDX for Luma or back.
 
 **What gets installed.** A Luma release zip holds the add-on (`Luma-<game>.addon`), a `Luma` folder with its shaders, and a build of ReShade the add-on was made for. ReShade refuses add-ons made for a newer ReShade, and Luma pins its own, so HDRDeck installs that build instead of the one from reshade.me and doesn't offer ReShade updates for the game while the mod is installed. **Update** installs the mod's current release, ReShade build included. Some zips also bring DLLs for the game folder, like a newer `nvngx_dlss.dll`. If the game has its own copy, that copy is always kept as a backup (even when you choose **Delete them** or delete the backups), and uninstalling or removing the mod puts it back, unless a game update replaced the file in the meantime.
 
-**Not installed:** Luma mods that are only on Nexus Mods, work-in-progress mods, mods that need dgVoodoo (RHI lists Borderlands 2, Borderlands: The Pre-Sequel, Medal of Honor: Airborne, The Witcher 2 and Vanquish), and wiki links to files the current release doesn't have. The game's entry says why and links to the mod page.
+**Not installed:** Luma mods that are only on Nexus Mods, mods that need dgVoodoo (RHI lists Borderlands 2, Borderlands: The Pre-Sequel, Medal of Honor: Airborne, The Witcher 2 and Vanquish), and wiki links to files the current release doesn't have. The game's entry says why and links to the mod page.
 
 ### Existing ReShade, RenoDX or OptiScaler installs
 
@@ -190,10 +196,11 @@ Start the game once, then press **Check last launch** in the game's entry. HDRDe
 
 - **Vulkan-only games:** ReShade hooks Vulkan through a Windows layer that Proton doesn't load, so these games are flagged as unsupported. For games with both a DirectX and a Vulkan renderer, start the DirectX one.
 - **DirectX 8 and older:** ReShade has no entry point for these, so such games are flagged as unsupported.
+- **DXVK:** some RenoDX mods ask for it in their instructions. That is for Windows; Proton already uses DXVK, and the game page says so.
 - **Unreal Engine 3:** the generic Unreal RenoDX mod needs UE4/5, so UE3 games only get ReShade.
 - **Engine.ini tweaks** that the wiki suggests for some Unreal games aren't applied automatically. The wiki notes are shown in the plugin.
 - **Luma mods** that are only on Nexus Mods, or that need dgVoodoo, aren't installed (see [Luma mods](#luma-mods)).
-- Only **Steam** games are detected. Heroic and Lutris aren't supported yet.
+- **Heroic and Lutris** aren't supported. Windows games you added to Steam yourself are, as an [experimental feature](#experimental-features).
 - A game update can delete or replace the installed files. The plugin shows when files are missing, and **Update** puts them back.
 
 ## UI

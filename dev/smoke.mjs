@@ -168,7 +168,7 @@ try {
   await openPicker();
   const rows = await pickerRows();
   const labels = rows.map((r) => r.name);
-  check(labels.length === 9 && labels.includes("Starfield"), `game list has the 7 Windows games, a Linux one and the non-Steam one (${labels.join(" | ")})`);
+  check(labels.length === 10 && labels.includes("Starfield"), `game list has the 8 Windows games, a Linux one and the non-Steam one (${labels.join(" | ")})`);
   check(labels.every((l) => !/[★☆●◐✅🚧⚠]/u.test(l)), "game names are plain, no symbols");
   const groupOf = (name) => rows.find((r) => r.name === name)?.group;
   check((await groupOf("ELDEN RING")) === "HDR mod available" && (await groupOf("DOOM Eternal")) === "Other games", "games are grouped by mod availability");
@@ -357,7 +357,7 @@ try {
   check((await pageSection("ReShade").innerText()).includes("Latest version: 6.6.2"), "latest ReShade version is shown");
   await openFullPage("games");
   const installedGroup = pageSection("Installed by HDRDeck (1)");
-  check((await installedGroup.innerText()).includes("ReShade and RenoDX"), "the page lists every game with what is installed");
+  check((await installedGroup.innerText()).includes("ReShade 6.6.2, RenoDX"), "the page lists every game with what is installed");
   check((await installedGroup.locator(".icon img").count()) >= 1, "the page's game list shows Steam icons");
   await installedGroup.getByText("ELDEN RING", { exact: true }).click();
   await fullPage.locator('[data-page="games"]').getByText("Installed as dxgi.dll", { exact: false }).first().waitFor();
@@ -365,7 +365,7 @@ try {
   await page.waitForFunction(() => document.activeElement?.textContent === "Update");
   check(true, "opening a game puts the focus on its main button, not the sidebar");
   const header = fullPage.locator('[data-field="ELDEN RING"]');
-  check((await header.locator(".icon img").count()) === 1 && (await header.innerText()).includes("ReShade and RenoDX"), "the game page shows the game's icon, name and what is installed");
+  check((await header.locator(".icon img").count()) === 1 && (await header.innerText()).includes("ReShade 6.6.2, RenoDX"), "the game page shows the game's icon, name and what is installed");
   await shot("3b-page-game");
   // Details opened here are closed again the next time a game opens.
   await fullPage.locator('[data-field="Details"][role="button"]').click();
@@ -796,6 +796,38 @@ try {
   await pageButton("Install ReShade and RenoDX").waitFor();
   await page.waitForFunction(() => document.activeElement?.textContent === "Install ReShade and RenoDX");
   check(true, "once the Windows files are there, the normal game page opens with the focus on Install");
+  await page.locator("#close-page").click();
+  await showQam();
+
+  step = "experimental";
+  const WITCHER = "The Witcher 2: Assassins of Kings Enhanced Edition";
+  const gameRow = (name) => fullPage.locator('[data-page="games"] .field').filter({ has: page.getByText(name, { exact: true }) }).first();
+  await openFullPage("games");
+  check((await gameRow(WITCHER).innerText()).includes("Luma mod, needs dgVoodoo"), "the list says that a mod needs dgVoodoo");
+  await gameRow(WITCHER).click();
+  await pageButton("Open mod page").waitFor();
+  text = await fullPage.innerText();
+  check(text.includes("Needs dgVoodoo") && text.includes("DirectX 9 into DirectX 11"), "so does the game page, by its main button");
+  await shot("8e-needs-dgvoodoo");
+  await pageButton("Back to all games").click();
+  await gameRow("Starfield").waitFor();
+  await openFullPage("settings");
+  const experimental = fullPage.locator(".toggle", { hasText: "Experimental features" }).locator("input");
+  check(await experimental.isChecked(), "experimental features have a setting");
+  await experimental.click();
+  await openFullPage("games");
+  await gameRow("Starfield").waitFor({ state: "detached" });
+  check((await gameRow(WITCHER).innerText()).includes("No HDR mod found"), "turned off, non-Steam games and Luma mods are gone");
+  await gameRow(WITCHER).click();
+  await pageButton("Install ReShade only").waitFor();
+  check((await fullPage.innerText()).includes("when Experimental features is on"), "the game page says where its Luma mod went");
+  await pageButton("Back to all games").click();
+  check((await gameRow("Starfield").count()) === 0, "and the list stays without them");
+  await openFullPage("settings");
+  await experimental.click();
+  await openFullPage("games");
+  await gameRow("Starfield").waitFor();
+  check(true, "turned on again, they are back");
   await page.locator("#close-page").click();
   await showQam();
 

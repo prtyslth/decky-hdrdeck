@@ -27,7 +27,7 @@ export function HelpPage({ deck }: { deck: Deck }) {
         <Field
           focusable
           label="Luma mods"
-          description="Some games have a Luma mod instead of a RenoDX one. Its settings are in the Add-ons tab too. It brings its own ReShade build, which is updated with the mod."
+          description="Experimental, turn them on in Settings. Some games have a Luma mod instead of a RenoDX one. Its settings are in the Add-ons tab too. It brings its own ReShade build, which is updated with the mod."
         />
         <Field
           focusable
@@ -45,7 +45,7 @@ export function HelpPage({ deck }: { deck: Deck }) {
         <Field
           focusable
           label="Non-Steam games"
-          description="Games you added to Steam yourself are listed if the entry starts the game's .exe and the game has a folder of its own. Force Proton for them in Steam."
+          description="Experimental, turn them on in Settings. Games you added to Steam yourself are listed if the entry starts the game's .exe and the game has a folder of its own. Force Proton for them in Steam."
         />
         <Field
           focusable

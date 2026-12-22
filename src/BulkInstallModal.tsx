@@ -24,6 +24,7 @@ export function bulkCaution(g: GameSummary): string | null {
   const moves = g.will_move ?? [];
   if (moves.length) return `Moves ${moves.join(", ")} of another install to a backup (put back on uninstall)`;
   if (isShortcut(g.appid)) return "Non-Steam game: anti-cheat can only be looked up by name, and the mod is matched by name too";
+  if (g.caution) return g.caution;
   if (g.mod_kind === "generic") return "Generic mod for its engine: check the notes and the game's settings";
   return null;
 }

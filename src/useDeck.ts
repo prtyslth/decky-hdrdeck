@@ -2,7 +2,7 @@
 import { addEventListener, removeEventListener } from "@decky/api";
 import { useEffect, useRef, useState } from "react";
 import { GameSummary, Overview, Settings, checkPluginUpdate, checkReshade, getOverview, listGames, setSettings } from "./backend";
-import { invalidateModChoices } from "./GameDetail";
+import { invalidateDetails, invalidateModChoices } from "./GameDetail";
 import {
   ProgressEvent,
   bumpData,
@@ -74,7 +74,11 @@ export async function guarded(action: () => Promise<void>, origin: string | null
 export async function changeSetting(values: Partial<Settings>) {
   try {
     overviewSignal.set(await setSettings(values));
-    if ("show_all_games" in values || "use_rhi_manifest" in values) loadGames();
+    if ("experimental" in values) {
+      invalidateModChoices();
+      invalidateDetails();
+    }
+    if ("experimental" in values || "show_all_games" in values || "use_rhi_manifest" in values) loadGames();
     bumpData();
   } catch (e) {
     notify("Could not save the setting", `Could not save the setting: ${e}`);

@@ -55,6 +55,15 @@ export function SettingsPage({ deck }: { deck: Deck }) {
           onChange={(v) => changeSetting({ show_all_games: v })}
         />
       </Section>
+      <Section title="Experimental">
+        <ToggleField
+          label="Experimental features"
+          description="Luma mods, for games without a RenoDX mod, and games you added to Steam yourself. Both are less tested. Turning this off keeps what is installed."
+          disabled={deck.locked}
+          checked={settings.experimental}
+          onChange={(v) => changeSetting({ experimental: v })}
+        />
+      </Section>
     </DialogBody>
   );
 }

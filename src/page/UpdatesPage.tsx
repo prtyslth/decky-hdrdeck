@@ -115,13 +115,15 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
         <Field focusable label="RenoDX mod list" description={overview ? `Updated ${ago(overview.catalog.fetched_at)}` : undefined}>
           {overview ? `${overview.catalog.mods} mods` : ""}
         </Field>
-        <Field
-          focusable
-          label="Luma mod list"
-          description={overview ? `Updated ${ago(overview.catalog.luma_fetched_at)}. Luma mods are used where RenoDX has no mod for a game.` : undefined}
-        >
-          {overview ? `${overview.catalog.luma_mods} mods` : ""}
-        </Field>
+        {overview?.settings.experimental && (
+          <Field
+            focusable
+            label="Luma mod list"
+            description={`Updated ${ago(overview.catalog.luma_fetched_at)}. Luma mods are used where RenoDX has no mod for a game.`}
+          >
+            {`${overview.catalog.luma_mods} mods`}
+          </Field>
+        )}
         {overview?.catalog.error && <Field focusable label="Mod list update failed" description={overview.catalog.error} />}
         <ButtonItem
           layout="inline"

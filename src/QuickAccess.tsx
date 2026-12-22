@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { BUTTON, copyInstallUrl, updatePlugin } from "./actions";
 import { closeSections } from "./Collapsible";
 import { GameDetail } from "./GameDetail";
-import { GameIcon } from "./GameIcon";
+import { GameIcon, GameTitle } from "./GameIcon";
 import { GamePicker } from "./GamePicker";
 import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
@@ -100,9 +100,9 @@ export function QuickAccess() {
               // The chosen game as a header: icon, name and what is installed.
               <Row>
                 <Field
-                  label={current.name}
+                  // Anti-cheat has its own row right below.
+                  label={<GameTitle name={current.name} status={modStatus(current)} />}
                   icon={<GameIcon appid={current.appid} size={40} />}
-                  description={modStatus(current)} // anti-cheat has its own row right below
                   bottomSeparator="none"
                 />
               </Row>

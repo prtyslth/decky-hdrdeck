@@ -6,7 +6,7 @@ import { closeSections } from "../Collapsible";
 import { FaChevronRight } from "react-icons/fa";
 import { GameSummary } from "../backend";
 import { GameDetail } from "../GameDetail";
-import { GameIcon } from "../GameIcon";
+import { GameIcon, GameTitle } from "../GameIcon";
 import { PRIMARY_CLASS, Section } from "../layout";
 import { Progress } from "../Progress";
 import { onGameChanged } from "../QuickAccess";
@@ -99,9 +99,8 @@ export function GamesPage({ deck }: { deck: Deck }) {
             {summary && (
               // Like the panel's header: icon, name and what is installed.
               <Field
-                label={summary.name}
+                label={<GameTitle name={summary.name} status={modStatus(summary)} />}
                 icon={<GameIcon appid={game} size={48} />}
-                description={modStatus(summary)}
                 bottomSeparator="none"
               />
             )}

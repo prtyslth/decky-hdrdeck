@@ -9,7 +9,7 @@ import unittest
 from helpers import ROOT, FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, luma_zip, make_steam, reshade_installer, write
 
 from hdrdeck import luma, pe
-from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL, Catalog, parse_wiki
+from hdrdeck.renodx import Overrides, RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL, Catalog, parse_wiki
 from hdrdeck.reshade import DOWNLOAD_URL, RESHADE_HOME
 
 MB = 1024 * 1024
@@ -68,6 +68,7 @@ class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
         self.plugin = main.Plugin()
         for obj in (self.plugin, self.plugin.reshade, self.plugin.catalog, self.plugin.installer, self.plugin.anticheat):
             obj.http = self.http
+        self.plugin.settings["experimental"] = True
         await self.plugin._main()
 
     async def asyncTearDown(self):
@@ -182,12 +183,43 @@ class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(read(self.path("nvngx_dlss.dll")), b"game dlss")
         self.assertNotIn("dxgi.dll", os.listdir(self.mafia))  # the deleted backup can't come back
 
-    async def test_optiscaler_keeps_luma_a_manual_choice(self):
+    async def test_next_to_optiscaler_the_only_mod_comes_with_a_caution(self):
         write(self.path("dxgi.dll"), build_pe(True, dll=True, marker=b"HelixSR Scaler (OptiScaler)"))
         write(self.path("OptiScaler.ini"), "[Plugins]\nLoadReshade=auto\n")
         detail = await self.plugin.get_game(MAFIA, True)
-        self.assertEqual(detail["match"]["kind"], "none")
-        self.assertEqual(detail["alternative_id"], "luma:Mafia III")
+        self.assertEqual((detail["match"]["kind"], detail["blocked"]), ("luma", None))
+        self.assertTrue(any("untested" in w for w in detail["warnings"]), detail["warnings"])
+        summary = next(g for g in await self.plugin.list_games() if g["appid"] == MAFIA)
+        self.assertIn("untested", summary["caution"])  # so "Install on several games" doesn't tick it
+
+    async def test_experimental_off_hides_luma(self):
+        self.assertEqual((await self.plugin.set_game_prefs(MAFIA, {"mod_choice": "luma:Mafia III"}))["match"]["kind"], "luma")
+        await self.plugin.set_settings({"experimental": False})
+        detail = await self.plugin.get_game(MAFIA)
+        self.assertEqual((detail["match"]["kind"], detail["alternative"], detail["hidden_luma"]), ("none", None, "Mafia III"))
+        self.assertIsNone(detail["prefs"]["mod_choice"])  # as Automatic
+        self.assertFalse([c for c in await self.plugin.get_mod_choices() if c["id"].startswith("luma")])
+        self.assertIsNone((await self.plugin.get_game(COCOON))["hidden_luma"])  # RenoDX has one
+
+    async def test_experimental_off_keeps_an_installed_luma_mod(self):
+        self.assertTrue((await self.plugin.install(MAFIA))["ok"])
+        await self.plugin.set_settings({"experimental": False})
+        detail = await self.plugin.get_game(MAFIA)
+        self.assertEqual((detail["match"]["kind"], detail["status"]["addon_kind"]), ("luma", "luma"))
+        result = await self.plugin.update(MAFIA)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((await self.plugin.get_game(MAFIA))["status"]["addon_kind"], "luma")
+        self.assertTrue((await self.plugin.uninstall(MAFIA))["ok"])
+        self.assertEqual(sorted(os.listdir(self.mafia)), ["mafia3definitiveedition.exe", "nvngx_dlss.dll"])
+        self.assertEqual((await self.plugin.get_game(MAFIA))["match"]["kind"], "none")
+
+    async def test_turning_experimental_on_is_no_mod_news(self):
+        await self.plugin.set_settings({"experimental": False})
+        await self.plugin.check_news(announce=True)
+        self.assertIn(MAFIA, self.plugin.news.data["no_mod"])
+        await self.plugin.set_settings({"experimental": True})
+        news = await self.plugin.check_news(announce=True)
+        self.assertEqual((news["new_mods"], news["announce"]["new_mods"]), ([], []))
 
     async def test_manual_luma_install_is_moved_aside_and_restored(self):
         write(self.path("dxgi.dll"), build_pe(True, dll=True, marker=b"crosire manual luma"))
@@ -327,11 +359,57 @@ class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((detail["alternative"]["kind"], detail["alternative_id"]), ("luma", "luma:Borderlands 2"))
         detail = await self.plugin.set_game_prefs(BL2, {"mod_choice": "luma:Borderlands 2"})
         self.assertEqual((detail["match"]["kind"], detail["match"]["reason"]), ("luma", "chosen by you"))
-        self.assertTrue(any("needs dgVoodoo" in w for w in detail["warnings"]), detail["warnings"])
+        self.assertEqual((detail["wrapper"]["title"], detail["wrapper"]["text"]), ("Needs dgVoodoo", detail["blocked"]))
+        self.assertNotIn(detail["blocked"], detail["warnings"])  # said once
+        summary = next(g for g in await self.plugin.list_games() if g["appid"] == BL2)
+        self.assertTrue(summary["needs_dgvoodoo"] and not summary["can_install"])
         result = await self.plugin.install(BL2)
         self.assertFalse(result["ok"])
         self.assertIn("HDRDeck does not install dgVoodoo", result["error"])
         self.assertEqual(os.listdir(os.path.join(self.bl2, "Binaries", "Win32")), ["Borderlands2.exe"])
+
+    async def test_wrapper_hints(self):
+        from hdrdeck.renodx import Match
+        app = await self.plugin._app(BL2)
+        scan = await self.plugin._scan(app)
+        dxvk = self.plugin._wrapper(app, scan, Match(kind="named", title="X", notes="DXVK Reshade proxy is recommended!"))
+        self.assertEqual(dxvk["tool"], "DXVK")
+        self.assertIn("Proton already uses it", dxvk["text"])
+        self.assertIsNone(self.plugin._wrapper(app, scan, Match(kind="named", title="X")))
+        other = await self.plugin._app(BIOSHOCK)
+        self.assertEqual(self.plugin._wrapper(other, scan, Match(kind="luma", title="X"))["title"], "May need dgVoodoo")
+        self.assertIsNone(self.plugin._wrapper(other, await self.plugin._scan(other), Match(kind="luma", title="X")))
+
+    async def test_reshade_alone_in_a_dgvoodoo_game(self):
+        await self.plugin.list_games()  # loads the lists, which the next line replaces
+        self.plugin.catalog._manifest_overrides = Overrides({
+            "lumaRequiresDgVoodoo": ["Borderlands 2"], "dllNameOverrides": {"Borderlands 2": {"reshade": "dxgi.dll"}},
+        })
+        self.assertEqual((await self.plugin.get_game(BL2))["dll_name"], "d3d9.dll")
+        folder = os.path.join(self.bl2, "Binaries", "Win32")
+        write(os.path.join(folder, "dgVoodoo.conf"), "")
+        self.assertEqual((await self.plugin.get_game(BL2, True))["dll_name"], "dxgi.dll")
+
+    async def test_reshade_alone_where_the_luma_mod_cannot_be_installed(self):
+        await self.plugin.set_game_prefs(BL2, {"mod_choice": "luma:Borderlands 2"})  # needs dgVoodoo
+        self.http.routes[luma.WIKI_URL] = fixture("luma-Home.md").replace(RELEASE + "Luma-BioShock_Series-x32.zip", "https://www.nexusmods.com/bioshock/mods/94")
+        await self.plugin._refresh_catalog(True)
+        detail = await self.plugin.get_game(BIOSHOCK)
+        self.assertEqual((detail["match"]["kind"], detail["match"]["downloadable"]), ("luma", False))
+        for appid, dll in ((BL2, "d3d9.dll"), (BIOSHOCK, "dxgi.dll")):
+            result = await self.plugin.install(appid, renodx=False)
+            self.assertTrue(result["ok"], result)
+            result = await self.plugin.update(appid)
+            self.assertTrue(result["ok"], result)
+            status = (await self.plugin.get_game(appid))["status"]
+            self.assertEqual((status["dll_name"], status["addon_file"]), (dll, None))
+        result = await self.plugin.update_all()
+        self.assertTrue(all(r["ok"] for r in result["results"]), result)
+
+    async def test_a_luma_mod_without_the_games_bitness_is_blocked(self):
+        detail = await self.plugin.set_game_prefs(BIOSHOCK, {"mod_choice": "luma:Mafia III"})  # 64-bit only
+        self.assertIn("only available as a 64-bit Luma mod", detail["blocked"])
+        self.assertIn(detail["blocked"], detail["warnings"])
 
     async def test_installed_renodx_mod_stays_under_automatic(self):
         detail = await self.plugin.get_game(COCOON)
