@@ -43,6 +43,8 @@ Every push to `main` builds, tests and publishes a new release automatically (`.
 
 ## Use
 
+The first time HDRDeck opens it shows a short welcome, and after an update it shows once what is new. Both can be opened again on the **Help** page.
+
 1. Open the Quick Access Menu (`…` button) → **HDRDeck**.
 2. Press **Select a game** and pick one. A game that's running is selected automatically. The list is grouped into *Installed by HDRDeck*, *Other mods installed*, *HDR mod available* (RenoDX or Luma) and *Other games*.
 3. Press **Install ReShade and RenoDX** (or **Install ReShade and Luma**), then start the game.
@@ -121,6 +123,8 @@ Mods HDRDeck didn't install are listed in the game's entry (**Other mods in this
 When an install finds such files, it asks: **Move to backup** (uninstall puts them back) or **Delete them**. Backups live in `~/homebrew/data/decky-hdrdeck/backups/`. **Delete backups** (per game, under Advanced options) and **Delete all backups** (on the **Reset and backups** page) remove them; uninstall can then no longer restore those files.
 
 ### Non-Steam games
+
+> Not tested on a real Steam Deck yet. If something is off with one of these games, please open an issue.
 
 Windows games you added to Steam with **Add a Non-Steam Game** are listed like Steam games, with the same actions, when
 

@@ -146,7 +146,18 @@ const shot = (name) => page.screenshot({ path: path.join(shots, `${name}.png`), 
 try {
   step = "open";
   await page.goto(base);
+  const welcome = page.locator(".modal", { hasText: "Welcome to HDRDeck" });
+  await welcome.waitFor();
+  check((await welcome.innerText()).includes("Hold L1 + R1"), "the first time, a welcome explains HDRDeck");
+  await shot("0-welcome");
+  await welcome.getByRole("button", { name: "Get started", exact: true }).click();
+  await welcome.waitFor({ state: "detached" });
+  await page.locator("#toggle-qam").click();
+  await qam.waitFor({ state: "detached" });
+  await showQam();
   await gamePicker.waitFor();
+  await page.waitForTimeout(500);
+  check(!(await page.locator(".modal").count()), "the welcome does not come back");
   check((await gamePicker.innerText()) === "Select a game", "the game button asks for a game");
   await openPicker();
   const rows = await pickerRows();
@@ -738,6 +749,45 @@ try {
   check(readFileSync(path.join(gameDir, "dxgi.dll")).includes("some other mod"), "reset all leaves files of unknown origin alone");
   check(Object.keys((await state()).installs).length === 0, "reset all removed every HDRDeck install");
   await shot("7-reset-all");
+
+  step = "what's new";
+  const whatsNew = page.locator(".modal", { hasText: "What's new in HDRDeck" });
+  await openFullPage("help");
+  await fullPage.locator(".item", { hasText: "The changes of the last versions" }).locator("button").click();
+  await whatsNew.waitFor();
+  await page.keyboard.press("Escape");
+  await whatsNew.waitFor({ state: "detached" });
+  check((await fullPage.count()) === 1, "Help opens the news again, and B closes only that");
+  const showNews = fullPage.locator(".item", { hasText: "The changes of the last versions" }).locator("button");
+  await showNews.click();
+  await whatsNew.waitFor();
+  // In one go: on the Deck, the A press that closes the dialog also reaches the button behind it.
+  const reopened = await page.evaluate(() => {
+    const press = (root, text) => [...root.querySelectorAll("button")].find((b) => b.textContent.trim() === text).click();
+    const item = [...document.querySelectorAll(".item")].find((e) => e.textContent.includes("The changes of the last versions"));
+    press(document.querySelector(".modal"), "Close");
+    item.querySelector("button").click();
+    return new Promise((done) => setTimeout(() => done(document.querySelectorAll(".modal").length), 200));
+  });
+  check(reopened === 0, "the press that closes the news does not open it again");
+  await page.waitForTimeout(600);
+  await showNews.click();
+  await whatsNew.waitFor();
+  check(true, "a later press does");
+  await page.keyboard.press("Escape");
+  await whatsNew.waitFor({ state: "detached" });
+  const toastsBefore = await toasts();
+  await fetch(`${base}/seen?version=0.3.0`);
+  await page.reload();
+  await whatsNew.waitFor();
+  check((await whatsNew.locator(".dialog-section").count()) === 3, "after an update, the changes of the last versions are shown");
+  await shot("9b-whats-new");
+  await whatsNew.getByRole("button", { name: "Close", exact: true }).click();
+  await page.reload();
+  await gamePicker.waitFor();
+  await page.waitForTimeout(500);
+  check(!(await page.locator(".modal").count()), "and only once");
+  await page.evaluate((t) => (window.__toasts = [...t, ...(window.__toasts ?? [])]), toastsBefore);
 
   step = "toasts";
   const long = (await toasts()).filter((t) => t.length > 42);

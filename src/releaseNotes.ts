@@ -1,0 +1,43 @@
+// What changed, newest first, shown once after an update ("What's new"). The first entry must be
+// the version in package.json (tests/test_splash.py checks it). Written for players, one line each.
+export interface Release {
+  version: string;
+  changes: { title: string; text: string }[];
+}
+
+export const RELEASES: Release[] = [
+  {
+    version: "0.14.0",
+    changes: [
+      { title: "What's new", text: "This window: it shows once after each update. Help opens it again." },
+      { title: "Welcome", text: "The first time HDRDeck opens, it explains how to get HDR in a game." },
+    ],
+  },
+  {
+    version: "0.13.0",
+    changes: [
+      { title: "Non-Steam games", text: "Windows games you added to Steam yourself are listed too, if the game has a folder of its own." },
+    ],
+  },
+  {
+    version: "0.12.0",
+    changes: [
+      { title: "Update HDRDeck with one press", text: "When a new version is out, press Update HDRDeck and confirm in Decky's window." },
+      { title: "Did HDR work?", text: "Asked once after the first launch with a new mod. If you answer No, HDRDeck checks what went wrong." },
+      { title: "Shorter panel", text: "What needs fixing comes first, and the anti-cheat warning shows once." },
+    ],
+  },
+];
+
+const parts = (version: string) => version.split("-")[0].split(".").map(Number);
+
+export function isNewer(a: string, b: string): boolean {
+  const [x, y] = [parts(a), parts(b)];
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
+
+/** The versions after `since`, at most the last three: nobody reads a longer list. */
+export function releasesSince(since: string): Release[] {
+  return RELEASES.filter((r) => isNewer(r.version, since)).slice(0, 3);
+}

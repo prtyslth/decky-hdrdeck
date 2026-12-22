@@ -8,6 +8,7 @@ import { GameIcon } from "./GameIcon";
 import { GamePicker } from "./GamePicker";
 import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
+import { showSplash } from "./Splash";
 import { useCanSelfUpdate } from "./selfUpdate";
 import { PAGE_ROUTE, bumpData, modStatus, runningAppId, useButtonText } from "./store";
 import { loadGames, loadOverview, useDeck } from "./useDeck";
@@ -69,6 +70,10 @@ export function QuickAccess() {
       select(null);
     }
   }, [games]);
+
+  useEffect(() => {
+    if (overview) showSplash(overview.splash, overview.settings.reshade_gamepad);
+  }, [overview]);
 
   const current = games?.find((g) => g.appid === selected) ?? null;
   // "Last action" only right after something happened; the full page keeps it.
