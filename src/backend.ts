@@ -8,6 +8,8 @@ export interface Settings {
   reshade_gamepad: boolean;
   /** A toast for new mods, mod updates and installs a game update broke. */
   notify_news: boolean;
+  /** Luma mods and non-Steam games. */
+  experimental: boolean;
 }
 
 /** Backed-up files of other installs and files removed by "Reset game". */
@@ -70,6 +72,12 @@ export interface GameSummary {
   addon_installed: boolean;
   /** The installed mod: "named" / "generic" (RenoDX), "luma", or "local" (picked from a file). */
   addon_kind: string | null;
+  /** The installed ReShade. */
+  reshade_version: string | null;
+  /** The matched Luma mod needs dgVoodoo, which HDRDeck does not install. */
+  needs_dgvoodoo: boolean;
+  /** Not installed yet: why the mod should be looked at first, or null. */
+  caution: string | null;
   /** Mod tools found in the game that HDRDeck did not install (e.g. "OptiScaler", "RenoDX", "Luma"). */
   other_mods: string[];
   /** The matched mod's title, when there is one. */
@@ -175,8 +183,12 @@ export interface GameDetail {
   alternative_id: string | null;
   /** Why the matched mod cannot be installed, e.g. a Luma mod that needs dgVoodoo. */
   blocked: string | null;
+  /** A DirectX wrapper (dgVoodoo, DXVK) the mod's instructions ask for. */
+  wrapper: { tool: string; title: string; text: string } | null;
+  /** The game's only mod is this Luma one, and experimental features are off. */
+  hidden_luma: string | null;
   status: InstallStatus;
-  prefs: { mod_choice?: string; dll_name?: string; subpath?: string };
+  prefs: { mod_choice?: string | null; dll_name?: string; subpath?: string };
   pinned_reshade: string | null;
   reshade_update: boolean;
   notes: string[];

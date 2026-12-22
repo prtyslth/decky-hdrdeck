@@ -34,7 +34,7 @@ function WelcomeModal({ gamepad, closeModal }: ModalProps & { gamepad: boolean }
       <DialogBody>
         <DialogBodyText>HDRDeck adds HDR to your games. It finds the right mod for each game and installs it.</DialogBodyText>
         {row("1. Select a game", "Games with an HDR mod are listed in their own group. A running game is selected by itself.")}
-        {row("2. Press Install", "ReShade and the matching RenoDX or Luma mod go into the game. Uninstall takes them out again.")}
+        {row("2. Press Install", "ReShade and the matching RenoDX mod go into the game. Uninstall takes them out again.")}
         {row(
           "3. Start the game",
           "Turn on HDR in the game's options as its page in HDRDeck says. " +

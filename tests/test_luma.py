@@ -108,7 +108,16 @@ class MatchTests(unittest.TestCase):
         self.assertTrue(luma.prefer(engine, mafia, None))
         self.assertTrue(luma.prefer(manual, mafia, None))
         self.assertTrue(luma.prefer(Match(), mafia, None))
-        self.assertFalse(luma.prefer(Match(), mafia, "work in progress"))
+        # With no RenoDX mod Luma is offered with a caution too, but not where it can't work.
+        for caution in luma.CAUTIONS:
+            self.assertTrue(luma.prefer(Match(), mafia, caution))
+            self.assertFalse(luma.prefer(engine, mafia, caution))
+        self.assertTrue(luma.prefer(Match(), mafia, "needs dgVoodoo"))  # shown with the reason, not installed
+        self.assertFalse(luma.prefer(Match(), mafia, "not DX10/11/12"))
+        self.assertFalse(luma.prefer(Match(), mafia, "no download"))  # it has one, for the other bitness
+        nexus = Match(kind="luma", title="X", status="done", nexus="https://nexus")
+        self.assertTrue(luma.prefer(Match(), nexus, "no download"))
+        self.assertFalse(luma.prefer(manual, nexus, "no download"))
         self.assertFalse(luma.prefer(Match(), None, None))
 
 

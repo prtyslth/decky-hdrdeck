@@ -7,6 +7,16 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.17.0",
+    changes: [
+      { title: "Experimental features", text: "Luma mods and non-Steam games are off until you turn them on in Settings. What you installed stays." },
+      { title: "Luma as the main button", text: "With them on, a game that only has a Luma mod offers it right away." },
+      { title: "dgVoodoo and DXVK", text: "The game page says when a mod needs a DirectX wrapper, and when Proton already has it." },
+      { title: "The Witcher 2 and Vanquish", text: "Installing only ReShade now uses the file name these games load." },
+      { title: "What is installed", text: "The line under a game's name lists it all, like ReShade 6.6.2, RenoDX, HelixSR." },
+    ],
+  },
+  {
     version: "0.16.0",
     changes: [
       { title: "Clearer game page", text: "It opens on the main button, like Install or Update. The mod's details and the rarer actions follow below." },

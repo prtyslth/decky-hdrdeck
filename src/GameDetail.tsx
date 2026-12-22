@@ -577,8 +577,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     .filter(Boolean)
     .join(". ");
   // Luma's wiki section has the mod's instructions; RenoDX mods are best described on Nexus.
-  const externalPage = isLuma ? (match.page ?? match.nexus) : (match.nexus ?? match.page ?? match.discord);
-  const lumaBuild = status.installed ? status.reshade_source === "luma" : isLuma;
+  // A Luma mod that is only on Nexus has its download and its instructions there.
+  const externalPage = isLuma ? ((match.downloadable ? null : match.nexus) ?? match.page ?? match.nexus) : (match.nexus ?? match.page ?? match.discord);
+  const lumaBuild = status.installed ? status.reshade_source === "luma" : isLuma && match.downloadable && !detail.blocked;
   const reshadeAs = detail.dll_name
     ? (lumaBuild ? "The build that comes with the Luma mod. " : "") +
       `${status.installed ? "Installed" : "Will be installed"} as ${status.installed ? status.dll_name : detail.dll_name}` +
@@ -771,6 +772,11 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             />
           </Row>
         ) : null}
+        {detail.wrapper && !status.addon_file && (
+          <Row>
+            <Field label={detail.wrapper.title} description={detail.wrapper.text} />
+          </Row>
+        )}
         <Row key="primary">
           <div className={PRIMARY_CLASS}>{primary}</div>
         </Row>
@@ -871,6 +877,14 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             {keepOwn ? "Your own" : match.kind === "none" ? "None found" : match.title}
           </Field>
         </Row>
+        {detail.hidden_luma && (
+          <Row>
+            <Field
+              label="Luma mod available"
+              description="HDRDeck shows Luma mods when Experimental features is on in its settings."
+            />
+          </Row>
+        )}
         {alternativeRow}
         {hdr && (
           <Row>
@@ -1026,6 +1040,10 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
                 ...(otherRenodx.length || keepOwn ? [{ data: "keep", label: "Keep my own RenoDX mod" }] : []),
                 // Every mod is in a group of its kind, so Luma is not at the end of a long list.
                 ...modGroups(modChoices ?? []),
+                // An installed Luma mod stays selected when experimental features are off.
+                ...(detail.prefs.mod_choice?.startsWith("luma") && modChoices && !modChoices.some((c) => c.data === detail.prefs.mod_choice)
+                  ? [{ data: detail.prefs.mod_choice, label: match.title }]
+                  : []),
               ]}
               selectedOption={detail.prefs.mod_choice ?? "auto"}
               onChange={(o) => changePref({ mod_choice: o.data })}

@@ -7,7 +7,7 @@ All heavy lifting lives in py_modules/hdrdeck.
 import asyncio
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import decky
 
@@ -33,6 +33,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "reshade_gamepad": True,
     # A toast for new mods, mod updates and installs a game update broke.
     "notify_news": True,
+    # Luma mods and non-Steam games. Whatever is installed keeps working without it.
+    "experimental": False,
 }
 # Names ReShade exports entry points for (there is no d3d8 proxy).
 # Proton installs these as native DLLs (DXVK, VKD3D-Proton), and Windows load
@@ -61,6 +63,10 @@ def _scan_from_dict(data: Dict[str, Any]) -> gameinfo.GameScan:
     scan = gameinfo.GameScan(**data)
     scan.candidates = candidates
     return scan
+
+
+def _is_luma_choice(choice: Optional[str]) -> bool:
+    return bool(choice) and str(choice).startswith((luma.CHOICE_PREFIX, luma.GENERIC_PREFIX))
 
 
 class Plugin:
@@ -142,7 +148,9 @@ class Plugin:
         def work() -> List[steam.SteamApp]:
             apps = steam.installed_apps(self.home)
             try:
-                apps += shortcuts.shortcut_games(self.home, apps)
+                found = shortcuts.shortcut_games(self.home, apps)
+                # Without the setting, only those HDRDeck is installed in, to update or uninstall.
+                apps += [a for a in found if self.settings["experimental"] or self.installer.record(a.appid)]
             except Exception:  # never lose the Steam games over these
                 decky.logger.exception("Could not read the non-Steam games")
             return sorted(apps, key=lambda a: a.name.lower())
@@ -268,16 +276,22 @@ class Plugin:
         return [m for m in scan.mods if m["rel"].lower() not in ours]
 
     def _pick(self, app: steam.SteamApp, scan: gameinfo.GameScan) -> Dict[str, Any]:
-        """The mod for a game: {"match", "alternative" (the other kind, or None), "alternative_id"}.
+        """The mod for a game: {"match", "alternative" (the other kind, or None), "alternative_id",
+        "hidden_luma" (its only mod, while experimental features are off)}.
 
         Automatic keeps the kind of mod that is installed, so an update never swaps
         RenoDX for Luma or back. Otherwise RenoDX comes first (luma.prefer).
         """
         ov = self.catalog.overrides
-        choice = self._prefs(app.appid).get("mod_choice")
-        luma_choice = bool(choice and choice.startswith((luma.CHOICE_PREFIX, luma.GENERIC_PREFIX)))
+        choice = self._mod_choice(app.appid)
+        luma_choice = _is_luma_choice(choice)
         renodx_match = match_game(app.name, app.installdir, scan.engine, self.catalog.catalog, ov, None if luma_choice else choice)
-        installed = (self.installer.record(app.appid) or {}).get("addon") or {}
+        if not self._luma_on(app.appid):
+            hidden = None
+            if renodx_match.kind == "none" and not renodx_match.manual:
+                hidden = luma.match_game(app.name, app.installdir, self.catalog.luma, ov)
+            return {"match": renodx_match, "alternative": None, "alternative_id": None, "hidden_luma": hidden}
+        installed = self._addon_record(app.appid)
         luma_match: Optional[Match] = None
         if luma_choice:
             luma_match = luma.match_game(app.name, app.installdir, self.catalog.luma, ov, choice)
@@ -297,8 +311,7 @@ class Plugin:
         elif installed.get("kind") in ("named", "generic", "local"):
             match = renodx_match
         else:
-            loader = bool(scan.optiscaler and scan.optiscaler.get("dll"))
-            blocker = luma.auto_blocker(luma_match, ov, app.name, scan.dll_name, scan.is64 is not False, loader) if luma_match else None
+            blocker = self._luma_blocker(app, scan, luma_match) if luma_match else None
             match = luma_match if luma_match and luma.prefer(renodx_match, luma_match, blocker) else renodx_match
 
         alternative: Optional[Match] = None
@@ -309,7 +322,40 @@ class Plugin:
         elif match is not renodx_match and renodx_match.kind in ("named", "generic"):
             alternative = renodx_match
             alternative_id = f"generic:{renodx_match.generic_id}" if renodx_match.kind == "generic" else f"named:{renodx_match.mod_name}"
-        return {"match": match, "alternative": alternative, "alternative_id": alternative_id}
+        return {"match": match, "alternative": alternative, "alternative_id": alternative_id, "hidden_luma": None}
+
+    def _luma_on(self, appid: int) -> bool:
+        """Luma mods are an experimental feature; an installed one stays, whatever the setting says."""
+        return bool(self.settings["experimental"]) or self._addon_record(appid).get("kind") == "luma"
+
+    def _mod_choice(self, appid: int) -> Optional[str]:
+        """The mod the user picked. A Luma mod counts as Automatic while Luma is off."""
+        choice = self._prefs(appid).get("mod_choice")
+        return None if _is_luma_choice(choice) and not self._luma_on(appid) else choice
+
+    def _luma_blocker(self, app: steam.SteamApp, scan: gameinfo.GameScan, match: Match) -> Optional[str]:
+        loader = bool(scan.optiscaler and scan.optiscaler.get("dll"))
+        return luma.auto_blocker(match, self.catalog.overrides, app.name, scan.dll_name, scan.is64 is not False, loader)
+
+    def _luma_caution(self, app: steam.SteamApp, scan: gameinfo.GameScan, match: Match) -> Optional[str]:
+        """What to know before installing this Luma mod."""
+        return luma.CAUTIONS.get(self._luma_blocker(app, scan, match) or "") if match.kind == "luma" else None
+
+    def _wrapper(self, app: steam.SteamApp, scan: gameinfo.GameScan, match: Match) -> Optional[Dict[str, str]]:
+        """A DirectX wrapper the mod asks for: {"tool", "title", "text"}."""
+        if match.kind == "luma" and luma.needs_dgvoodoo(self.catalog.overrides, app.name):
+            return {"tool": "dgVoodoo", "title": "Needs dgVoodoo", "text":
+                    f"The Luma mod for {app.name} needs dgVoodoo, which turns the game's DirectX 9 into DirectX 11. "
+                    "HDRDeck does not install dgVoodoo."}
+        if match.kind == "luma" and scan.dll_name == "d3d9.dll":
+            return {"tool": "dgVoodoo", "title": "May need dgVoodoo", "text":
+                    "This game looks like a DirectX 9 one, and Luma works with DirectX 11. The mod may need a wrapper like "
+                    "dgVoodoo, which HDRDeck does not install. The mod's page says what it needs."}
+        if match.generic_id == "sourceengine" or (match.kind in ("named", "generic") and "dxvk" in match.notes.lower()):
+            return {"tool": "DXVK", "title": "DXVK: nothing to add", "text":
+                    "The mod's instructions ask for DXVK, but that is for Windows: Proton already uses it. "
+                    "If HDR doesn't work, the RenoDX wiki suggests a Proton version like GE-Proton."}
+        return None
 
     def _installed_luma(self, app: steam.SteamApp, installed: Dict[str, Any]) -> Optional[Match]:
         """The installed Luma mod, which Automatic keeps: one picked by hand, or one no longer on the wiki."""
@@ -345,8 +391,10 @@ class Plugin:
         ini_overrides = ov.get("renodxIniOverrides", app.name)
         blocked = None
         if is_luma and luma.needs_dgvoodoo(ov, app.name):
-            blocked = (f"The Luma mod for {app.name} needs dgVoodoo, which turns the game's DirectX 9 into DirectX 11. "
-                       "HDRDeck does not install dgVoodoo.")
+            blocked = (self._wrapper(app, scan, match) or {}).get("text")
+        elif is_luma and match.downloadable and not (match.url32 if scan.is64 is False else match.url64):
+            has, needs = (64, 32) if scan.is64 is False else (32, 64)
+            blocked = f"{match.title} is only available as a {has}-bit Luma mod, but the game is {needs}-bit."
         return GameContext(
             appid=app.appid,
             name=app.name,
@@ -363,6 +411,8 @@ class Plugin:
         if prefs.get("dll_name"):
             return prefs["dll_name"]
         manifest = self.catalog.overrides.get("dllNameOverrides", app.name)
+        if luma.needs_dgvoodoo(self.catalog.overrides, app.name) and not any(m["tool"] == "dgVoodoo" for m in scan.mods):
+            manifest = None  # RHI's name is for the game with dgVoodoo; without it, DirectX 9 loads another one
         if isinstance(manifest, dict) and manifest.get("reshade"):
             return str(manifest["reshade"])
         return scan.dll_name
@@ -407,6 +457,9 @@ class Plugin:
             "installed": bool(rec),
             "addon_installed": bool(rec.get("addon")),
             "addon_kind": (rec.get("addon") or {}).get("kind"),
+            "reshade_version": (rec.get("reshade") or {}).get("version"),
+            "needs_dgvoodoo": ctx.match.kind == "luma" and luma.needs_dgvoodoo(self.catalog.overrides, app.name),
+            "caution": None if rec else self._luma_caution(app, scan, ctx.match),
             "other_mods": cleanup.tools(cleanup.ModFile(**m) for m in self._other_mods(app, scan)),
             "mod_title": ctx.match.title if ctx.match.kind != "none" else None,
             "anticheat": list(scan.anticheat),
@@ -503,15 +556,24 @@ class Plugin:
 
     async def set_settings(self, values: Dict[str, Any]) -> Dict[str, Any]:
         gamepad = self.settings["reshade_gamepad"]
+        turned_on = bool((values or {}).get("experimental")) and not self.settings["experimental"]
+        without = await self._without_mod() if turned_on else set()
         for key, value in (values or {}).items():
             if key in DEFAULT_SETTINGS:
                 self.settings[key] = bool(value)
         self.catalog.use_manifest = bool(self.settings["use_rhi_manifest"])
         self._save_settings()
+        if turned_on:
+            # Their Luma mods are not new, they were only hidden.
+            self.news.forget(without - await self._without_mod())
+            self.news.save()
         if self.settings["reshade_gamepad"] != gamepad:
             async with self.lock:  # not while an install writes the same ReShade.ini
                 await self._run(self.installer.apply_gamepad, bool(self.settings["reshade_gamepad"]))
         return await self.get_overview()
+
+    async def _without_mod(self) -> Set[int]:
+        return {g["appid"] for g in await self.list_games() if g["mod_kind"] == "none"}
 
     async def list_games(self, force: bool = False) -> List[Dict[str, Any]]:
         """Installed games with their match/install state (scans are cached)."""
@@ -535,7 +597,8 @@ class Plugin:
             if not scan.has_windows_exe and not self.settings["show_all_games"]:
                 # A Linux version: listed when switching to the Windows one gets it a mod made for it
                 # (a generic one is only a guess), or when HDRDeck was installed before a switch back.
-                if ctx.match.kind not in ("named", "luma") and not self.installer.record(app.appid):
+                made_for_it = ctx.match.kind in ("named", "luma") and not ctx.blocked
+                if not made_for_it and not self.installer.record(app.appid):
                     continue
             if not scan.has_windows_exe and not force:
                 scan = await self._scan(app, True)  # the Windows version may have arrived meanwhile
@@ -560,8 +623,12 @@ class Plugin:
         if isinstance(install_warnings, dict):
             keys = ("reshade", "luma" if is_luma else "renodx")
             warnings.extend(str(install_warnings[key]) for key in keys if install_warnings.get(key))
-        if ctx.blocked:
+        wrapper = self._wrapper(app, scan, ctx.match)
+        if ctx.blocked and ctx.blocked != (wrapper or {}).get("text"):
             warnings.append(ctx.blocked)
+        caution = self._luma_caution(app, scan, ctx.match)
+        if caution and caution != luma.CAUTIONS["warning"] and not self.installer.record(app.appid):
+            warnings.append(caution + ".")  # RHI's own warning is in the list already
         reshade_note = ov.note("reshadeGameInfo", app.name)
         status = self.installer.status(app.appid)
         warnings.extend(status.get("problems") or [])
@@ -577,7 +644,7 @@ class Plugin:
             "loader": loader,
             "match": ctx.match.to_dict(),
             "status": status,
-            "prefs": self._prefs(app.appid),
+            "prefs": {**self._prefs(app.appid), "mod_choice": self._mod_choice(app.appid)},
             "pinned_reshade": ctx.reshade_version,
             "reshade_update": bool(
                 status.get("installed")
@@ -590,6 +657,8 @@ class Plugin:
             "alternative": picked["alternative"].to_dict() if picked["alternative"] else None,
             "alternative_id": picked["alternative_id"],
             "blocked": ctx.blocked,
+            "wrapper": wrapper,
+            "hidden_luma": picked["hidden_luma"].title if picked["hidden_luma"] else None,
             "notes": [f"ReShade: {reshade_note}"] if reshade_note else [],
             "warnings": warnings,
             "foreign_proxies": {
@@ -628,7 +697,7 @@ class Plugin:
         return await self.get_game(appid, rescan="subpath" in (prefs or {}))
 
     async def get_mod_choices(self) -> List[Dict[str, str]]:
-        return self.catalog.mod_choices()
+        return [c for c in self.catalog.mod_choices() if self.settings["experimental"] or not _is_luma_choice(c["id"])]
 
     # ------------------------------------------------------------- actions
     async def _do_install(self, appid: int, opts: InstallOptions) -> Dict[str, Any]:

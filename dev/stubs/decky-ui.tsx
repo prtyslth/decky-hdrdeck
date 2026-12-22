@@ -4,6 +4,7 @@ import { Children, ReactNode, cloneElement, forwardRef, isValidElement, useEffec
 import { createRoot } from "react-dom/client";
 
 export const staticClasses = { Title: "title" };
+export const gamepadDialogClasses = { FieldDescription: "desc" };
 
 export const PanelSection = ({ title, children }: { title?: string; children?: ReactNode }) => (
   <section data-section={title}>
@@ -84,7 +85,7 @@ export const DropdownItem = ({ label, description, rgOptions, selectedOption, st
 export const Field = ({ label, description, children, focusable, onActivate, childrenLayout, icon, className }: any) => (
   <div
     className={`item field${className ? ` ${className}` : ""}`}
-    data-field={typeof label === "string" ? label : undefined}
+    data-field={typeof label === "string" ? label : label?.props?.name}
     role={focusable ? "button" : undefined}
     tabIndex={focusable ? 0 : undefined}
     onClick={onActivate}

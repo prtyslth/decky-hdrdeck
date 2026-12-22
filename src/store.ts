@@ -226,12 +226,15 @@ export function modStatus(g: GameSummary): string {
   if (needsProton(g)) return `${g.mod_kind === "luma" ? "Luma" : g.mod_kind === "generic" ? "Generic RenoDX" : "RenoDX"} mod for the Windows version`;
   if (!g.has_exe && !g.installed) return "Linux version, no HDR mod";
   if (g.installed) {
-    if (!g.addon_installed) return "ReShade without an HDR mod";
-    return g.addon_kind === "luma" ? "ReShade and Luma" : "ReShade and RenoDX";
+    const mod = !g.addon_installed ? [] : [g.addon_kind === "luma" ? "Luma" : "RenoDX"];
+    const others = g.other_mods.filter((t) => !t.startsWith("ReShade") && !mod.includes(t));
+    const all = [`ReShade ${g.reshade_version ?? ""}`.trim(), ...mod, ...others].join(", ");
+    return g.addon_installed ? all : `${all}. No HDR mod`;
   }
   if (g.other_mods.length) return `Other mods: ${g.other_mods.join(", ")}`;
+  if (g.needs_dgvoodoo) return "Luma mod, needs dgVoodoo";
   if (g.mod_kind === "luma") return g.mod_downloadable ? "Luma mod available" : "Luma mod, manual download";
   if (g.mod_kind === "named") return g.mod_downloadable ? "RenoDX mod available" : "RenoDX mod, manual download";
   if (g.mod_kind === "generic") return "Generic RenoDX mod for its engine";
-  return "ReShade only";
+  return "No HDR mod found";
 }

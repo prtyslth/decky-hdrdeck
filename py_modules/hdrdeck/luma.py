@@ -273,29 +273,38 @@ def install_warning(overrides: Overrides, game_name: str) -> str:
     return str(value.get("luma") or "") if isinstance(value, dict) else ""
 
 
+# What auto_blocker finds that does not stop an install, but should be read first.
+CAUTIONS = {
+    "generic mod": "Generic Luma mod for its engine: check the notes and the game's settings",
+    "work in progress": "The Luma mod is still in progress and may have problems",
+    "warning": "Read the note about its Luma mod first",
+    "OptiScaler installed": "Luma next to OptiScaler or HelixSR Scaler is untested",
+}
+
+
 def auto_blocker(
     match: Match, overrides: Overrides, game_name: str, dll_name: Optional[str], is64: bool, loader: bool = False
 ) -> Optional[str]:
-    """Why Automatic does not pick this Luma mod; None when it may.
+    """What speaks against this Luma mod; None when nothing does.
 
-    Automatic only installs finished mods with a GitHub download for the game's
-    bitness, in DX10/11/12 games, without dgVoodoo or a warning from RHI, and
-    not next to OptiScaler / HelixSR Scaler (`loader`): Luma zips can bring
-    their own nvngx_dlss.dll, and that combination is untested. Everything
-    else stays a manual choice.
+    First what rules an install out, then what only needs a look first (CAUTIONS).
+    `loader`: OptiScaler / HelixSR Scaler is in the game. Luma zips can bring
+    their own nvngx_dlss.dll, and that combination is untested.
     """
+    if needs_dgvoodoo(overrides, game_name):
+        return "needs dgVoodoo"
+    if not (match.url64 if is64 else match.url32):
+        return "no download"
+    if dll_name != "dxgi.dll":
+        return "not DX10/11/12"
+    if match.status == "broken":
+        return "broken"
     if match.generic_id:
         return "generic mod"
     if match.status != "done":
         return "work in progress"
-    if not (match.url64 if is64 else match.url32):
-        return "no download"
-    if needs_dgvoodoo(overrides, game_name):
-        return "needs dgVoodoo"
     if install_warning(overrides, game_name):
         return "warning"
-    if dll_name != "dxgi.dll":
-        return "not DX10/11/12"
     if loader:
         return "OptiScaler installed"
     return None
@@ -307,8 +316,16 @@ def prefer(renodx: Match, luma: Optional[Match], blocker: Optional[str]) -> bool
     A RenoDX mod made for the game, or a generic one the RenoDX wiki lists for
     it, wins. Luma wins over a generic RenoDX mod picked only by the game's
     engine, a RenoDX mod without a direct download, and no RenoDX mod at all.
+
+    With no RenoDX mod at all, Luma is the only way to HDR: then it is offered
+    with a caution too, and also when the user has to get it (or dgVoodoo).
     """
-    if luma is None or blocker:
+    if luma is None:
+        return False
+    if renodx.kind == "none" and blocker:
+        by_hand = blocker == "no download" and luma.status == "done" and not luma.downloadable
+        return by_hand or blocker == "needs dgVoodoo" or blocker in CAUTIONS
+    if blocker:
         return False
     if renodx.kind == "named" and renodx.downloadable:
         return False

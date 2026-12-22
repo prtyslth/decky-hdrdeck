@@ -8,7 +8,7 @@ The state lives in news.json:
 """
 
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from hdrdeck.util import load_json, save_json
 
@@ -74,6 +74,11 @@ class News:
         """The user cleared the list: games that have a mod now are no news any more."""
         have = {g["appid"] for g in games if g["mod_kind"] != "none"}
         self.data["no_mod"] = [a for a in self.data["no_mod"] if a not in have]
+
+    def forget(self, appids: Iterable[int]) -> None:
+        """These games have a mod because of a setting, not because one came out."""
+        gone = set(appids)
+        self.data["no_mod"] = [a for a in self.data["no_mod"] if a not in gone]
 
     # -- mod updates ---------------------------------------------------------
     def updates_due(self, now: Optional[float] = None) -> bool:

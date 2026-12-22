@@ -123,6 +123,8 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         exe = write(os.path.join(folder, "eldenring.exe"), build_pe(True, imports=["dxgi.dll", "d3d12.dll"], padding=MB))
         shipped = write(os.path.join(folder, "D3D9.dll"), build_pe(True, dll=True, marker=b"dgVoodoo"))
         write_shortcuts(steam_root, [{"appid": signed(appid), "AppName": "eldenring.exe", "Exe": f'"{exe}"'}])
+        self.assertNotIn(appid, {g["appid"] for g in await self.plugin.list_games()})  # experimental
+        await self.plugin.set_settings({"experimental": True})
         await self.plugin.check_news()
         games = {g["appid"]: g for g in await self.plugin.list_games()}
         self.assertEqual((games[appid]["name"], games[appid]["mod_kind"]), ("eldenring", "named"))  # found by its folder's name
@@ -130,6 +132,10 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.plugin.check_news())["new_mods"], [])
         self.assertTrue((await self.plugin.install(appid))["ok"])
         self.assertTrue(os.path.isfile(os.path.join(folder, "dxgi.dll")))
+        await self.plugin.set_settings({"experimental": False})
+        games = {g["appid"]: g for g in await self.plugin.list_games()}
+        self.assertTrue(games[appid]["installed"])  # stays listed, to update or uninstall it
+        self.assertTrue((await self.plugin.update(appid))["ok"])
         detail = await self.plugin.get_game(appid)
         self.assertIn("dgVoodoo", {m["tool"] for m in detail["other_mods"]})
         self.assertNotIn("dgVoodoo", {m["tool"] for m in detail["reset_files"]})
