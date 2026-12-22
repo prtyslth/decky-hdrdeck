@@ -42,11 +42,6 @@ export interface CatalogInfo {
 }
 
 /** Due when HDRDeck opens: the welcome on first use, or what changed since version `since`. */
-export interface Splash {
-  kind: "welcome" | "update";
-  since: string;
-}
-
 export interface Overview {
   version: string;
   settings: Settings;
@@ -56,7 +51,6 @@ export interface Overview {
   installed_count: number;
   backups: BackupInfo;
   plugin_update: PluginUpdate;
-  splash: Splash | null;
   /** Message of an install/update that is running in the backend right now. */
   busy: string | null;
 }
@@ -268,9 +262,10 @@ export interface UpdateAllResult {
 }
 
 export const getOverview = callable<[], Overview>("get_overview");
-export const splashSeen = callable<[], { ok: boolean }>("splash_seen");
 export const setSettings = callable<[values: Partial<Settings>], Overview>("set_settings");
 export const listGames = callable<[force: boolean], GameSummary[]>("list_games");
+/** Whether Steam has finished downloading a game's Windows version. */
+export const windowsReady = callable<[appid: number], boolean>("windows_ready");
 export const getGame = callable<[appid: number, rescan: boolean], GameDetail>("get_game");
 export const setGamePrefs = callable<[appid: number, prefs: Record<string, string | null>], GameDetail>("set_game_prefs");
 export const getModChoices = callable<[], { id: string; label: string }[]>("get_mod_choices");

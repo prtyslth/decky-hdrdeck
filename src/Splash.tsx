@@ -1,4 +1,4 @@
-// The dialog shown once when HDRDeck is first opened (Welcome) and once after an update (What's new).
+// The Welcome and What's new dialogs, opened from the Settings page.
 import {
   DialogBody,
   DialogBodyText,
@@ -11,8 +11,7 @@ import {
   ModalRoot,
   showModal,
 } from "@decky/ui";
-import { Splash, splashSeen } from "./backend";
-import { RELEASES, Release, releasesSince } from "./releaseNotes";
+import { RELEASES, Release } from "./releaseNotes";
 import { closedByPress } from "./store";
 
 interface ModalProps {
@@ -76,19 +75,4 @@ export function showWelcome(gamepad: boolean) {
 
 export function showWhatsNew(releases: Release[] = RELEASES.slice(0, 3)) {
   showModal(<WhatsNewModal releases={releases} />);
-}
-
-// Opening a dialog re-creates the panel, which must not open the next one.
-let shown = false;
-
-/** Shows what is due, once. It counts as seen when it opens, so it can never keep coming back. */
-export function showSplash(splash: Splash | null, gamepad: boolean) {
-  if (!splash || shown) return;
-  shown = true;
-  splashSeen().catch((e) => console.error("[HDRDeck] splash_seen failed", e));
-  if (splash.kind === "welcome") showWelcome(gamepad);
-  else {
-    const releases = releasesSince(splash.since);
-    if (releases.length) showWhatsNew(releases);
-  }
 }

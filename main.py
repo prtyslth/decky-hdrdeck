@@ -18,7 +18,7 @@ from hdrdeck.net import Http
 from hdrdeck.news import News, mod_update
 from hdrdeck.renodx import CatalogStore, Match, match_game
 from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
-from hdrdeck.selfupdate import UpdateChecker, parse_version
+from hdrdeck.selfupdate import UpdateChecker
 from hdrdeck.util import find_case_insensitive, load_json, normalize_name, save_json
 
 SCAN_VERSION = 7
@@ -81,12 +81,7 @@ class Plugin:
         self.settings_path = os.path.join(self.settings_dir, "settings.json")
         self.settings: Dict[str, Any] = {**DEFAULT_SETTINGS, **load_json(self.settings_path, {})}
         self.settings.setdefault("games", {})
-        if "seen_version" not in self.settings:
-            # "": never opened, so the welcome is due. Decided now: files from the first start
-            # would make a new user look like one from before this was recorded.
-            used = any(os.path.exists(os.path.join(self.settings_dir, f)) for f in ("settings.json", "installs.json", "news.json"))
-            self.settings["seen_version"] = "0.0.0" if used else ""
-            self._save_settings()
+        self.settings.pop("seen_version", None)  # removed with the dialogs that opened by themselves
         self.settings.pop("dxvk_hdr", None)  # setting removed: Steam sets DXVK_HDR itself
 
         self.http = Http()
@@ -156,8 +151,23 @@ class Plugin:
             return sorted(apps, key=lambda a: a.name.lower())
 
         apps = await self._run(work)
+        # During the download after a switch to Proton, Steam can list a game as not installed.
+        found_ids = {a.appid for a in apps}
+        apps += [a for a in self.apps.values() if a.appid not in found_ids and self._becoming_windows(a)]
+        apps.sort(key=lambda a: a.name.lower())
         self.apps = {a.appid: a for a in apps}
         return apps
+
+    def _becoming_windows(self, app: steam.SteamApp) -> bool:
+        """The Linux version was there at the last look, and Steam is not done with an update since."""
+        cached = self.scan_cache.get(str(app.appid))
+        if app.shortcut or not cached or cached["scan"].get("has_windows_exe"):
+            return False
+        manifest = os.path.join(app.library, "steamapps", f"appmanifest_{app.appid}.acf")
+        if not os.path.isfile(manifest):
+            return False  # uninstalled
+        now = steam.read_app_manifest(manifest, app.library)
+        return now is None or now.updating
 
     async def _app(self, appid: int) -> steam.SteamApp:
         appid = int(appid)
@@ -215,6 +225,9 @@ class Plugin:
         inputs = self._scan_inputs(app)
         key = f"{SCAN_VERSION}|{app.install_path}|{app.buildid}|{app.last_updated}|{inputs}"
         cached = self.scan_cache.get(str(app.appid))
+        if self._becoming_windows(app):
+            key, force = cached["key"], False  # an .exe can be there before the rest of the game
+            cached = {**cached, "mtime": _mtime(cached["scan"].get("target_dir"))}
         # Another tool (e.g. HelixSR) adding files to the game folder changes its
         # modification time, so the cached scan is not trusted after that.
         if not force and cached and cached.get("key") == key and cached.get("mtime") == _mtime(cached["scan"].get("target_dir")):
@@ -527,7 +540,7 @@ class Plugin:
     async def get_overview(self) -> Dict[str, Any]:
         return {
             "version": getattr(decky, "DECKY_PLUGIN_VERSION", "dev"),
-            "settings": {k: v for k, v in self.settings.items() if k not in ("games", "proton_logs", "seen_version")},
+            "settings": {k: v for k, v in self.settings.items() if k not in ("games", "proton_logs")},
             "catalog": self.catalog.summary(),
             "reshade": {"cached": self.reshade.cached_versions(), "latest": self.latest_reshade},
             "downloads_dir": self.downloads_dir,
@@ -535,24 +548,7 @@ class Plugin:
             "backups": self.installer.backup_info(),
             "busy": (self.busy or "Working…") if self.lock.locked() else None,
             "plugin_update": self.updates.cached(),
-            "splash": self._splash(),
         }
-
-    def _splash(self) -> Optional[Dict[str, str]]:
-        """The welcome on first use, "What's new" after an update to another version, or nothing."""
-        seen = self.settings["seen_version"]
-        if not seen:
-            return {"kind": "welcome", "since": ""}
-        before, now = parse_version(seen), parse_version(self.updates.current)
-        if before and now and now[:3] > before[:3]:
-            return {"kind": "update", "since": seen}
-        return None
-
-    async def splash_seen(self) -> Dict[str, Any]:
-        now = parse_version(self.updates.current)
-        self.settings["seen_version"] = ".".join(str(n) for n in now[:3]) if now else "0.0.0"
-        self._save_settings()
-        return {"ok": True}
 
     async def set_settings(self, values: Dict[str, Any]) -> Dict[str, Any]:
         gamepad = self.settings["reshade_gamepad"]
@@ -606,6 +602,13 @@ class Plugin:
             result.append(self._summary(app, scan, ctx))
         self._save_scan_cache()
         return result
+
+    async def windows_ready(self, appid: int) -> bool:
+        """After a switch to Proton: Steam is done with the download, and the game has a Windows .exe."""
+        app = await self._app(appid)
+        if not app.shortcut and not os.path.isfile(os.path.join(app.library, "steamapps", f"appmanifest_{app.appid}.acf")):
+            return False
+        return (await self._scan(app, True)).has_windows_exe
 
     async def get_game(self, appid: int, rescan: bool = False) -> Dict[str, Any]:
         await self._ensure_catalog()

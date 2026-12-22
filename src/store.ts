@@ -214,28 +214,31 @@ export function groupGames(games: GameSummary[]): [string, GameSummary[]][] {
   return groups.filter(([, list]) => list.length);
 }
 
-/** One line about a game's mods, for lists. */
-export function gameStatus(g: GameSummary): string {
-  const status = modStatus(g);
-  // In every list, so nobody installs into such a game without seeing it.
-  return g.anticheat?.length ? `Anti-cheat, ban risk online. ${status}` : status;
-}
-
-/** What is installed or available, without the anti-cheat warning. */
-export function modStatus(g: GameSummary): string {
-  if (needsProton(g)) return `${g.mod_kind === "luma" ? "Luma" : g.mod_kind === "generic" ? "Generic RenoDX" : "RenoDX"} mod for the Windows version`;
-  if (!g.has_exe && !g.installed) return "Linux version, no HDR mod";
+/** The mods in a game, and what else there is to say about them. */
+export function modStatus(g: GameSummary): { mods: string[]; text: string } {
+  const text = (text: string) => ({ mods: [], text });
+  if (needsProton(g)) return text(`${g.mod_kind === "luma" ? "Luma" : g.mod_kind === "generic" ? "Generic RenoDX" : "RenoDX"} mod for the Windows version`);
+  if (!g.has_exe && !g.installed) return text("Linux version, no HDR mod");
   if (g.installed) {
     const mod = !g.addon_installed ? [] : [g.addon_kind === "luma" ? "Luma" : "RenoDX"];
     const others = g.other_mods.filter((t) => !t.startsWith("ReShade") && !mod.includes(t));
-    const all = [`ReShade ${g.reshade_version ?? ""}`.trim(), ...mod, ...others].join(", ");
+    const mods = [`ReShade ${g.reshade_version ?? ""}`.trim(), ...mod, ...others];
     // The user's own RenoDX or Luma mod counts too ("Keep my own RenoDX mod").
-    return mod.length || others.some((t) => t === "RenoDX" || t === "Luma") ? all : `${all}. No HDR mod`;
+    return mod.length || others.some((t) => t === "RenoDX" || t === "Luma") ? { mods, text: "" } : { mods, text: "No HDR mod" };
   }
-  if (g.other_mods.length) return `Other mods: ${g.other_mods.join(", ")}`;
-  if (g.needs_dgvoodoo) return "Luma mod, needs dgVoodoo";
-  if (g.mod_kind === "luma") return g.mod_downloadable ? "Luma mod available" : "Luma mod, manual download";
-  if (g.mod_kind === "named") return g.mod_downloadable ? "RenoDX mod available" : "RenoDX mod, manual download";
-  if (g.mod_kind === "generic") return "Generic RenoDX mod for its engine";
-  return "No HDR mod found";
+  if (g.other_mods.length) return { mods: g.other_mods, text: "" };
+  if (g.needs_dgvoodoo) return text("Luma mod, needs dgVoodoo");
+  if (g.mod_kind === "luma") return text(g.mod_downloadable ? "Luma mod available" : "Luma mod, manual download");
+  if (g.mod_kind === "named") return text(g.mod_downloadable ? "RenoDX mod available" : "RenoDX mod, manual download");
+  if (g.mod_kind === "generic") return text("Generic RenoDX mod for its engine");
+  return text("No HDR mod found");
+}
+
+/** Where a game is on its way to the Windows version. Kept here: Steam re-creates the panel when a dialog opens. */
+export type ProtonStep = { step: "needed"; problem?: string } | { step: "switching"; label: string } | { step: "waiting"; label: string };
+
+export const protonSteps = signal<Record<number, ProtonStep>>({});
+
+export function setProtonStep(appid: number, step: ProtonStep) {
+  protonSteps.set({ ...protonSteps.get(), [appid]: step });
 }

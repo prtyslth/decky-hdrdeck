@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from helpers import ROOT, FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer, signed, write, write_shortcuts
+from helpers import ROOT, FakeHttp, acf, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer, signed, write, write_shortcuts
 
 from hdrdeck import anticheatdb, launchopts, pe, renodx
 from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL
@@ -207,6 +207,36 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         write(os.path.join(self.hades, "x64", "Hades.exe"), build_pe(True, imports=["d3d11.dll"], padding=MB))
         self.assertTrue({g["name"]: g for g in await self.plugin.list_games()}["Hades"]["can_install"])
         self.assertTrue((await self.plugin.get_game(1145360))["scan"]["has_windows_exe"])
+
+    async def test_windows_ready_waits_for_the_whole_download(self):
+        await self.plugin.list_games()
+        manifest = os.path.join(self.hades, "..", "..", "appmanifest_1145360.acf")
+        self.assertFalse(await self.plugin.windows_ready(1145360))  # still the Linux version
+        write(os.path.join(self.hades, "Hades.exe"), build_pe(True, imports=["d3d11.dll"], padding=MB))
+        for flags in (6, 1026, 1030, 518):
+            write(manifest, acf(1145360, "Hades", "Hades", flags))
+            self.assertFalse(await self.plugin.windows_ready(1145360), flags)
+        os.remove(manifest)
+        self.assertFalse(await self.plugin.windows_ready(1145360))
+        write(manifest, acf(1145360, "Hades", "Hades"))
+        self.assertTrue(await self.plugin.windows_ready(1145360))
+
+    async def test_an_unfinished_download_is_still_the_linux_version(self):
+        async def seen():
+            listed = {g["name"]: g for g in await self.plugin.list_games()}
+            return listed["Hades"]["has_exe"], (await self.plugin.get_game(1145360))["scan"]["has_windows_exe"]
+
+        self.assertEqual(await seen(), (False, False))
+        manifest = os.path.join(self.hades, "..", "..", "appmanifest_1145360.acf")
+        write(os.path.join(self.hades, "Hades.exe"), build_pe(True, imports=["d3d11.dll"], padding=MB))
+        for flags in (6, 1026, 1030):  # 1026: Steam does not call it installed meanwhile
+            write(manifest, acf(1145360, "Hades", "Hades", flags))
+            self.assertEqual(await seen(), (False, False), flags)
+        self.assertFalse((await self.plugin.install(1145360))["ok"])
+        write(manifest, acf(1145360, "Hades", "Hades"))
+        self.assertEqual(await seen(), (True, True))
+        os.remove(manifest)  # uninstalled
+        self.assertNotIn("Hades", [g["name"] for g in await self.plugin.list_games()])
 
     async def test_get_game_loads_catalog_on_first_use(self):
         detail = await self.plugin.get_game(1245620)  # no list_games() before
