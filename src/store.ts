@@ -229,7 +229,8 @@ export function modStatus(g: GameSummary): string {
     const mod = !g.addon_installed ? [] : [g.addon_kind === "luma" ? "Luma" : "RenoDX"];
     const others = g.other_mods.filter((t) => !t.startsWith("ReShade") && !mod.includes(t));
     const all = [`ReShade ${g.reshade_version ?? ""}`.trim(), ...mod, ...others].join(", ");
-    return g.addon_installed ? all : `${all}. No HDR mod`;
+    // The user's own RenoDX or Luma mod counts too ("Keep my own RenoDX mod").
+    return mod.length || others.some((t) => t === "RenoDX" || t === "Luma") ? all : `${all}. No HDR mod`;
   }
   if (g.other_mods.length) return `Other mods: ${g.other_mods.join(", ")}`;
   if (g.needs_dgvoodoo) return "Luma mod, needs dgVoodoo";

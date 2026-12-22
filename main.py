@@ -476,7 +476,7 @@ class Plugin:
             return info
         match = ctx.match
         if not match.downloadable:
-            info["mod_page"] = match.page
+            info["mod_page"] = (match.nexus if match.kind == "luma" else None) or match.page
         ov = self.catalog.overrides
         notes: List[str] = []
         warnings = ov.get("installWarnings", app.name)

@@ -390,6 +390,22 @@ class LumaPluginTests(unittest.IsolatedAsyncioTestCase):
         write(os.path.join(folder, "dgVoodoo.conf"), "")
         self.assertEqual((await self.plugin.get_game(BL2, True))["dll_name"], "dxgi.dll")
 
+    async def test_reshade_alone_where_the_luma_mod_cannot_be_installed(self):
+        await self.plugin.set_game_prefs(BL2, {"mod_choice": "luma:Borderlands 2"})  # needs dgVoodoo
+        self.http.routes[luma.WIKI_URL] = fixture("luma-Home.md").replace(RELEASE + "Luma-BioShock_Series-x32.zip", "https://www.nexusmods.com/bioshock/mods/94")
+        await self.plugin._refresh_catalog(True)
+        detail = await self.plugin.get_game(BIOSHOCK)
+        self.assertEqual((detail["match"]["kind"], detail["match"]["downloadable"]), ("luma", False))
+        for appid, dll in ((BL2, "d3d9.dll"), (BIOSHOCK, "dxgi.dll")):
+            result = await self.plugin.install(appid, renodx=False)
+            self.assertTrue(result["ok"], result)
+            result = await self.plugin.update(appid)
+            self.assertTrue(result["ok"], result)
+            status = (await self.plugin.get_game(appid))["status"]
+            self.assertEqual((status["dll_name"], status["addon_file"]), (dll, None))
+        result = await self.plugin.update_all()
+        self.assertTrue(all(r["ok"] for r in result["results"]), result)
+
     async def test_a_luma_mod_without_the_games_bitness_is_blocked(self):
         detail = await self.plugin.set_game_prefs(BIOSHOCK, {"mod_choice": "luma:Mafia III"})  # 64-bit only
         self.assertIn("only available as a 64-bit Luma mod", detail["blocked"])
