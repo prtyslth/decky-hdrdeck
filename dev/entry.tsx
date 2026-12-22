@@ -29,16 +29,18 @@ w.SteamClient = {
       launchOptions[appid] = options;
       showLaunchOptions();
     },
-    GetAvailableCompatTools: async () => [
+    // Newer Steam clients do not have this one.
+    get GetAvailableCompatTools() { return w.__noToolList ? undefined : async () => [
       ...(w.__protonStable ? [{ strToolName: "proton-stable", strDisplayName: "Proton Stable" }] : []),
       { strToolName: "GE-Proton10-25", strDisplayName: "GE-Proton10-25" },
       { strToolName: "proton_experimental", strDisplayName: "Proton Experimental" },
       { strToolName: "proton_11", strDisplayName: "Proton 11.0 (Beta)" },
       { strToolName: "proton_9", strDisplayName: "Proton 9.0-4" },
       { strToolName: "proton_10", strDisplayName: "Proton 10.0-3" },
-    ],
+    ]; },
     SpecifyCompatTool(appid: number, tool: string) {
       if (w.__steamRefuses) return;
+      if (tool && !["proton_9", "proton_10", "proton_experimental", "proton-stable"].includes(tool)) tool = ""; // a name Steam does not know
       if (tool === "proton-stable") tool = "proton_10"; // reported as the version behind it
       (w.__compatTools = w.__compatTools ?? {})[appid] = tool;
     },

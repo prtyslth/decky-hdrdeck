@@ -7,6 +7,12 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.17.1",
+    changes: [
+      { title: "Switch to Proton", text: "It no longer depends on a list that newer Steam versions don't give out. If it still fails, the page says what was tried." },
+    ],
+  },
+  {
     version: "0.17.0",
     changes: [
       { title: "Experimental features", text: "Luma mods and non-Steam games are off until you turn them on in Settings. What you installed stays." },
