@@ -758,6 +758,24 @@ try {
   await page.keyboard.press("Escape");
   await whatsNew.waitFor({ state: "detached" });
   check((await fullPage.count()) === 1, "Help opens the news again, and B closes only that");
+  const showNews = fullPage.locator(".item", { hasText: "The changes of the last versions" }).locator("button");
+  await showNews.click();
+  await whatsNew.waitFor();
+  // In one go: on the Deck, the A press that closes the dialog also reaches the button behind it.
+  const reopened = await page.evaluate(() => {
+    const press = (root, text) => [...root.querySelectorAll("button")].find((b) => b.textContent.trim() === text).click();
+    const item = [...document.querySelectorAll(".item")].find((e) => e.textContent.includes("The changes of the last versions"));
+    press(document.querySelector(".modal"), "Close");
+    item.querySelector("button").click();
+    return new Promise((done) => setTimeout(() => done(document.querySelectorAll(".modal").length), 200));
+  });
+  check(reopened === 0, "the press that closes the news does not open it again");
+  await page.waitForTimeout(600);
+  await showNews.click();
+  await whatsNew.waitFor();
+  check(true, "a later press does");
+  await page.keyboard.press("Escape");
+  await whatsNew.waitFor({ state: "detached" });
   const toastsBefore = await toasts();
   await fetch(`${base}/seen?version=0.3.0`);
   await page.reload();

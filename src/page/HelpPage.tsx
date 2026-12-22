@@ -1,6 +1,7 @@
 import { ButtonItem, DialogBody, Field, Navigation } from "@decky/ui";
 import { showWelcome, showWhatsNew } from "../Splash";
 import { Section } from "../layout";
+import { isSamePress } from "../store";
 import { Deck } from "../useDeck";
 
 const MANUAL_URL = "https://github.com/prtyslth/decky-hdrdeck#readme";
@@ -56,10 +57,10 @@ export function HelpPage({ deck }: { deck: Deck }) {
         <Field focusable label="Version">
           {deck.overview?.version ?? ""}
         </Field>
-        <ButtonItem layout="inline" label="What's new" description="The changes of the last versions" onClick={() => showWhatsNew()}>
+        <ButtonItem layout="inline" label="What's new" description="The changes of the last versions" onClick={() => isSamePress() || showWhatsNew()}>
           Show
         </ButtonItem>
-        <ButtonItem layout="inline" label="Welcome" description="How to get HDR in a game" onClick={() => showWelcome(gamepad)}>
+        <ButtonItem layout="inline" label="Welcome" description="How to get HDR in a game" onClick={() => isSamePress() || showWelcome(gamepad)}>
           Show
         </ButtonItem>
         <ButtonItem

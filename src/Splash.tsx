@@ -13,10 +13,16 @@ import {
 } from "@decky/ui";
 import { Splash, splashSeen } from "./backend";
 import { RELEASES, Release, releasesSince } from "./releaseNotes";
+import { closedByPress } from "./store";
 
 interface ModalProps {
   closeModal?: () => void;
 }
+
+const close = (closeModal?: () => void) => {
+  closedByPress();
+  closeModal?.();
+};
 
 // Every row takes the focus, so the D-pad scrolls through the text.
 const row = (title: string, text: string) => <Field key={title} focusable label={title} description={text} />;
@@ -31,14 +37,15 @@ function WelcomeModal({ gamepad, closeModal }: ModalProps & { gamepad: boolean }
         {row("2. Press Install", "ReShade and the matching RenoDX or Luma mod go into the game. Uninstall takes them out again.")}
         {row(
           "3. Start the game",
-          (gamepad ? "Hold L1 + R1 and press ☰ to open the mod's settings. " : "Press Home to open the mod's settings. ") +
+          "Turn on HDR in the game's options as its page in HDRDeck says. " +
+            (gamepad ? "Hold L1 + R1 and press ☰ to open the mod's settings. " : "Press Home to open the mod's settings. ") +
             "You need a Steam Deck OLED or an HDR display.",
         )}
         {row("Online games", "Mods can get you banned in games with anti-cheat. HDRDeck warns you about the ones it knows. Only use mods in single-player.")}
         {row("All games and settings", "The gear at the top of the panel opens every game, updates, settings and help.")}
       </DialogBody>
       <DialogFooter>
-        <DialogButtonPrimary onClick={() => closeModal?.()}>Get started</DialogButtonPrimary>
+        <DialogButtonPrimary onClick={() => close(closeModal)}>Get started</DialogButtonPrimary>
       </DialogFooter>
     </ModalRoot>
   );
@@ -57,7 +64,7 @@ function WhatsNewModal({ releases, closeModal }: ModalProps & { releases: Releas
         ))}
       </DialogBody>
       <DialogFooter>
-        <DialogButtonPrimary onClick={() => closeModal?.()}>Close</DialogButtonPrimary>
+        <DialogButtonPrimary onClick={() => close(closeModal)}>Close</DialogButtonPrimary>
       </DialogFooter>
     </ModalRoot>
   );

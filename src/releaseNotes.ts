@@ -23,7 +23,7 @@ export const RELEASES: Release[] = [
     version: "0.12.0",
     changes: [
       { title: "Update HDRDeck with one press", text: "When a new version is out, press Update HDRDeck and confirm in Decky's window." },
-      { title: "Did HDR work?", text: "Asked once after the first launch with a new mod. No checks what went wrong." },
+      { title: "Did HDR work?", text: "Asked once after the first launch with a new mod. If you answer No, HDRDeck checks what went wrong." },
       { title: "Shorter panel", text: "What needs fixing comes first, and the anti-cheat warning shows once." },
     ],
   },

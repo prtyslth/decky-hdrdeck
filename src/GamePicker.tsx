@@ -13,7 +13,7 @@ import { useState } from "react";
 import { FaChevronRight } from "react-icons/fa";
 import { GameSummary } from "./backend";
 import { GameIcon } from "./GameIcon";
-import { gameStatus, groupGames, hasMod } from "./store";
+import { closedByPress, gameStatus, groupGames, hasMod, isSamePress } from "./store";
 
 /**
  * The panel's game choice: a button that opens the list of games in a dialog.
@@ -22,10 +22,8 @@ import { gameStatus, groupGames, hasMod } from "./store";
  * again, which the dropdown could not reliably stop. Here the button is ours, so it simply ignores
  * a press that comes right after a pick.
  */
-let lastPick = 0;
 /** The list's "Only games with an HDR mod" switch, kept while the plugin runs. */
 let onlyWithMods = false;
-const REOPEN_GUARD_MS = 600;
 
 interface PickerProps {
   games: GameSummary[];
@@ -39,7 +37,7 @@ function GamePickerModal({ games: all, selected, onPick, closeModal }: PickerPro
   // The picked game stays in the list, even when the filter would hide it.
   const games = all.filter((g) => !filterMods || hasMod(g) || g.appid === selected);
   const pick = (appid: number) => {
-    lastPick = Date.now();
+    closedByPress();
     closeModal?.();
     onPick(appid);
   };
@@ -92,7 +90,7 @@ export function GamePicker({ games, selected, onPick }: Omit<PickerProps, "close
     <ButtonItem
       layout="below"
       onClick={() => {
-        if (Date.now() - lastPick < REOPEN_GUARD_MS) return;
+        if (isSamePress()) return;
         showModal(<GamePickerModal games={games} selected={selected} onPick={onPick} />);
       }}
     >

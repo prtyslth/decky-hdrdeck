@@ -516,7 +516,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     }
   };
 
-  const doCheckLog = () =>
+  /** `first`: finished before the game is read again. */
+  const doCheckLog = (first?: Promise<unknown>) =>
     onButton(buttonId.log, "Checking…", async () => {
       // Steam's last-played time tells "not started since the install" from "ReShade did not load".
       const result = await checkLog(appid, lastPlayed(appid));
@@ -529,6 +530,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       }
       logChecks.set(appid, result);
       if (alive.current) setLogCheck(result);
+      await first;
       const problems = result.findings.filter((f) => f.level === "error" || f.level === "warning").length;
       return problems ? `${problems} problem${problems === 1 ? "" : "s"} found` : "No problems found";
     });
@@ -541,7 +543,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     const saved = hdrAnswered(appid).catch((e) => console.error("[HDRDeck] hdr_answered failed", e));
     // Right away, so the button never shows an earlier check's result.
     if (worked) setButtonText(buttonId.log, "Enjoy the game", 3000);
-    else await doCheckLog();
+    else await doCheckLog(saved);
     await saved;
     load();
   };
@@ -854,7 +856,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
                   label={logCheck ? undefined : "Mod not working?"}
                   description={logCheck ? undefined : "Reads ReShade's log of the last launch and explains what went wrong"}
                   disabled={locked || !!logText}
-                  onClick={doCheckLog}
+                  onClick={() => doCheckLog()}
                 >
                   {logText ?? "Check last launch"}
                 </ButtonItem>
