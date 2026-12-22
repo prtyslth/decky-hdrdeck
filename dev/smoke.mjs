@@ -254,7 +254,11 @@ try {
   const barBox = await qam.locator(".progress").first().boundingBox();
   check(barBox.x + barBox.width <= panelBox.x + panelBox.width, "progress bar stays inside the panel");
   check(
-    (await qam.locator(".field .progress").count()) === (await qam.locator(".progress").count()) - (await qam.locator(".item .description .progress").count()),
+    // Counted in one go: the bar comes and goes while the install runs.
+    await qam.evaluate((el) => {
+      const count = (selector) => el.querySelectorAll(selector).length;
+      return count(".field .progress") === count(".progress") - count(".item .description .progress");
+    }),
     "progress text is a label above the bar",
   );
   // The pressed button (where the focus is) shows the progress too.
@@ -765,6 +769,18 @@ try {
   await button("Switch to Proton…").waitFor();
   await page.evaluate(() => (window.__steamRefuses = false));
   const switchModal = page.locator(".modal", { hasText: "Switch to the Windows version" });
+  await page.evaluate(() => (window.__noToolList = true));
+  await button("Switch to Proton…").click();
+  await confirmModal("Switch to the Windows version", "Switch");
+  await qam.locator('[data-field="Set to proton_10"]').waitFor();
+  check(true, "without a list from Steam, the known versions are tried until it takes one");
+  await page.evaluate((id) => {
+    window.__noToolList = false;
+    window.__compatTools[id] = "";
+  }, HADES);
+  await selectGame("DOOM Eternal");
+  await selectGame("Hades");
+  await page.waitForTimeout(700);
   await button("Switch to Proton…").click();
   await switchModal.waitFor();
   check(/Proton 10\.0-3/.test(await switchModal.innerText()) && /Steam Cloud/.test(await switchModal.innerText()), "it names the newest stable Proton and warns about saves");

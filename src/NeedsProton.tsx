@@ -2,7 +2,7 @@
 import { ButtonItem, Field } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
 import { PRIMARY_CLASS, Row } from "./layout";
-import { ProtonTool, currentTool, forceProton, isProton, stableProton } from "./proton";
+import { ProtonTool, currentTool, forceProton, isProton, protonCandidates } from "./proton";
 import { closedByPress, isSamePress, lastActionSignal, onButton, useButtonText } from "./store";
 
 interface Props {
@@ -19,7 +19,8 @@ const BY_HAND = "In Steam, open the game's Properties, Compatibility, and force 
 export function NeedsProton({ appid, name, locked, onCheck, confirm }: Props) {
   // The Proton Steam uses for the game already; its Windows files are still missing then.
   const [proton, setProton] = useState<ProtonTool | null>(null);
-  const [failed, setFailed] = useState(false);
+  /** What went wrong with the last switch. */
+  const [problem, setProblem] = useState<string | null>(null);
   const alive = useRef(true);
   const busy = useRef(false);
   const id = `use-proton-${appid}`;
@@ -34,11 +35,10 @@ export function NeedsProton({ appid, name, locked, onCheck, confirm }: Props) {
   }, [appid]);
 
   const switchToProton = async () => {
-    const tool = await stableProton(appid);
-    if (!tool) return setFailed(true);
+    const tools = await protonCandidates(appid);
     const ok = await confirm(
       "Switch to the Windows version",
-      `${name} will run with ${tool.label}, and Steam downloads its Windows files. ` +
+      `${name} will run with ${tools[0].label}, and Steam downloads its Windows files. ` +
         "The two versions can keep saves in different places: let Steam Cloud finish syncing first, and check your save before you start a new game. " +
         "You can switch back in the game's Properties, Compatibility.",
       "Switch",
@@ -46,13 +46,22 @@ export function NeedsProton({ appid, name, locked, onCheck, confirm }: Props) {
     closedByPress();
     if (!ok) return;
     await onButton(id, "Switching…", async () => {
-      const now = await forceProton(appid, tool);
-      if (alive.current) {
-        setFailed(!now);
-        if (now) setProton(now);
+      const result = await forceProton(appid, tools);
+      if (result.state === "set") {
+        if (alive.current) {
+          setProblem(null);
+          setProton(result.tool);
+        }
+        lastActionSignal.set(`${name}: set to ${result.tool.label}`);
+        return "Switched";
       }
-      lastActionSignal.set(now ? `${name}: set to ${now.label}` : `${name}: Steam did not confirm ${tool.label}`);
-      return now ? "Switched" : "Not confirmed by Steam";
+      const text =
+        result.state === "unknown"
+          ? `HDRDeck asked for ${result.tool.label}, but Steam does not say whether it took it.`
+          : `Steam did not take the switch (tried ${tools.map((t) => t.label).join(", ")}).`;
+      if (alive.current) setProblem(text);
+      lastActionSignal.set(`${name}: the switch to Proton is not confirmed`);
+      return "Not confirmed by Steam";
     });
   };
 
@@ -82,7 +91,7 @@ export function NeedsProton({ appid, name, locked, onCheck, confirm }: Props) {
             proton
               ? "Steam has to download the Windows version now. If it does not start by itself, look for the game's update in Steam's Downloads."
               : "The Linux version is installed. ReShade and HDR mods only work with the Windows version, which Steam runs with Proton." +
-                (failed ? ` Steam did not take the switch. ${BY_HAND}` : "")
+                (problem ? ` ${problem} ${BY_HAND}` : "")
           }
         />
       </Row>
