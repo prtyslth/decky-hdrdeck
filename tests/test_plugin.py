@@ -221,6 +221,23 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         write(manifest, acf(1145360, "Hades", "Hades"))
         self.assertTrue(await self.plugin.windows_ready(1145360))
 
+    async def test_an_unfinished_download_is_still_the_linux_version(self):
+        async def seen():
+            listed = {g["name"]: g for g in await self.plugin.list_games()}
+            return listed["Hades"]["has_exe"], (await self.plugin.get_game(1145360))["scan"]["has_windows_exe"]
+
+        self.assertEqual(await seen(), (False, False))
+        manifest = os.path.join(self.hades, "..", "..", "appmanifest_1145360.acf")
+        write(os.path.join(self.hades, "Hades.exe"), build_pe(True, imports=["d3d11.dll"], padding=MB))
+        for flags in (6, 1026, 1030):  # 1026: Steam does not call it installed meanwhile
+            write(manifest, acf(1145360, "Hades", "Hades", flags))
+            self.assertEqual(await seen(), (False, False), flags)
+        self.assertFalse((await self.plugin.install(1145360))["ok"])
+        write(manifest, acf(1145360, "Hades", "Hades"))
+        self.assertEqual(await seen(), (True, True))
+        os.remove(manifest)  # uninstalled
+        self.assertNotIn("Hades", [g["name"] for g in await self.plugin.list_games()])
+
     async def test_get_game_loads_catalog_on_first_use(self):
         detail = await self.plugin.get_game(1245620)  # no list_games() before
         self.assertEqual(detail["match"]["mod_name"], "ELDEN RING")

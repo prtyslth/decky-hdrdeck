@@ -151,8 +151,23 @@ class Plugin:
             return sorted(apps, key=lambda a: a.name.lower())
 
         apps = await self._run(work)
+        # During the download after a switch to Proton, Steam can list a game as not installed.
+        found_ids = {a.appid for a in apps}
+        apps += [a for a in self.apps.values() if a.appid not in found_ids and self._becoming_windows(a)]
+        apps.sort(key=lambda a: a.name.lower())
         self.apps = {a.appid: a for a in apps}
         return apps
+
+    def _becoming_windows(self, app: steam.SteamApp) -> bool:
+        """The Linux version was there at the last look, and Steam is not done with an update since."""
+        cached = self.scan_cache.get(str(app.appid))
+        if app.shortcut or not cached or cached["scan"].get("has_windows_exe"):
+            return False
+        manifest = os.path.join(app.library, "steamapps", f"appmanifest_{app.appid}.acf")
+        if not os.path.isfile(manifest):
+            return False  # uninstalled
+        now = steam.read_app_manifest(manifest, app.library)
+        return now is None or now.updating
 
     async def _app(self, appid: int) -> steam.SteamApp:
         appid = int(appid)
@@ -210,6 +225,9 @@ class Plugin:
         inputs = self._scan_inputs(app)
         key = f"{SCAN_VERSION}|{app.install_path}|{app.buildid}|{app.last_updated}|{inputs}"
         cached = self.scan_cache.get(str(app.appid))
+        if self._becoming_windows(app):
+            key, force = cached["key"], False  # an .exe can be there before the rest of the game
+            cached = {**cached, "mtime": _mtime(cached["scan"].get("target_dir"))}
         # Another tool (e.g. HelixSR) adding files to the game folder changes its
         # modification time, so the cached scan is not trusted after that.
         if not force and cached and cached.get("key") == key and cached.get("mtime") == _mtime(cached["scan"].get("target_dir")):
@@ -588,12 +606,9 @@ class Plugin:
     async def windows_ready(self, appid: int) -> bool:
         """After a switch to Proton: Steam is done with the download, and the game has a Windows .exe."""
         app = await self._app(appid)
-        # Read anew, without touching the list: the entry can look incomplete during the download.
-        manifest = os.path.join(app.library, "steamapps", f"appmanifest_{app.appid}.acf")
-        now = steam.read_app_manifest(manifest, app.library)
-        if now is None or now.updating:
+        if not app.shortcut and not os.path.isfile(os.path.join(app.library, "steamapps", f"appmanifest_{app.appid}.acf")):
             return False
-        return (await self._scan(now, True)).has_windows_exe
+        return (await self._scan(app, True)).has_windows_exe
 
     async def get_game(self, appid: int, rescan: bool = False) -> Dict[str, Any]:
         await self._ensure_catalog()

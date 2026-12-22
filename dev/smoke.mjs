@@ -816,6 +816,18 @@ try {
   await page.waitForResponse((r) => r.request().postData()?.includes("windows_ready"), { timeout: 15000 });
   await page.waitForTimeout(500);
   check(await pageButton("Open Downloads").isVisible(), "a download that is not finished does not count, even with an .exe there");
+  // "Open Downloads" leads away from here, so coming back during the download is the normal case.
+  await page.locator("#close-page").click();
+  await showQam();
+  await waiting.waitFor();
+  await page.waitForTimeout(1000);
+  check((await waiting.count()) === 1 && !(await button("Install ReShade and RenoDX").count()), "the panel still waits when it is opened again during the download");
+  await openFullPage("updates");
+  await openFullPage("games");
+  if (await pageButton("Back to all games").count()) await pageButton("Back to all games").click();
+  await fullPage.locator('[data-page="games"] .field').filter({ has: page.getByText("Hades", { exact: true }) }).first().click();
+  await pageButton("Open Downloads").waitFor();
+  check(true, "and so does the full page");
   setFlags(4);
   await pageButton("Install ReShade and RenoDX").waitFor({ timeout: 15000 });
   await page.waitForFunction(() => document.activeElement?.textContent === "Install ReShade and RenoDX");
