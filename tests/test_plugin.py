@@ -37,7 +37,9 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.alice = add_game(libs["root"], 19680, "Alice: Madness Returns", "Alice Madness Returns", {
             "Binaries/Win32/AliceMadnessReturns.exe": build_pe(False, imports=["d3d9.dll"], padding=MB),
         })
-        add_game(libs["root"], 1145360, "Hades", "Hades", {"Hades.x86_64": b"\x7fELF"})  # native Linux
+        add_game(libs["root"], 1145360, "Hades", "Hades", {"Hades.x86_64": b"\x7fELF"})  # native Linux, with a mod
+        self.hades = os.path.join(libs["root"], "steamapps", "common", "Hades")
+        add_game(libs["root"], 504230, "Celeste", "Celeste", {"Celeste.bin.x86_64": b"\x7fELF"})  # native Linux, no mod
         add_game(libs["root"], 231330, "3DMark", "3DMark", {"3DMark.exe": build_pe(True)})  # RHI blacklist
 
         from hdrdeck.renodx import parse_wiki
@@ -172,7 +174,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_list_games(self):
         games = {g["name"]: g for g in await self.plugin.list_games()}
-        self.assertEqual(sorted(games), ["Alice: Madness Returns", "ELDEN RING", "Lies of P"])
+        self.assertEqual(sorted(games), ["Alice: Madness Returns", "ELDEN RING", "Hades", "Lies of P"])
         self.assertEqual(games["ELDEN RING"]["mod_kind"], "named")
         self.assertEqual(games["Lies of P"]["mod_kind"], "generic")
         self.assertFalse(games["ELDEN RING"]["installed"])
@@ -181,11 +183,24 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.plugin.get_game(19680))["scan"]["api_label"], "DX9")
         await self.plugin.set_settings({"show_all_games": True})
         names = [g["name"] for g in await self.plugin.list_games()]
-        self.assertIn("Hades", names)
+        self.assertIn("Celeste", names)
         self.assertNotIn("3DMark", names)
         # Turning RHI's fixes off drops its blacklist immediately.
         await self.plugin.set_settings({"use_rhi_manifest": False})
         self.assertIn("3DMark", [g["name"] for g in await self.plugin.list_games()])
+
+    async def test_linux_version_with_a_mod(self):
+        hades = {g["name"]: g for g in await self.plugin.list_games()}["Hades"]
+        self.assertEqual((hades["has_exe"], hades["mod_kind"], hades["can_install"]), (False, "named", False))
+        self.assertEqual((await self.plugin.check_news())["new_mods"], [])
+        result = await self.plugin.install(1145360)
+        self.assertFalse(result["ok"])
+        self.assertIn("Proton", result["error"])
+        self.assertEqual(os.listdir(self.hades), ["Hades.x86_64"])
+        # Steam downloads the Windows version into a folder below: seen without a manual rescan.
+        write(os.path.join(self.hades, "x64", "Hades.exe"), build_pe(True, imports=["d3d11.dll"], padding=MB))
+        self.assertTrue({g["name"]: g for g in await self.plugin.list_games()}["Hades"]["can_install"])
+        self.assertTrue((await self.plugin.get_game(1145360))["scan"]["has_windows_exe"])
 
     async def test_get_game_loads_catalog_on_first_use(self):
         detail = await self.plugin.get_game(1245620)  # no list_games() before
@@ -952,7 +967,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.plugin.catalog.last_attempt = 0.0
         self.decky.events.clear()
         games = await self.plugin.list_games()
-        self.assertEqual(len(games), 3)  # served from cache without waiting
+        self.assertEqual(len(games), 4)  # served from cache without waiting
         await self.plugin._refresh_task
         self.assertIn("hdrdeck_catalog", [name for name, _ in self.decky.events])
         self.assertGreater(self.plugin.catalog.catalog.fetched_at, 1.0)

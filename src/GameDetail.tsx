@@ -26,6 +26,7 @@ import {
 import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions, startProtonLog, stopProtonLog } from "./launchOptions";
 import { Collapsible } from "./Collapsible";
 import { Row, Section, useSurface } from "./layout";
+import { NeedsProton } from "./NeedsProton";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
 import { ResetGameModal } from "./ResetGameModal";
@@ -696,20 +697,37 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     </Row>
   );
 
+  const antiCheatRow = scan.anticheat.length > 0 && (
+    // First thing in the game, before any button: mods here can get the account banned.
+    <Row>
+      <Field
+        label={`Anti-cheat: ${scan.anticheat.join(", ")}`}
+        description="ReShade with add-ons can be blocked or get you banned in online modes. Only use it offline or in single-player."
+      >
+        Ban risk online
+      </Field>
+    </Row>
+  );
+
+  if (!scan.has_windows_exe && !status.installed) {
+    return (
+      <Section title={compact ? undefined : truncate(detail.name, 40)}>
+        {antiCheatRow}
+        <NeedsProton appid={appid} name={detail.name} locked={locked} confirm={confirm} />
+        <Row>
+          <Field focusable label={match.kind === "none" ? "HDR mod" : `${mod} mod`} description={modByline || undefined}>
+            {match.kind === "none" ? "None found" : match.title}
+          </Field>
+        </Row>
+        {detail.reset_files.length > 0 && resetButton}
+      </Section>
+    );
+  }
+
   return (
     // The panel shows the game's name and icon in its header already.
     <Section title={compact ? undefined : truncate(detail.name, 40)}>
-      {scan.anticheat.length > 0 && (
-        // First thing in the game, before any button: mods here can get the account banned.
-        <Row>
-          <Field
-            label={`Anti-cheat: ${scan.anticheat.join(", ")}`}
-            description="ReShade with add-ons can be blocked or get you banned in online modes. Only use it offline or in single-player."
-          >
-            Ban risk online
-          </Field>
-        </Row>
-      )}
+      {antiCheatRow}
       {/* What needs fixing comes before what is installed. */}
       {launchOk === false && (
         <Row>

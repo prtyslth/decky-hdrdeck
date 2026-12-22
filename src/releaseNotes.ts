@@ -7,6 +7,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.15.0",
+    changes: [
+      { title: "Needs Proton", text: "Games with a Linux version, like Hollow Knight: Silksong, are listed when their Windows version has an HDR mod." },
+      { title: "Switch to Proton", text: "One press on the game's page sets the newest stable Proton, and Steam downloads the Windows version." },
+    ],
+  },
+  {
     version: "0.14.0",
     changes: [
       { title: "What's new", text: "This window: it shows once after each update. Help opens it again." },

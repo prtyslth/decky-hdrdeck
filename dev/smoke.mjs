@@ -162,13 +162,14 @@ try {
   await openPicker();
   const rows = await pickerRows();
   const labels = rows.map((r) => r.name);
-  check(labels.length === 8 && labels.includes("Starfield"), `game list has the 7 Windows games and the non-Steam one (${labels.join(" | ")})`);
+  check(labels.length === 9 && labels.includes("Starfield"), `game list has the 7 Windows games, a Linux one and the non-Steam one (${labels.join(" | ")})`);
   check(labels.every((l) => !/[★☆●◐✅🚧⚠]/u.test(l)), "game names are plain, no symbols");
   const groupOf = (name) => rows.find((r) => r.name === name)?.group;
   check((await groupOf("ELDEN RING")) === "HDR mod available" && (await groupOf("DOOM Eternal")) === "Other games", "games are grouped by mod availability");
   check((await groupOf("Mafia III: Definitive Edition")) === "HDR mod available", "a game with a Luma mod counts as having one");
   check((await groupOf("Cyberpunk 2077")) === "Other mods installed", "games with other mods get their own group");
-  check(!labels.some((l) => /Hades|Proton/.test(l)), "native Linux games and Proton are hidden");
+  check(!labels.some((l) => /Proton/.test(l)), "Proton is not listed as a game");
+  check((await groupOf("Hades")) === "Needs Proton", "a Linux game with a mod made for its Windows version has its own group");
   check(rows.filter((r) => r.icon).length >= 7, "the game list shows each game's Steam icon");
   await page.keyboard.press("Escape");
   await pickerModal.waitFor({ state: "detached" });
@@ -709,6 +710,27 @@ try {
   check(readdirSync(sfDir).join() === "Starfield.exe", "the reset leaves only the game");
   check((await launchOptions())[SF] === "-quick", "and its own launch options");
   check(!(await page.evaluate(() => window.__verified ?? [])).includes(SF), "Steam is not asked to verify it");
+
+  step = "needs Proton";
+  const HADES = 1145360;
+  await selectGame("Hades");
+  await button("Switch to Proton…").waitFor();
+  check(!(await button("Install ReShade and RenoDX").count()), "a Linux version offers no install");
+  await shot("8c-needs-proton");
+  await page.evaluate(() => (window.__steamRefuses = true));
+  await button("Switch to Proton…").click();
+  await confirmModal("Switch to the Windows version", "Switch");
+  await qam.getByText("Steam did not take the switch").waitFor();
+  check((await qam.innerText()).includes("Compatibility"), "if Steam does not take it, the page says how to do it by hand");
+  await page.evaluate(() => (window.__steamRefuses = false));
+  await button("Switch to Proton…").click();
+  const switchModal = page.locator(".modal", { hasText: "Switch to the Windows version" });
+  await switchModal.waitFor();
+  check(/Proton 10\.0-3/.test(await switchModal.innerText()) && /Steam Cloud/.test(await switchModal.innerText()), "it names the newest stable Proton and warns about saves");
+  check(!(await page.evaluate((id) => window.__compatTools?.[id], HADES)), "nothing is switched before the yes");
+  await confirmModal("Switch to the Windows version", "Switch");
+  await qam.locator('[data-field^="Set to proton_10"], [data-field^="Set to Proton 10.0-3"]').waitFor();
+  check((await page.evaluate((id) => window.__compatTools[id], HADES)) === "proton_10", "Steam is told to use it");
 
   step = "reset all";
   await openFullPage("reset");
