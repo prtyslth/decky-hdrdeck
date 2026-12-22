@@ -209,6 +209,31 @@ def add_game(library: str, appid: int, name: str, installdir: str, files: Dict[s
     return root
 
 
+def binary_vdf(tree: Dict[str, object]) -> bytes:
+    """Binary KeyValues, as in Steam's shortcuts.vdf."""
+    out = b""
+    for key, value in tree.items():
+        name = key.encode() + b"\0"
+        if isinstance(value, dict):
+            out += b"\0" + name + binary_vdf(value)
+        elif isinstance(value, int):
+            out += b"\2" + name + struct.pack("<i", value)
+        else:
+            out += b"\1" + name + str(value).encode() + b"\0"
+    return out + b"\x08"
+
+
+def write_shortcuts(steam_root: str, entries: Iterable[Dict[str, object]], account: str = "1001") -> str:
+    """userdata/<account>/config/shortcuts.vdf with these non-Steam games."""
+    data = binary_vdf({"shortcuts": {str(i): e for i, e in enumerate(entries)}})
+    return write(os.path.join(steam_root, "userdata", account, "config", "shortcuts.vdf"), data)
+
+
+def signed(appid: int) -> int:
+    """Shortcut ids are stored as signed 32-bit numbers."""
+    return appid - (1 << 32) if appid >= 1 << 31 else appid
+
+
 def install_decky_stub(home: str, settings: str, runtime: str) -> types.ModuleType:
     module = types.ModuleType("decky")
     module.DECKY_USER_HOME = home

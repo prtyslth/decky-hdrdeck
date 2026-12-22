@@ -161,6 +161,11 @@ export function runningAppId(): number | null {
   }
 }
 
+/** A game the user added to Steam themselves; Steam gives those ids with the top bit set. */
+export function isShortcut(appid: number): boolean {
+  return appid >= 0x80000000;
+}
+
 /** When Steam last started a game (epoch seconds), 0 if unknown. */
 export function lastPlayed(appid: number): number {
   try {

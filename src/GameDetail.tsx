@@ -29,7 +29,7 @@ import { Row, Section, useSurface } from "./layout";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
 import { ResetGameModal } from "./ResetGameModal";
-import { activeActionSignal, lastPlayed, onButton, progressSignal, setButtonText, useButtonText, useSignal } from "./store";
+import { activeActionSignal, isShortcut, lastPlayed, onButton, progressSignal, setButtonText, useButtonText, useSignal } from "./store";
 
 /** The mod list for the "HDR mod" dropdown, one group per kind of mod. */
 function modGroups(choices: { data: string; label: string }[]): DropdownOption[] {
@@ -459,7 +459,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     // Ask first; the panel is only locked once the user confirmed.
     const choice = await new Promise<ResetOptions | null>((resolve) => {
       showModal(
-        <ResetGameModal name={detail.name} mods={mods} launchOptions={launchOptions} launchers={launchers} onDone={resolve} />,
+        <ResetGameModal name={detail.name} mods={mods} launchOptions={launchOptions} launchers={launchers} shortcut={isShortcut(appid)} onDone={resolve} />,
       );
     });
     if (!choice) return;
@@ -600,6 +600,8 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     </Row>
   );
   const otherTools = [...new Set(detail.other_mods.map((f) => f.tool))];
+  // In a non-Steam game, tools that some copies come with stay (nothing could put them back).
+  const keptTools = otherTools.filter((tool) => !detail.reset_files.some((f) => f.tool === tool));
   const compatWarnings = compat?.notes.filter((n) => n.level === "warning") ?? [];
   const compatInfo = compat?.notes.filter((n) => n.level === "info") ?? [];
   const otherRenodx = detail.other_mods.filter((f) => f.tool === "RenoDX").map((f) => f.rel.split("/").pop());
@@ -783,7 +785,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               (otherRenodx.length && !keepOwn
                 ? "Installing a RenoDX mod moves the other one to a backup. To keep using yours, pick \"Keep my own RenoDX mod\" under Advanced options. "
                 : "") +
-              "Reset game removes them."
+              (keptTools.length ? `Reset game leaves ${keptTools.join(" and ")}: it may belong to the game.` : "Reset game removes them.")
             }
           >
             {`${detail.other_mods.length} file${detail.other_mods.length === 1 ? "" : "s"}`}
@@ -979,6 +981,11 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               <Field label="Note" description={truncate(n, 400)} />
             </Row>
           ))}
+          {isShortcut(appid) && (
+            <Row>
+              <Field label="Non-Steam game" description="You added it to Steam. HDRDeck works in the folder of its .exe." />
+            </Row>
+          )}
           <Row>
             <Field label="Game folder" description={<BreakAnywhere text={detail.install_path} />} />
           </Row>

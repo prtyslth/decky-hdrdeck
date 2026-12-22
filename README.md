@@ -13,6 +13,7 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
 | Step | How |
 |---|---|
 | Finds your games | Reads every Steam library (internal storage and SD card) from `libraryfolders.vdf` and `appmanifest_*.acf`. Proton, Steam runtimes and redistributables are skipped. Native Linux builds (no `.exe`) are hidden by default. |
+| Finds non-Steam games | Reads the Windows games you added to Steam yourself (`shortcuts.vdf`). See [Non-Steam games](#non-steam-games). |
 | Finds the right folder | Looks for the real game `.exe`: Unreal `…/Binaries/Win64/*-Shipping.exe`, Unity's `UnityPlayer.dll` folder, and otherwise the best-scoring executable (launchers, crash handlers and redistributables are ignored). |
 | Detects bitness and graphics API | Reads the PE header and import table (including delay-loaded DLLs) and picks ReShade's DLL name: `dxgi.dll` for DX10/11/12, `d3d9.dll` for DX9, or `opengl32.dll`. |
 | Matches the RenoDX mod | Parses the official [RenoDX wiki mod list](https://github.com/clshortfuse/renodx/wiki/Mods). Matching is by exact name, by name variants (`Resident Evil 2 (Remake)` matches `Resident Evil 2`), and by edition suffixes (`… GOTY Edition`). Sequels never match (`Hades II` ≠ `Hades`). Without a dedicated mod it falls back to the generic **Unreal Engine Extended**, **Unity** or **Source** mod. |
@@ -118,6 +119,18 @@ Mods HDRDeck didn't install are listed in the game's entry (**Other mods in this
 - **OptiScaler / HelixSR Scaler:** see below.
 
 When an install finds such files, it asks: **Move to backup** (uninstall puts them back) or **Delete them**. Backups live in `~/homebrew/data/decky-hdrdeck/backups/`. **Delete backups** (per game, under Advanced options) and **Delete all backups** (on the **Reset and backups** page) remove them; uninstall can then no longer restore those files.
+
+### Non-Steam games
+
+Windows games you added to Steam with **Add a Non-Steam Game** are listed like Steam games, with the same actions, when
+
+- the Steam entry starts the game's `.exe` directly. Entries that go through Heroic, Lutris, a Flatpak or a store launcher don't say where the game is, so they are not listed;
+- the game has a folder of its own. A game whose `.exe` is right in `Downloads`, `Games`, `Program Files` or a similar shared folder is not listed, because HDRDeck would scan and reset everything in there;
+- Proton is forced for it in Steam (Properties, Compatibility), or it would not run at all.
+
+The mod is matched by the entry's name or the folder's name. If it isn't found, pick it under Advanced options, **HDR mod**, or rename the entry in Steam. Anti-cheat is looked up by name, too, so an odd name can hide it: check for yourself before you play online.
+
+**Reset game…** can't have Steam verify the files of a non-Steam game. It therefore only removes ReShade, its add-ons, RenoDX, Luma, OptiScaler and HelixSR, and leaves tools that some copies of a game come with (dgVoodoo, DXVK, ASI loaders, …). It doesn't touch the forced Proton version, and **Reset all games** leaves non-Steam games out.
 
 ### Reset a game to its original state
 

@@ -20,12 +20,14 @@ interface Props {
   launchOptions: string | null;
   /** Other plugins' launchers in the launch options, e.g. "MAKO"; clearing them turns those plugins off for the game. */
   launchers?: string[];
+  /** A non-Steam game: Steam cannot verify its files, and it may need its forced Proton to start at all. */
+  shortcut?: boolean;
   onDone: (choice: ResetOptions | null) => void;
   closeModal?: () => void;
 }
 
 /** "Reset game": pick what to put back to default. Only removing mods is preselected. */
-export function ResetGameModal({ name, mods, launchOptions, launchers = [], onDone, closeModal }: Props) {
+export function ResetGameModal({ name, mods, launchOptions, launchers = [], shortcut = false, onDone, closeModal }: Props) {
   const [choice, setChoice] = useState<ResetOptions>({ mods: !!mods, launchOptions: false, proton: false });
   const set = (part: Partial<ResetOptions>) => setChoice({ ...choice, ...part });
   const finish = (result: ResetOptions | null) => {
@@ -46,7 +48,9 @@ export function ResetGameModal({ name, mods, launchOptions, launchers = [], onDo
           label="Remove mods"
           description={
             mods
-              ? `${mods}. Files are moved to HDRDeck's data folder, then Steam verifies the game files. Settings made in those mods are lost.`
+              ? `${mods}. Files are moved to HDRDeck's data folder` +
+                (shortcut ? "; Steam cannot verify a non-Steam game. " : ", then Steam verifies the game files. ") +
+                "Settings made in those mods are lost."
               : "No mods found in this game."
           }
           disabled={!mods}
@@ -59,12 +63,12 @@ export function ResetGameModal({ name, mods, launchOptions, launchers = [], onDo
           checked={choice.launchOptions}
           onChange={(on) => set({ launchOptions: on })}
         />
-        <ToggleField
+        {!shortcut && <ToggleField
           label="Reset Proton version"
           description="Removes a forced compatibility tool, so the game runs with Steam's default. A game with a Linux version switches back to it, which downloads different game files."
           checked={choice.proton}
           onChange={(on) => set({ proton: on })}
-        />
+        />}
       </DialogBody>
       <DialogFooter>
         {/* Side by side with a gap, like Steam's own two-button dialogs. */}

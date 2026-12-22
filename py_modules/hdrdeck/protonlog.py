@@ -30,7 +30,13 @@ _SYSTEM_DIRS = ("\\windows\\system32\\", "\\windows\\syswow64\\")
 
 
 def log_path(home: str, appid: int) -> str:
-    return os.path.join(home, f"steam-{int(appid)}.log")
+    """Proton names the log after SteamGameId. For a non-Steam game that is a 64-bit id
+    made from its appid; the plain one is accepted too, and the newer file wins."""
+    ids = [int(appid)]
+    if ids[0] >= 0x80000000:
+        ids.insert(0, ids[0] << 32 | 0x02000000)
+    paths = [os.path.join(home, f"steam-{i}.log") for i in ids]
+    return max(paths, key=lambda p: os.path.getmtime(p) if os.path.isfile(p) else 0)
 
 
 def _lines(path: str) -> Iterator[bytes]:

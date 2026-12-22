@@ -1,4 +1,4 @@
-"""Anti-cheat per Steam game from AreWeAntiCheatYet's public list.
+"""Anti-cheat per game from AreWeAntiCheatYet's public list.
 
 Adds to what the folder scan finds (and to gameinfo.KNOWN_ANTICHEAT); it never
 clears a warning. The list's "status" says how a game runs on Linux, not whether
@@ -11,7 +11,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from hdrdeck.net import Http
-from hdrdeck.util import load_json, save_json
+from hdrdeck.util import load_json, normalize_name, save_json
 
 LIST_URL = "https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/master/games.json"
 MAX_AGE = 7 * 24 * 3600
@@ -38,14 +38,14 @@ def canonical(name: str) -> str:
 
 
 def parse(body: str) -> Dict[str, List[str]]:
-    """{steam appid: [anti-cheat names]} from the list's games.json."""
+    """{key: [anti-cheat names]} from the list's games.json. Keys are the Steam appid and,
+    for copies from other stores, "name:" and the game's name in letters and digits."""
     out: Dict[str, List[str]] = {}
     for game in json.loads(body):
         if not isinstance(game, dict):
             continue
         appid = str((game.get("storeIds") or {}).get("steam") or "").strip()
-        if not appid.isdigit():
-            continue
+        title = normalize_name(str(game.get("name") or ""))
         names: List[str] = []
         for raw in game.get("anticheats") or []:
             if not isinstance(raw, str) or not raw.strip() or _key(raw) in IGNORED:
@@ -53,8 +53,10 @@ def parse(body: str) -> Dict[str, List[str]]:
             name = canonical(raw)
             if name not in names:
                 names.append(name)
-        if names:
+        if names and appid.isdigit():
             out[appid] = names
+        if names and title:
+            out["name:" + title] = names
     return out
 
 
@@ -67,6 +69,11 @@ class AntiCheatList:
         self.games: Dict[str, List[str]] = data.get("games") or {} if isinstance(data, dict) else {}
         self.fetched_at: float = float(data.get("fetched_at") or 0) if isinstance(data, dict) else 0.0
         self._attempt = 0.0
+        if not any(k.startswith("name:") for k in self.games):
+            self.fetched_at = 0.0  # saved by a version without names: get it again
+
+    def by_name(self, name: str) -> List[str]:
+        return list(self.games.get("name:" + normalize_name(name)) or [])
 
     def names(self, appid: int) -> List[str]:
         return list(self.games.get(str(int(appid))) or [])
@@ -96,4 +103,4 @@ class AntiCheatList:
         return True
 
     def summary(self) -> Dict[str, Any]:
-        return {"games": len(self.games), "fetched_at": self.fetched_at}
+        return {"games": sum(k.isdigit() for k in self.games), "fetched_at": self.fetched_at}

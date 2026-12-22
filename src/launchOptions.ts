@@ -1,4 +1,5 @@
 import { launchOptionsApply, launchOptionsClear, launchOptionsOk, recordProtonLog } from "./backend";
+import { isShortcut } from "./store";
 
 /**
  * Reads a game's current Steam launch options. Resolves to null if Steam does
@@ -20,7 +21,7 @@ export function readLaunchOptions(appid: number, timeoutMs = 4000): Promise<stri
     const timer = setTimeout(() => finish(null), timeoutMs);
     try {
       registration = SteamClient.Apps.RegisterForAppDetails(appid, (details) => {
-        finish(typeof details?.strLaunchOptions === "string" ? details.strLaunchOptions : "");
+        finish(isShortcut(appid) ? shortcutOptions(details) : typeof details?.strLaunchOptions === "string" ? details.strLaunchOptions : "");
       });
     } catch (e) {
       console.error("[HDRDeck] RegisterForAppDetails failed", e);
@@ -29,10 +30,33 @@ export function readLaunchOptions(appid: number, timeoutMs = 4000): Promise<stri
   });
 }
 
-function writeLaunchOptions(appid: number, options: string): boolean {
+/**
+ * A non-Steam game's options. Steam has a field of its own for them next to the usual
+ * one; if the two disagree, or neither is there, they count as unreadable (null).
+ */
+function shortcutOptions(details: any): string | null {
+  const fields = [details?.strShortcutLaunchOptions, details?.strLaunchOptions].filter((v) => typeof v === "string") as string[];
+  if (!fields.length) return null;
+  const set = [...new Set(fields.filter((v) => v.trim()))];
+  return set.length > 1 ? null : (set[0] ?? "");
+}
+
+/** Whether Steam has these options now; it may take a moment. */
+async function tookOptions(appid: number, options: string): Promise<boolean> {
+  for (let i = 0; i < 5; i++) {
+    if ((await readLaunchOptions(appid))?.trim() === options.trim()) return true;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  return false;
+}
+
+export async function writeLaunchOptions(appid: number, options: string): Promise<boolean> {
   try {
     SteamClient.Apps.SetAppLaunchOptions(appid, options);
-    return true;
+    if (!isShortcut(appid) || (await tookOptions(appid, options))) return true;
+    // This Steam version wants the shortcut's own call.
+    SteamClient.Apps.SetShortcutLaunchOptions(appid, options);
+    return await tookOptions(appid, options);
   } catch (e) {
     console.error("[HDRDeck] SetAppLaunchOptions failed", e);
     return false;
@@ -53,7 +77,7 @@ export async function applyLaunchOptions(appid: number, previousDll?: string | n
   const before = await readLaunchOptions(appid);
   if (before === null) return { ok: false, after: null };
   const result = await launchOptionsApply(appid, before, previousDll ?? null);
-  if (result.changed && !writeLaunchOptions(appid, result.options)) return { ok: false, after: null };
+  if (result.changed && !(await writeLaunchOptions(appid, result.options))) return { ok: false, after: null };
   return { ok: true, after: result.options };
 }
 
@@ -62,7 +86,7 @@ export async function clearLaunchOptions(appid: number, dlls: string | string[],
   const before = await readLaunchOptions(appid);
   if (before === null) return { ok: false, after: null };
   const next = await launchOptionsClear(before, dlls, env);
-  if (next !== before && !writeLaunchOptions(appid, next)) return { ok: false, after: null };
+  if (next !== before && !(await writeLaunchOptions(appid, next))) return { ok: false, after: null };
   return { ok: true, after: next };
 }
 

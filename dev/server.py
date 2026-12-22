@@ -25,7 +25,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 sys.path.insert(0, ROOT)
 
-from helpers import FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, luma_zip, make_steam, reshade_installer  # noqa: E402
+from helpers import FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, luma_zip, make_steam, reshade_installer, signed, write, write_shortcuts  # noqa: E402
 
 from hdrdeck import luma  # noqa: E402
 from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL, parse_wiki  # noqa: E402
@@ -90,6 +90,12 @@ def build_world(base: str, delay: float):
     })
     add_game(libs["root"], 1145360, "Hades", "Hades", {"Hades.x86_64": b"\x7fELF"})  # native Linux build
     add_game(libs["root"], 2805730, "Proton 9.0", "Proton 9.0", {"files/bin/wine.exe": build_pe(True)})
+    # A non-Steam game, and an entry for a launcher (which is not a game).
+    starfield = write(os.path.join(home, "Games", "Starfield", "Starfield.exe"), build_pe(True, imports=["dxgi.dll", "d3d12.dll"], padding=MB))
+    write_shortcuts(libs["root"], [
+        {"appid": signed(3_000_000_001), "AppName": "Starfield", "Exe": f'"{starfield}"', "LaunchOptions": "-quick"},
+        {"appid": signed(3_000_000_002), "AppName": "Heroic", "Exe": '"/usr/bin/flatpak"', "LaunchOptions": "run heroic"},
+    ])
     os.makedirs(os.path.join(home, "Downloads"), exist_ok=True)
     with open(os.path.join(home, "Downloads", "renodx-custom.addon64"), "wb") as fh:
         fh.write(addon(True, b"custom"))
@@ -103,6 +109,7 @@ def build_world(base: str, delay: float):
         RESHADE_HOME: '<a href="/downloads/ReShade_Setup_6.6.2_Addon.exe">',
         DOWNLOAD_URL.format(version="6.6.2"): reshade_installer(),
         catalog.find_mod("ELDEN RING").url64: addon(True, b"elden"),
+        catalog.find_mod("Starfield").url64: addon(True, b"starfield"),
         catalog.find_mod("Cyberpunk 2077").url64: addon(True, b"cp2077"),
         catalog.find_mod("Alice: Madness Returns").url32: addon(False, b"alice"),
         catalog.generics["ue-extended"].url64: addon(True, b"ue-ext"),
