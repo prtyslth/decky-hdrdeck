@@ -180,7 +180,6 @@ export function hasMod(g: GameSummary): boolean {
   return g.mod_kind !== "none" || g.installed || g.other_mods.length > 0;
 }
 
-/** The game list in groups: HDRDeck installs, other mods, games with a RenoDX or Luma mod, the rest. */
 /**
  * The A press that closes a dialog can also press the button that gets the focus back. Dialog
  * buttons call `closedByPress`; buttons that open a dialog ignore a press right after it.
@@ -196,6 +195,7 @@ export function isSamePress(): boolean {
   return Date.now() - lastClose < REOPEN_GUARD_MS;
 }
 
+/** The game list in groups: HDRDeck installs, other mods, games with a RenoDX or Luma mod, the rest. */
 export function groupGames(games: GameSummary[]): [string, GameSummary[]][] {
   const rest = games.filter((g) => !g.installed && !g.other_mods.length);
   const groups: [string, GameSummary[]][] = [
