@@ -1,5 +1,6 @@
 import { resetGame } from "./backend";
-import { clearLaunchOptions, readLaunchOptions, stopProtonLog } from "./launchOptions";
+import { clearLaunchOptions, readLaunchOptions, stopProtonLog, writeLaunchOptions } from "./launchOptions";
+import { isShortcut } from "./store";
 
 /** What a reset touches; each part can be picked on its own. */
 export interface ResetOptions {
@@ -30,13 +31,7 @@ export async function clearAllLaunchOptions(appid: number): Promise<boolean | nu
   const options = await readLaunchOptions(appid);
   if (options === null) return null;
   if (!options.trim()) return false;
-  try {
-    SteamClient.Apps.SetAppLaunchOptions(appid, "");
-    return true;
-  } catch (e) {
-    console.error("[HDRDeck] SetAppLaunchOptions failed", e);
-    return null;
-  }
+  return (await writeLaunchOptions(appid, "")) ? true : null;
 }
 
 /** Removes a forced compatibility tool; the game then runs with Steam's default. */
@@ -105,7 +100,8 @@ export async function resetWithOptions(
     }
   }
   let verified = false;
-  if (removed.length || restored.length) {
+  // Steam has no files to compare a non-Steam game with.
+  if ((removed.length || restored.length) && !isShortcut(appid)) {
     try {
       await SteamClient.Apps.VerifyApp(appid);
       verified = true;

@@ -43,6 +43,25 @@ def anticheat_warning(names: List[str]) -> str:
     )
 
 
+# The same by name, for a copy from another store.
+KNOWN_ANTICHEAT_NAMES = {"forzahorizon6": KNOWN_ANTICHEAT[2483190]}
+
+
+def anticheat_in(folders: List[str]) -> List[str]:
+    """Anti-cheat files right inside these folders (not below them)."""
+    found: List[str] = []
+    for folder in folders:
+        try:
+            names = [n.lower() for n in os.listdir(folder)]
+        except OSError:
+            continue
+        for name in names:
+            label = ANTICHEAT_DIRS.get(name) or ANTICHEAT_FILES.get(name)
+            if label or name.startswith("easyanticheat"):
+                _add_unique(found, label or "Easy Anti-Cheat")
+    return found
+
+
 def add_known_anticheat(scan: "GameScan", appid: int, listed: Optional[List[str]] = None) -> "GameScan":
     """Adds anti-cheat known for this game that the folder scan cannot see: the built-in
     list and `listed` (from AreWeAntiCheatYet, see anticheatdb)."""

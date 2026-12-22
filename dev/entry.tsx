@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Focusable, Navigation } from "@decky/ui";
 import definePlugin from "../src/index";
+import { isShortcut } from "../src/store";
 
 const w = window as any;
 const launchOptions: Record<number, string> = (w.__launchOptions = {});
@@ -13,10 +14,18 @@ const showLaunchOptions = () => {
 w.SteamClient = {
   Apps: {
     RegisterForAppDetails(appid: number, callback: (details: any) => void) {
-      const timer = setTimeout(() => callback({ strLaunchOptions: launchOptions[appid] ?? "" }), 5);
+      const timer = setTimeout(() => callback(
+          // A non-Steam game's options are in a field of their own.
+          isShortcut(appid) ? { strShortcutLaunchOptions: launchOptions[appid] ?? "" } : { strLaunchOptions: launchOptions[appid] ?? "" },
+        ), 5);
       return { unregister: () => clearTimeout(timer) };
     },
     SetAppLaunchOptions(appid: number, options: string) {
+      if (isShortcut(appid)) return; // the worst case: only the shortcut's own call works
+      launchOptions[appid] = options;
+      showLaunchOptions();
+    },
+    SetShortcutLaunchOptions(appid: number, options: string) {
       launchOptions[appid] = options;
       showLaunchOptions();
     },

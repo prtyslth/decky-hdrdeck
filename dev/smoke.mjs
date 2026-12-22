@@ -151,7 +151,7 @@ try {
   await openPicker();
   const rows = await pickerRows();
   const labels = rows.map((r) => r.name);
-  check(labels.length === 7, `game list has the 7 Windows games (${labels.join(" | ")})`);
+  check(labels.length === 8 && labels.includes("Starfield"), `game list has the 7 Windows games and the non-Steam one (${labels.join(" | ")})`);
   check(labels.every((l) => !/[★☆●◐✅🚧⚠]/u.test(l)), "game names are plain, no symbols");
   const groupOf = (name) => rows.find((r) => r.name === name)?.group;
   check((await groupOf("ELDEN RING")) === "HDR mod available" && (await groupOf("DOOM Eternal")) === "Other games", "games are grouped by mod availability");
@@ -623,6 +623,7 @@ try {
   const bulkToggle = (name) => bulk.locator(".toggle", { hasText: name }).first().locator("input");
   check(!(await bulkToggle("ELDEN RING").isChecked()), "a game with anti-cheat is not ticked");
   check(await bulkToggle("Mafia III: Definitive Edition").isChecked(), "a game with its own mod and nothing in the way is ticked");
+  check(!(await bulkToggle("Starfield").isChecked()) && (await bulk.locator(".toggle", { hasText: "Starfield" }).innerText()).includes("looked up by name"), "a non-Steam game is not ticked, and says why");
   check(!(await bulk.locator(".toggle", { hasText: "Lies of P" }).count()), "games with HDRDeck already are not listed");
   await bulk.getByRole("button", { name: "Select none", exact: true }).click();
   check((await bulk.innerText()).includes("Tick at least one game."), "the dialog says why Install is off");
@@ -673,6 +674,31 @@ try {
   await waitToast("Uninstalled from 1 game");
   check(!(await state()).installs[ELDEN], "the ticked game is uninstalled");
 
+  step = "non-Steam game";
+  const SF = 3000000001;
+  await page.locator("#close-page").click();
+  await showQam();
+  await page.evaluate((id) => (window.__launchOptions[id] = "-quick"), SF);
+  await selectGame("Starfield");
+  await setOpen("Advanced options", true);
+  await qam.locator('[data-dropdown="ReShade DLL name"] select').selectOption({ label: "dinput8.dll" });
+  await button("Install ReShade and RenoDX").click();
+  await button("Update").waitFor();
+  const sfDir = path.join((await state()).home, "Games/Starfield");
+  check(existsSync(path.join(sfDir, "dinput8.dll")), "a non-Steam game gets ReShade next to its .exe");
+  check((await launchOptions())[SF] === 'WINEDLLOVERRIDES="dinput8=n,b" %command% -quick', "its launch options are set, and its own kept");
+  await (await advanced("Reset game…")).click();
+  const sfDialog = page.locator(".modal", { hasText: "Reset Starfield" });
+  await sfDialog.waitFor();
+  check((await sfDialog.innerText()).includes("Steam cannot verify a non-Steam game"), "the reset says that Steam cannot check its files");
+  check(!(await sfDialog.locator(".toggle", { hasText: "Proton" }).count()), "and leaves its Proton version alone");
+  await sfDialog.getByRole("button", { name: "Reset", exact: true }).click();
+  await waitToast("Removed ");
+  await button("Install ReShade and RenoDX").waitFor();
+  check(readdirSync(sfDir).join() === "Starfield.exe", "the reset leaves only the game");
+  check((await launchOptions())[SF] === "-quick", "and its own launch options");
+  check(!(await page.evaluate(() => window.__verified ?? [])).includes(SF), "Steam is not asked to verify it");
+
   step = "reset all";
   await openFullPage("reset");
   const resetDialog = page.locator(".modal", { hasText: "Reset Proton versions" });
@@ -698,6 +724,7 @@ try {
   check(sections[0] === "1. What to reset" && /^2\. Games \(\d+ of \d+ selected\)$/.test(sections[1] ?? ""), `the dialog separates what is reset from the games (${sections.join(" | ")})`);
   await dialogToggle("Clear launch options", true);
   await dialogToggle("Reset Proton versions", true);
+  check(!(await resetDialog.innerText()).includes("Starfield"), "non-Steam games are not in Reset all games");
   await resetDialog.getByRole("button", { name: "Select none", exact: true }).click();
   check((await resetDialog.innerText()).includes("Pick at least one game."), "the dialog says why Reset is off");
   await dialogToggle("ELDEN RING", true);

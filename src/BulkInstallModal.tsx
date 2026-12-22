@@ -16,13 +16,14 @@ import {
 import { useState } from "react";
 import { GameSummary } from "./backend";
 import { GameIcon } from "./GameIcon";
-import { plural } from "./store";
+import { isShortcut, plural } from "./store";
 
 /** Why a game is not ticked from the start, or null when it is safe to install as is. */
 export function bulkCaution(g: GameSummary): string | null {
   if (g.anticheat.length) return `Anti-cheat (${g.anticheat.join(", ")}): mods can get the account banned online`;
   const moves = g.will_move ?? [];
   if (moves.length) return `Moves ${moves.join(", ")} of another install to a backup (put back on uninstall)`;
+  if (isShortcut(g.appid)) return "Non-Steam game: anti-cheat can only be looked up by name, and the mod is matched by name too";
   if (g.mod_kind === "generic") return "Generic mod for its engine: check the notes and the game's settings";
   return null;
 }

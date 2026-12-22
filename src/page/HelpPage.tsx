@@ -42,6 +42,11 @@ export function HelpPage({ deck }: { deck: Deck }) {
         />
         <Field
           focusable
+          label="Non-Steam games"
+          description="Games you added to Steam yourself are listed if the entry starts the game's .exe and the game has a folder of its own. Force Proton for them in Steam."
+        />
+        <Field
+          focusable
           label="Game updates"
           description="A game update can remove or replace installed files. HDRDeck tells you, and Repair on the Updates page puts them back."
         />

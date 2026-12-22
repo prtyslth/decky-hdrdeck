@@ -1,7 +1,8 @@
-"""Minimal parser for Valve's text KeyValues format (.vdf / .acf files)."""
+"""Minimal parser for Valve's KeyValues formats: text (.vdf / .acf) and binary (shortcuts.vdf)."""
 
 from __future__ import annotations
 
+import struct
 from typing import Any, Dict, Iterator, Optional, Tuple
 
 _ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"'}
@@ -76,6 +77,63 @@ def loads(text: str) -> Dict[str, Any]:
 def load(path: str) -> Dict[str, Any]:
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
         return loads(fh.read())
+
+
+def loads_binary(data: bytes) -> Dict[str, Any]:
+    """Parses binary KeyValues; ValueError if they are cut off or unknown."""
+    pos = 0
+
+    def text() -> str:
+        nonlocal pos
+        end = data.find(b"\0", pos)
+        if end < 0:
+            raise ValueError("unterminated string")
+        value = data[pos:end].decode("utf-8", "replace")
+        pos = end + 1
+        return value
+
+    def number(fmt: str) -> Any:
+        nonlocal pos
+        size = struct.calcsize(fmt)
+        if pos + size > len(data):
+            raise ValueError("unexpected end")
+        value = struct.unpack_from(fmt, data, pos)[0]
+        pos += size
+        return value
+
+    root: Dict[str, Any] = {}
+    stack = [root]
+    while pos < len(data):
+        kind = data[pos]
+        pos += 1
+        if kind == 8:  # end of a map; the last one closes the file
+            if len(stack) == 1:
+                return root
+            stack.pop()
+            continue
+        key = text()
+        if kind == 0:
+            child: Dict[str, Any] = {}
+            stack[-1][key] = child
+            stack.append(child)
+        elif kind == 1:
+            stack[-1][key] = text()
+        elif kind == 2:
+            stack[-1][key] = number("<i")
+        elif kind == 3:
+            stack[-1][key] = number("<f")
+        elif kind == 7:
+            stack[-1][key] = number("<Q")
+        else:
+            raise ValueError(f"unknown value type {kind}")
+    if len(stack) > 1:
+        raise ValueError("unexpected end")
+    return root
+
+
+def load_binary(path: str) -> Dict[str, Any]:
+    with open(path, "rb") as fh:
+        return loads_binary(fh.read())
 
 
 def get(d: Any, *keys: str, default: Any = None) -> Any:

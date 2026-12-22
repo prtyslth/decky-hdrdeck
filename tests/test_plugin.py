@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-from helpers import ROOT, FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer, write
+from helpers import ROOT, FakeHttp, add_game, addon, build_pe, fixture, install_decky_stub, make_steam, reshade_installer, signed, write, write_shortcuts
 
 from hdrdeck import anticheatdb, launchopts, pe, renodx
 from hdrdeck.renodx import RHI_DB_URL, RHI_MANIFEST_URL, RHI_UNREAL_URL, WIKI_URL
@@ -113,6 +113,29 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(alice["mod_page"], "https://www.nexusmods.com/alice")
         lies = games["Lies of P"]  # Unreal Engine Extended: the HDR setting to use
         self.assertTrue(any(n.startswith("Turn HDR off") for n in lies["notes"]), lies["notes"])
+
+    async def test_a_non_steam_game(self):
+        appid = 3_000_000_001
+        steam_root = os.path.join(self.home, ".local", "share", "Steam")
+        folder = os.path.join(self.home, "Games", "ELDEN RING")
+        exe = write(os.path.join(folder, "eldenring.exe"), build_pe(True, imports=["dxgi.dll", "d3d12.dll"], padding=MB))
+        shipped = write(os.path.join(folder, "D3D9.dll"), build_pe(True, dll=True, marker=b"dgVoodoo"))
+        write_shortcuts(steam_root, [{"appid": signed(appid), "AppName": "eldenring.exe", "Exe": f'"{exe}"'}])
+        await self.plugin.check_news()
+        games = {g["appid"]: g for g in await self.plugin.list_games()}
+        self.assertEqual((games[appid]["name"], games[appid]["mod_kind"]), ("eldenring", "named"))  # found by its folder's name
+        self.assertEqual(games[appid]["anticheat"], ["Easy Anti-Cheat"])  # the shared list, by name
+        self.assertEqual((await self.plugin.check_news())["new_mods"], [])
+        self.assertTrue((await self.plugin.install(appid))["ok"])
+        self.assertTrue(os.path.isfile(os.path.join(folder, "dxgi.dll")))
+        detail = await self.plugin.get_game(appid)
+        self.assertIn("dgVoodoo", {m["tool"] for m in detail["other_mods"]})
+        self.assertNotIn("dgVoodoo", {m["tool"] for m in detail["reset_files"]})
+        self.assertNotIn(appid, {g["appid"] for g in await self.plugin.reset_candidates()})
+        res = await self.plugin.reset_game(appid)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(sorted(os.listdir(folder)), ["D3D9.dll", "eldenring.exe"])  # what the game came with stays
+        self.assertTrue(os.path.isfile(shipped))
 
     async def test_did_hdr_work_is_asked_once_per_mod(self):
         appid = 1245620

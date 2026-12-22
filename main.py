@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import decky
 
-from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, logcheck, luma, protonlog, steam
+from hdrdeck import cleanup, compat, gameinfo, ini, launchopts, logcheck, luma, protonlog, shortcuts, steam
 from hdrdeck.anticheatdb import AntiCheatList
 from hdrdeck.installer import GameContext, InstallError, InstallOptions, Installer
 from hdrdeck.net import Http
@@ -19,7 +19,7 @@ from hdrdeck.news import News, mod_update
 from hdrdeck.renodx import CatalogStore, Match, match_game
 from hdrdeck.reshade import ReShadeError, ReShadeManager, version_key
 from hdrdeck.selfupdate import UpdateChecker
-from hdrdeck.util import find_case_insensitive, load_json, save_json
+from hdrdeck.util import find_case_insensitive, load_json, normalize_name, save_json
 
 SCAN_VERSION = 7
 RESHADE_CHECK_TTL = 6 * 3600
@@ -133,7 +133,15 @@ class Plugin:
         return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
 
     async def _load_apps(self) -> List[steam.SteamApp]:
-        apps = await self._run(steam.installed_apps, self.home)
+        def work() -> List[steam.SteamApp]:
+            apps = steam.installed_apps(self.home)
+            try:
+                apps += shortcuts.shortcut_games(self.home, apps)
+            except Exception:  # never lose the Steam games over these
+                decky.logger.exception("Could not read the non-Steam games")
+            return sorted(apps, key=lambda a: a.name.lower())
+
+        apps = await self._run(work)
         self.apps = {a.appid: a for a in apps}
         return apps
 
@@ -142,7 +150,7 @@ class Plugin:
         if appid not in self.apps:
             await self._load_apps()
         if appid not in self.apps:
-            raise InstallError(f"Steam app {appid} is not installed.")
+            raise InstallError("This game is not installed (any more).")
         return self.apps[appid]
 
     # ------------------------------------------------------------- catalog
@@ -197,7 +205,7 @@ class Plugin:
         # modification time, so the cached scan is not trusted after that.
         if not force and cached and cached.get("key") == key and cached.get("mtime") == _mtime(cached["scan"].get("target_dir")):
             try:
-                return gameinfo.add_known_anticheat(_scan_from_dict(cached["scan"]), app.appid, self.anticheat.names(app.appid))
+                return self._with_known_anticheat(_scan_from_dict(cached["scan"]), app)
             except (TypeError, KeyError):
                 pass
         def work() -> gameinfo.GameScan:
@@ -210,7 +218,23 @@ class Plugin:
         scan = await self._run(work)
         self.scan_cache[str(app.appid)] = {"key": key, "scan": scan.to_dict(), "mtime": _mtime(scan.target_dir)}
         self._scan_dirty = True
-        return gameinfo.add_known_anticheat(scan, app.appid, self.anticheat.names(app.appid))
+        return self._with_known_anticheat(scan, app)
+
+    def _with_known_anticheat(self, scan: gameinfo.GameScan, app: steam.SteamApp) -> gameinfo.GameScan:
+        listed = self.anticheat.names(app.appid)
+        if app.shortcut:
+            # Only the .exe is known, so the game's folder may be an inner one like bin/x64.
+            listed = gameinfo.anticheat_in(shortcuts.parent_dirs(app, self.home))
+            for name in (app.name, app.installdir):
+                known = gameinfo.KNOWN_ANTICHEAT_NAMES.get(normalize_name(name))
+                listed += self.anticheat.by_name(name) + ([known] if known else [])
+        return gameinfo.add_known_anticheat(scan, app.appid, listed)
+
+    @staticmethod
+    def _reset_files(app: steam.SteamApp, scan: gameinfo.GameScan) -> List[Dict[str, Any]]:
+        """What "Reset game" removes. Steam cannot put files back in a non-Steam game, so
+        there only tools go that never come with a game."""
+        return [m for m in scan.mods if not app.shortcut or m["tool"] in cleanup.HDR_TOOLS]
 
     @staticmethod
     def _mod_dirs(app: steam.SteamApp, scan: gameinfo.GameScan) -> List[str]:
@@ -547,7 +571,7 @@ class Plugin:
             "hdr": self._sync_hdr_path(app, ctx),
             # Files of other mod tools, and everything "Reset game" would remove.
             "other_mods": self._other_mods(app, scan),
-            "reset_files": scan.mods,
+            "reset_files": self._reset_files(app, scan),
             "backups": self.installer.backup_info(app.appid),
         }
 
@@ -912,7 +936,7 @@ class Plugin:
                         launch_dlls.append(res["launch_dll"])
                     launch_env += res.get("launch_env") or []
                 scan = await self._scan(app, force=True)
-                files = [cleanup.ModFile(**m) for m in scan.mods]
+                files = [cleanup.ModFile(**m) for m in self._reset_files(app, scan)]
                 result = await self._run(
                     cleanup.reset, app.install_path, files, os.path.join(self.runtime_dir, "reset", str(app.appid))
                 )
@@ -940,12 +964,14 @@ class Plugin:
                 self.busy = None
 
     async def reset_candidates(self) -> List[Dict[str, Any]]:
-        """Every installed game, for "Reset all games". `modded`: HDRDeck or another
+        """Every installed Steam game, for "Reset all games". `modded`: HDRDeck or another
         mod tool is installed (the frontend resets launch options and compatibility
         tools of the others too, when asked to)."""
         apps = await self._load_apps()
         result = []
         for app in apps:
+            if app.shortcut:
+                continue  # its launch options and Proton version may be what makes it start
             files = 0
             try:
                 files = len((await self._scan(app)).mods)

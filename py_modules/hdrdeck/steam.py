@@ -48,6 +48,7 @@ class SteamApp:
     buildid: str
     last_updated: int
     size_on_disk: int
+    shortcut: bool = False  # a non-Steam game (see shortcuts.py)
 
     def to_dict(self) -> Dict:
         return asdict(self)

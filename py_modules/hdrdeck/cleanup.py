@@ -50,6 +50,9 @@ NAMED_DIRS: Dict[str, tuple] = {
     "Special K": ("SK_Res",),
     "ENBSeries": ("enbseries", "enbcache"),
 }
+# What only a user adds. Some copies of older games ship the other tools themselves (dgVoodoo,
+# DXVK, ASI loaders), and outside Steam nothing can put a file back.
+HDR_TOOLS = {"ReShade", "ReShade add-on", "RenoDX", "Luma", "OptiScaler", "HelixSR"}
 HELIXSR_BACKUP = "HelixSR-Scaler-backup"  # originals HelixSR Scaler replaced, at their relative paths
 ASI_DIRS = (".", "scripts", "plugins")
 
