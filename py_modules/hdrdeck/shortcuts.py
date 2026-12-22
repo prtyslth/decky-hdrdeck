@@ -141,7 +141,7 @@ def read_shortcut(entry: Dict[str, Any], home: str) -> Optional[SteamApp]:
 
 def shortcut_games(home: str, steam_apps: Iterable[SteamApp]) -> List[SteamApp]:
     """The non-Steam Windows games, without ones that are a Steam game's own files."""
-    taken = [os.path.realpath(a.install_path) for a in steam_apps]
+    steam_dirs = [os.path.realpath(a.install_path) for a in steam_apps]
     games: Dict[int, SteamApp] = {}
     for steam_root in find_steam_roots(home):
         for account in most_recent_accounts(steam_root):
@@ -152,15 +152,26 @@ def shortcut_games(home: str, steam_apps: Iterable[SteamApp]) -> List[SteamApp]:
             entries = vdf.get(data, "shortcuts", default={})
             for entry in entries.values() if isinstance(entries, dict) else ():
                 app = read_shortcut(entry, home) if isinstance(entry, dict) else None
-                if app is None or app.appid in games:
-                    continue
-                real = os.path.realpath(app.install_path)
-                # One folder is one game: two entries for it would install over each other.
-                if any(real == t or real.startswith(t + os.sep) or t.startswith(real + os.sep) for t in taken):
-                    continue
-                taken.append(real)
-                games[app.appid] = app
-    return list(games.values())
+                if app is not None:
+                    games.setdefault(app.appid, app)
+    dirs = {appid: os.path.realpath(app.install_path) for appid, app in games.items()}
+    result: List[SteamApp] = []
+    used = set()
+    for appid, app in games.items():
+        real = dirs[appid]
+        # One folder is one game: two entries for it would install over each other.
+        if real in used or any(real == s or _inside(real, s) for s in steam_dirs):
+            continue
+        # Another game further down: this folder is not only this one's, so nothing may be reset in it.
+        if any(_inside(other, real) for other in [*steam_dirs, *dirs.values()]):
+            continue
+        used.add(real)
+        result.append(app)
+    return result
+
+
+def _inside(path: str, folder: str) -> bool:
+    return path.startswith(folder + os.sep)
 
 
 def parent_dirs(app: SteamApp, home: str, levels: int = 3) -> List[str]:

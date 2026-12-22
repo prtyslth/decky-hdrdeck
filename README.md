@@ -125,8 +125,9 @@ When an install finds such files, it asks: **Move to backup** (uninstall puts th
 Windows games you added to Steam with **Add a Non-Steam Game** are listed like Steam games, with the same actions, when
 
 - the Steam entry starts the game's `.exe` directly. Entries that go through Heroic, Lutris, a Flatpak or a store launcher don't say where the game is, so they are not listed;
-- the game has a folder of its own. A game whose `.exe` is right in `Downloads`, `Games`, `Program Files` or a similar shared folder is not listed, because HDRDeck would scan and reset everything in there;
-- Proton is forced for it in Steam (Properties, Compatibility), or it would not run at all.
+- the game has a folder of its own. A game whose `.exe` is right in `Downloads`, `Games`, `Program Files` or a similar shared folder is not listed, because HDRDeck would scan and reset everything in there. The same goes for a folder with another game's folder in it.
+
+The game also needs Proton forced in Steam (Properties, Compatibility) to run at all; HDRDeck doesn't check that. **Install on several games** lists non-Steam games under *Check first*.
 
 The mod is matched by the entry's name or the folder's name. If it isn't found, pick it under Advanced options, **HDR mod**, or rename the entry in Steam. Anti-cheat is looked up by name, too, so an odd name can hide it: check for yourself before you play online.
 

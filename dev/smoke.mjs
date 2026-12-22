@@ -623,6 +623,7 @@ try {
   const bulkToggle = (name) => bulk.locator(".toggle", { hasText: name }).first().locator("input");
   check(!(await bulkToggle("ELDEN RING").isChecked()), "a game with anti-cheat is not ticked");
   check(await bulkToggle("Mafia III: Definitive Edition").isChecked(), "a game with its own mod and nothing in the way is ticked");
+  check(!(await bulkToggle("Starfield").isChecked()) && (await bulk.locator(".toggle", { hasText: "Starfield" }).innerText()).includes("looked up by name"), "a non-Steam game is not ticked, and says why");
   check(!(await bulk.locator(".toggle", { hasText: "Lies of P" }).count()), "games with HDRDeck already are not listed");
   await bulk.getByRole("button", { name: "Select none", exact: true }).click();
   check((await bulk.innerText()).includes("Tick at least one game."), "the dialog says why Install is off");

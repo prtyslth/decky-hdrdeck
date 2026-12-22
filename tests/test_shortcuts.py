@@ -81,8 +81,15 @@ class ShortcutTests(unittest.TestCase):
     def test_one_folder_is_one_game(self):
         a, b = self.exe("Title/a.exe"), self.exe("Title/b.exe")
         self.assertEqual([g.appid for g in self.found(self.entry(a), self.entry(b, appid=ID + 1))], [ID])
-        nested = self.exe("Title/sub/c.exe")
-        self.assertEqual(len(self.found(self.entry(a), self.entry(nested, appid=ID + 2))), 1)
+
+    def test_a_folder_with_another_game_in_it_is_shared(self):
+        tool = self.entry(self.exe("Stuff/tool.exe"), "Tool")
+        game = self.entry(self.exe("Stuff/Game B/gameb.exe"), "Game B", ID + 1)
+        for entries in ((tool, game), (game, tool)):
+            self.assertEqual([g.name for g in self.found(*entries)], ["Game B"])
+        add_game(self.root, 10, "Title", "Title/inner", {"a.exe": build_pe(True)})
+        outer = self.exe("b.exe", os.path.join(self.root, "steamapps", "common", "Title"))
+        self.assertEqual(self.found(self.entry(outer)), [])
 
     def test_a_steam_games_own_exe_is_skipped(self):
         folder = add_game(self.root, 10, "Title", "Title", {"tools/config.exe": build_pe(True)})
