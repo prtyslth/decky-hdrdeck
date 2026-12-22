@@ -30,6 +30,7 @@ w.SteamClient = {
       showLaunchOptions();
     },
     GetAvailableCompatTools: async () => [
+      ...(w.__protonStable ? [{ strToolName: "proton-stable", strDisplayName: "Proton Stable" }] : []),
       { strToolName: "GE-Proton10-25", strDisplayName: "GE-Proton10-25" },
       { strToolName: "proton_experimental", strDisplayName: "Proton Experimental" },
       { strToolName: "proton_11", strDisplayName: "Proton 11.0 (Beta)" },
@@ -38,6 +39,7 @@ w.SteamClient = {
     ],
     SpecifyCompatTool(appid: number, tool: string) {
       if (w.__steamRefuses) return;
+      if (tool === "proton-stable") tool = "proton_10"; // reported as the version behind it
       (w.__compatTools = w.__compatTools ?? {})[appid] = tool;
     },
     VerifyApp(appid: number) {

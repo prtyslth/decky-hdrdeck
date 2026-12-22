@@ -90,6 +90,12 @@ const setToggle = async (label, on, root = qam) => {
 const launchOptions = () => page.evaluate(() => window.__launchOptions);
 const toasts = () => page.evaluate(() => window.__toasts ?? []);
 // An outcome is a short toast plus, for details, the "Last action" row.
+const findDir = (root, name) => {
+  for (const e of readdirSync(root, { withFileTypes: true, recursive: true })) {
+    if (e.isDirectory() && e.name === name && (e.parentPath ?? e.path).endsWith("common")) return path.join(e.parentPath ?? e.path, name);
+  }
+  throw new Error(`no folder ${name}`);
+};
 const waitToast = async (text) => {
   await page.waitForFunction(
     (t) =>
@@ -717,20 +723,43 @@ try {
   await button("Switch to Proton…").waitFor();
   check(!(await button("Install ReShade and RenoDX").count()), "a Linux version offers no install");
   await shot("8c-needs-proton");
+  await page.waitForTimeout(700); // a press right after a dialog (here: the game list) is ignored
   await page.evaluate(() => (window.__steamRefuses = true));
   await button("Switch to Proton…").click();
   await confirmModal("Switch to the Windows version", "Switch");
   await qam.getByText("Steam did not take the switch").waitFor();
   check((await qam.innerText()).includes("Compatibility"), "if Steam does not take it, the page says how to do it by hand");
+  await page.waitForTimeout(700);
+  await button("Switch to Proton…").waitFor();
   await page.evaluate(() => (window.__steamRefuses = false));
-  await button("Switch to Proton…").click();
   const switchModal = page.locator(".modal", { hasText: "Switch to the Windows version" });
+  await button("Switch to Proton…").click();
   await switchModal.waitFor();
   check(/Proton 10\.0-3/.test(await switchModal.innerText()) && /Steam Cloud/.test(await switchModal.innerText()), "it names the newest stable Proton and warns about saves");
-  check(!(await page.evaluate((id) => window.__compatTools?.[id], HADES)), "nothing is switched before the yes");
-  await confirmModal("Switch to the Windows version", "Switch");
-  await qam.locator('[data-field^="Set to proton_10"], [data-field^="Set to Proton 10.0-3"]').waitFor();
-  check((await page.evaluate((id) => window.__compatTools[id], HADES)) === "proton_10", "Steam is told to use it");
+  await switchModal.getByRole("button", { name: "Cancel", exact: true }).click();
+  await switchModal.waitFor({ state: "detached" });
+  check(!(await page.evaluate((id) => window.__compatTools?.[id], HADES)), "nothing is switched without a yes");
+  await page.waitForTimeout(700); // a press right after a dialog is ignored
+  await page.evaluate(() => (window.__protonStable = true));
+  await button("Switch to Proton…").click();
+  await switchModal.waitFor();
+  check((await switchModal.innerText()).includes("Proton Stable"), "Proton Stable is preferred when Steam has it");
+  const switchButton = await button("Switch to Proton…").elementHandle();
+  await switchModal.getByRole("button", { name: "Switch", exact: true }).click();
+  await switchButton.evaluate((b) => b.focus()); // Steam gives the focus back to the pressed button
+  await qam.locator('[data-field="Set to proton_10"]').waitFor();
+  check((await page.evaluate((id) => window.__compatTools[id], HADES)) === "proton_10", "it counts as switched when Steam reports the version behind it");
+  await button("Check again").waitFor();
+  check((await page.evaluate(() => document.activeElement?.textContent)) === "Check again", "the focus stays on the button, which now checks again");
+  await button("Check again").click();
+  await button("Still the Linux version").waitFor();
+  const world = path.dirname((await state()).home);
+  const hadesDir = findDir(world, "Hades");
+  writeFileSync(path.join(hadesDir, "Hades.exe"), readFileSync(path.join(findDir(world, "DOOMEternal"), "DOOMEternalx64vk.exe")));
+  await button("Check again").waitFor();
+  await button("Check again").click();
+  await qam.locator('[data-field="ReShade"]').waitFor();
+  check(!(await button("Check again").count()), "once the Windows files are there, the normal game page opens");
 
   step = "reset all";
   await openFullPage("reset");

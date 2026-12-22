@@ -713,7 +713,16 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     return (
       <Section title={compact ? undefined : truncate(detail.name, 40)}>
         {antiCheatRow}
-        <NeedsProton appid={appid} name={detail.name} locked={locked} confirm={confirm} />
+        <NeedsProton
+          appid={appid}
+          name={detail.name}
+          locked={locked}
+          confirm={confirm}
+          onCheck={async () => {
+            await load(true);
+            onChanged();
+          }}
+        />
         <Row>
           <Field focusable label={match.kind === "none" ? "HDR mod" : `${mod} mod`} description={modByline || undefined}>
             {match.kind === "none" ? "None found" : match.title}

@@ -26,7 +26,10 @@ export function pickProton(tools: ProtonTool[]): ProtonTool | null {
 /** The Proton to switch a game to, or null when Steam does not say or has none. */
 export async function stableProton(appid: number): Promise<ProtonTool | null> {
   try {
-    const tools = await SteamClient.Apps.GetAvailableCompatTools(appid);
+    const tools = await Promise.race([
+      SteamClient.Apps.GetAvailableCompatTools(appid),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)), // never leave the button without an answer
+    ]);
     return pickProton((tools ?? []).map((t) => ({ name: String(t.strToolName ?? ""), label: String(t.strDisplayName ?? "") })).filter((t) => t.name));
   } catch (e) {
     console.error("[HDRDeck] GetAvailableCompatTools failed", e);
@@ -60,17 +63,21 @@ export function currentTool(appid: number, timeoutMs = 2000): Promise<ProtonTool
 /** Whether a tool is a Proton: Linux games can have one too (the Steam Linux Runtime). */
 export const isProton = (tool: ProtonTool | null) => !!tool && /proton/i.test(`${tool.name} ${tool.label}`);
 
-/** Forces the tool and checks that Steam took it. */
-export async function forceTool(appid: number, tool: ProtonTool): Promise<boolean> {
+/**
+ * Forces the tool and returns the Proton Steam then reports, or null if it reports none. Any Proton
+ * counts: Steam may name a tool like "Proton Stable" by the version behind it.
+ */
+export async function forceProton(appid: number, tool: ProtonTool): Promise<ProtonTool | null> {
   try {
     SteamClient.Apps.SpecifyCompatTool(appid, tool.name);
   } catch (e) {
     console.error("[HDRDeck] SpecifyCompatTool failed", e);
-    return false;
+    return null;
   }
   for (let i = 0; i < 10; i++) {
-    if ((await currentTool(appid))?.name === tool.name) return true;
+    const now = await currentTool(appid);
+    if (isProton(now)) return now;
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
-  return false;
+  return null;
 }
