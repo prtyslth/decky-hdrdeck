@@ -30,9 +30,17 @@ w.SteamClient = {
   },
 };
 
+// Decky's own router, which plugins can reach: "Update HDRDeck" asks it to install a zip.
+w.DeckyBackend = {
+  callable: (route: string) => async (...args: unknown[]) => {
+    if (w.__deckyRefuses) throw new Error(`no route ${route}`);
+    (w.__deckyCalls = w.__deckyCalls ?? []).push([route, ...args]);
+  },
+};
+
 // Steam's app store: every game has an icon (a tiny SVG here).
 w.appStore = {
-  GetAppOverviewByAppID: (appid: number) => ({ appid }),
+  GetAppOverviewByAppID: (appid: number) => ({ appid, rt_last_time_played: w.__lastPlayed?.[appid] ?? 0 }),
   GetIconURLForApp: (o: { appid: number }) =>
     `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="hsl(${o.appid % 360},60%,50%)"/></svg>`)}`,
 };

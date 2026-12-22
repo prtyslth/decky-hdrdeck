@@ -114,6 +114,26 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         lies = games["Lies of P"]  # Unreal Engine Extended: the HDR setting to use
         self.assertTrue(any(n.startswith("Turn HDR off") for n in lies["notes"]), lies["notes"])
 
+    async def test_did_hdr_work_is_asked_once_per_mod(self):
+        appid = 1245620
+        self.assertTrue((await self.plugin.install(appid, renodx=False))["ok"])
+        self.assertIsNone((await self.plugin.get_game(appid))["status"]["ask_hdr"])  # no mod, no question
+        self.assertTrue((await self.plugin.install(appid))["ok"])
+        asked = (await self.plugin.get_game(appid))["status"]["ask_hdr"]
+        self.assertGreater(asked, 0)
+        self.http.routes[self.elden_url] = addon(True, b"elden 2")
+        self.assertTrue((await self.plugin.update(appid))["ok"])
+        self.assertEqual((await self.plugin.get_game(appid))["status"]["ask_hdr"], asked)  # still to be asked
+        await self.plugin.hdr_answered(appid)
+        self.assertIsNone((await self.plugin.get_game(appid))["status"]["ask_hdr"])
+        self.http.routes[self.elden_url] = addon(True, b"elden 3")
+        self.assertFalse((await self.plugin.update(appid)).get("up_to_date"))
+        self.assertIsNone((await self.plugin.get_game(appid))["status"]["ask_hdr"])  # an update does not ask again
+        await self.plugin.set_game_prefs(appid, {"dll_name": "d3d12.dll"})
+        self.assertTrue((await self.plugin.update(appid))["ok"])
+        self.assertIsNone((await self.plugin.get_game(appid))["status"]["ask_hdr"])  # nor does another DLL name
+        self.assertEqual(await self.plugin.hdr_answered(999), {"ok": True})  # not installed: nothing to do
+
     async def test_update_all_reports_the_step(self):
         self.assertTrue((await self.plugin.install(1245620))["ok"])
         self.assertTrue((await self.plugin.install(19680))["ok"])

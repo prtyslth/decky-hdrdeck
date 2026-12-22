@@ -115,6 +115,10 @@ class InstallOptions:
     only_if_newer: bool = False
 
 
+def _same_mod(previous: Dict[str, Any], file: str) -> bool:
+    return (previous.get("file") or "").lower() == file.lower()
+
+
 class Installer:
     def __init__(self, state_path: str, data_dir: str, reshade: ReShadeManager, http: Http, logger=None) -> None:
         self.state_path = state_path
@@ -159,6 +163,8 @@ class Installer:
             "addon_title": addon.get("title"),
             "addon_kind": addon.get("kind"),
             "addon_choice": addon.get("choice"),
+            # "Did HDR work?" is asked once, after a launch later than this (epoch seconds); None: answered
+            "ask_hdr": addon.get("ask_hdr"),
             # Game files a Luma mod replaced (backed up, put back on uninstall), and its folders
             "replaced": list(lum.get("replaced") or []),
             "luma_dirs": list(lum.get("dirs") or []),
@@ -539,6 +545,7 @@ class Installer:
         previous_launch_dll = None if old_launch.get("preexisting") else old_launch.get("dll")
         previous_env = list(old_launch.get("env") or [])
         carried_addon: Optional[Dict[str, Any]] = None
+        addon_before = dict((old or {}).get("addon") or {})
         replaced: List[str] = []
         try:
             if old and opts.reshade and (
@@ -673,6 +680,8 @@ class Installer:
                     }),
                     "file": name,
                     "sha256": sha256_file(dest),
+                    # An update of the same mod does not ask again.
+                    "ask_hdr": addon_before.get("ask_hdr") if _same_mod(addon_before, name) else time.time(),
                 }
             if pkg:
                 replaced = self._install_luma(game.appid, rec, target, pkg)
@@ -958,6 +967,13 @@ class Installer:
             return
         launch["preexisting"] = bool(preexisting)
         self._save()
+
+    def hdr_answered(self, appid: int) -> None:
+        """"Did HDR work?" was answered; it is not asked again for this mod."""
+        addon = (self.record(appid) or {}).get("addon")
+        if addon and addon.get("ask_hdr"):
+            addon["ask_hdr"] = None
+            self._save()
 
     async def remove_addon(self, appid: int) -> Dict[str, Any]:
         rec = self.record(appid)

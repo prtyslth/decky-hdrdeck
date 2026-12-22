@@ -1,8 +1,9 @@
 import { ButtonItem, DialogBody, Field } from "@decky/ui";
 import { useEffect } from "react";
-import { BUTTON, checkForUpdates, copyInstallUrl, downloadReshade, refreshModList, updateGames } from "../actions";
+import { BUTTON, checkForUpdates, copyInstallUrl, downloadReshade, refreshModList, updateGames, updatePlugin } from "../actions";
 import { Section } from "../layout";
 import { clearNews, loadNews } from "../news";
+import { useCanSelfUpdate } from "../selfUpdate";
 import { ago, newsSignal, plural, useButtonText, useSignal } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows } from "./common";
@@ -18,6 +19,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
     refresh: useButtonText(BUTTON.refresh),
     check: useButtonText(BUTTON.checkUpdates),
     copy: useButtonText(BUTTON.copyUrl),
+    updatePlugin: useButtonText(BUTTON.updatePlugin),
     updateNews: useButtonText(BUTTON.updateNews),
     repair: useButtonText(BUTTON.repair),
   };
@@ -26,9 +28,10 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
   useEffect(() => {
     loadNews();
   }, []);
+  const selfUpdate = useCanSelfUpdate(pluginUpdate);
   const pluginStatus = pluginUpdate?.latest
     ? pluginUpdate.update_available
-      ? `Version ${pluginUpdate.latest} is available. Install it in Decky's settings: Developer, Install Plugin from URL.`
+      ? `Version ${pluginUpdate.latest} is available.${selfUpdate ? "" : " Install it in Decky's settings: Developer, Install Plugin from URL."}`
       : "Up to date"
     : pluginUpdate?.error
       ? `Could not check for updates: ${pluginUpdate.error}`
@@ -134,6 +137,17 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
         <Field focusable label="HDRDeck" description={pluginStatus}>
           {overview?.version ?? ""}
         </Field>
+        {pluginUpdate && selfUpdate && (
+          <ButtonItem
+            layout="inline"
+            label="Update HDRDeck"
+            description="Decky asks before it installs. Your settings and the mods in your games stay."
+            disabled={deck.locked}
+            onClick={() => updatePlugin(pluginUpdate)}
+          >
+            {text.updatePlugin ?? "Update"}
+          </ButtonItem>
+        )}
         <ButtonItem layout="inline" label="Check for HDRDeck updates" disabled={deck.locked} onClick={checkForUpdates}>
           {text.check ?? "Check"}
         </ButtonItem>

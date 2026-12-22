@@ -15,7 +15,7 @@ export interface Signal<T> {
   subscribe(listener: () => void): () => void;
 }
 
-function signal<T>(initial: T): Signal<T> {
+export function signal<T>(initial: T): Signal<T> {
   let value = initial;
   const listeners = new Set<() => void>();
   return {
@@ -161,6 +161,15 @@ export function runningAppId(): number | null {
   }
 }
 
+/** When Steam last started a game (epoch seconds), 0 if unknown. */
+export function lastPlayed(appid: number): number {
+  try {
+    return Number((window as any).appStore?.GetAppOverviewByAppID?.(appid)?.rt_last_time_played ?? 0) || 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
 /** Whether a game passes the "Only games with an HDR mod" filter (games with mods always do). */
 export function hasMod(g: GameSummary): boolean {
   return g.mod_kind !== "none" || g.installed || g.other_mods.length > 0;
@@ -185,7 +194,8 @@ export function gameStatus(g: GameSummary): string {
   return g.anticheat?.length ? `Anti-cheat, ban risk online. ${status}` : status;
 }
 
-function modStatus(g: GameSummary): string {
+/** What is installed or available, without the anti-cheat warning. */
+export function modStatus(g: GameSummary): string {
   if (g.installed) {
     if (!g.addon_installed) return "ReShade without an HDR mod";
     return g.addon_kind === "luma" ? "ReShade and Luma" : "ReShade and RenoDX";

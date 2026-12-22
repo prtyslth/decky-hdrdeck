@@ -12,6 +12,7 @@ import {
   getCompat,
   getGame,
   getModChoices,
+  hdrAnswered,
   install,
   installAddonOnly,
   launchOptionsOk,
@@ -28,7 +29,7 @@ import { Row, Section, useSurface } from "./layout";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
 import { ResetGameModal } from "./ResetGameModal";
-import { activeActionSignal, onButton, progressSignal, setButtonText, useButtonText, useSignal } from "./store";
+import { activeActionSignal, lastPlayed, onButton, progressSignal, setButtonText, useButtonText, useSignal } from "./store";
 
 /** The mod list for the "HDR mod" dropdown, one group per kind of mod. */
 function modGroups(choices: { data: string; label: string }[]): DropdownOption[] {
@@ -52,6 +53,9 @@ const lastActions = new Map<number, string>();
 // The last "Check last launch" result per game (the panel re-mounts often).
 const logChecks = new Map<number, LogCheck>();
 
+/** Games whose "Did HDR work?" was answered with No, until something is installed or changed. */
+const saidNo = new Set<number>();
+
 /** Forgets the remembered game details, e.g. after every game was reset. */
 export function invalidateDetails() {
   cachedDetails.clear();
@@ -69,6 +73,11 @@ const MAX_FILE_ROWS = 12;
 function truncate(text: string, max = 280): string {
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
 }
+
+const HDR_CHOICE_HELP =
+  "Check that the game's own HDR setting matches In-game HDR above. If it does, try the other option there and restart the game.";
+const NO_HDR_HELP =
+  "Some mods need the game's own HDR turned on, others need it off. The mod's page says which; try the other setting and restart the game.";
 
 /** The match reasons the backend reports, as sentences. */
 const MATCH_REASONS: Record<string, string> = {
@@ -183,10 +192,15 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const recordText = useButtonText(buttonId.record);
   const updateText = useButtonText(buttonId.update);
   const [logCheck, setLogCheck] = useState(logChecks.get(appid) ?? null);
+  // Which answer to "Did HDR work?" was pressed: that button becomes "Check last launch" and keeps the focus.
+  const [answer, setAnswer] = useState<"yes" | "no" | null>(null);
   // Findings from before an install, update or reset no longer apply.
   const clearLogCheck = () => {
     logChecks.delete(appid);
-    if (alive.current) setLogCheck(null);
+    saidNo.delete(appid);
+    if (!alive.current) return;
+    setLogCheck(null);
+    setAnswer(null);
   };
   // The button that started the running action shows its progress, so it is in view where the focus is.
   const active = useSignal(activeActionSignal);
@@ -505,8 +519,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const doCheckLog = () =>
     onButton(buttonId.log, "Checking…", async () => {
       // Steam's last-played time tells "not started since the install" from "ReShade did not load".
-      const overview = (window as any).appStore?.GetAppOverviewByAppID?.(appid);
-      const result = await checkLog(appid, Number(overview?.rt_last_time_played ?? 0));
+      const result = await checkLog(appid, lastPlayed(appid));
       if (result.proton?.stop && !(await stopProtonLog(appid))) {
         result.findings.push({
           level: "info",
@@ -519,6 +532,21 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
       const problems = result.findings.filter((f) => f.level === "error" || f.level === "warning").length;
       return problems ? `${problems} problem${problems === 1 ? "" : "s"} found` : "No problems found";
     });
+
+  const answerHdr = async (worked: boolean) => {
+    setAnswer(worked ? "yes" : "no");
+    setDetail({ ...detail, status: { ...status, ask_hdr: null } });
+    if (worked) saidNo.delete(appid);
+    else saidNo.add(appid);
+    try {
+      await hdrAnswered(appid);
+    } catch (e) {
+      console.error("[HDRDeck] hdr_answered failed", e);
+    }
+    if (worked) setButtonText(buttonId.log, "Enjoy the game", 3000);
+    else await doCheckLog();
+    load();
+  };
 
   const doRecordLog = () =>
     onButton(buttonId.record, "Turning on…", async () =>
@@ -599,6 +627,9 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     </Row>
   );
 
+  // Once per mod, after the first launch since its install.
+  const askHdr = !!status.addon_file && !!status.ask_hdr && lastPlayed(appid) > status.ask_hdr;
+
   const installMod = match.downloadable && !detail.blocked;
   const installModButton = (
     <Row>
@@ -677,6 +708,32 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           </Field>
         </Row>
       )}
+      {/* What needs fixing comes before what is installed. */}
+      {launchOk === false && (
+        <Row>
+          <Field label="Launch options missing" description={detail.launch_hint} />
+        </Row>
+      )}
+      {status.installed && (launchOk === false || fixText) && (
+        <Row>
+          <ButtonItem layout="below" disabled={locked || launchOk !== false} onClick={fixLaunchOptions}>
+            {fixText ?? "Fix launch options"}
+          </ButtonItem>
+        </Row>
+      )}
+      {compatWarnings.map((n) => (
+        <Row key={`c${n.id}`}>
+          <Field label={n.title} description={n.text} />
+        </Row>
+      ))}
+      {status.missing_files?.length ? (
+        <Row>
+          <Field
+            label="Files missing"
+            description={`${status.missing_files.join(", ")} (removed by a game update?). Use Update to restore them.`}
+          />
+        </Row>
+      ) : null}
       <Row>
         <Field label={`${mod} mod`} description={modByline || undefined}>
           {keepOwn ? "Your own" : match.kind === "none" ? "None found" : match.title}
@@ -733,24 +790,6 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           </Field>
         </Row>
       )}
-      {launchOk === false && (
-        <Row>
-          <Field label="Launch options missing" description={detail.launch_hint} />
-        </Row>
-      )}
-      {compatWarnings.map((n) => (
-        <Row key={`c${n.id}`}>
-          <Field label={n.title} description={n.text} />
-        </Row>
-      ))}
-      {status.missing_files?.length ? (
-        <Row>
-          <Field
-            label="Files missing"
-            description={`${status.missing_files.join(", ")} (removed by a game update?). Use Update to restore them.`}
-          />
-        </Row>
-      ) : null}
       {detail.warnings.filter((w) => !(scan.anticheat.length && w.startsWith("Anti-cheat detected"))).map((w, i) => (
         <Row key={`w${i}`}>
           <Field label="Note" description={truncate(w, 400)} />
@@ -786,29 +825,42 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
             </ButtonItem>
           </Row>
           {!compact && modButtons}
-          {(launchOk === false || fixText) && (
-            <Row>
-              <ButtonItem layout="below" disabled={locked || launchOk !== false} onClick={fixLaunchOptions}>
-                {fixText ?? "Fix launch options"}
-              </ButtonItem>
-            </Row>
-          )}
           {!compact && uninstallButton}
         </>
       )}
       {(status.installed || otherTools.length > 0) && (
         <>
-          <Row>
-            <ButtonItem
-              layout="below"
-              label={logCheck ? undefined : "Mod not working?"}
-              description={logCheck ? undefined : "Reads ReShade's log of the last launch and explains what went wrong"}
-              disabled={locked || !!logText}
-              onClick={doCheckLog}
-            >
-              {logText ?? "Check last launch"}
-            </ButtonItem>
-          </Row>
+          {askHdr ? (
+            <>
+              <Row key="hdr-question">
+                <Field label="Did HDR work?" description="You played this game since the install. HDRDeck asks this once." />
+              </Row>
+              <Row key="check-yes">
+                <ButtonItem layout="below" disabled={locked} onClick={() => answerHdr(true)}>
+                  Yes
+                </ButtonItem>
+              </Row>
+              <Row key="check-no">
+                <ButtonItem layout="below" disabled={locked} onClick={() => answerHdr(false)}>
+                  No, find out why
+                </ButtonItem>
+              </Row>
+            </>
+          ) : (
+            <>
+              <Row key={`check-${answer ?? "no"}`}>
+                <ButtonItem
+                  layout="below"
+                  label={logCheck ? undefined : "Mod not working?"}
+                  description={logCheck ? undefined : "Reads ReShade's log of the last launch and explains what went wrong"}
+                  disabled={locked || !!logText}
+                  onClick={doCheckLog}
+                >
+                  {logText ?? "Check last launch"}
+                </ButtonItem>
+              </Row>
+            </>
+          )}
           {logCheck?.reshade && (
             <Row>
               <Field
@@ -826,7 +878,13 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
               <Field label={f.title} description={f.text} />
             </Row>
           ))}
-          {status.installed && logCheck && !logCheck.proton && logCheck.findings.some((f) => f.level !== "ok") && (
+          {logCheck && saidNo.has(appid) && (
+            // The log can be fine and the picture still not HDR: the game's own setting is the usual reason.
+            <Row>
+              <Field label="The game's HDR setting" description={hdr ? HDR_CHOICE_HELP : NO_HDR_HELP} />
+            </Row>
+          )}
+          {status.installed && logCheck && !logCheck.proton && (saidNo.has(appid) || logCheck.findings.some((f) => f.level !== "ok")) && (
             <Row>
               <ButtonItem
                 layout="below"
