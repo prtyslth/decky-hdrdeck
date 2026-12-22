@@ -3,6 +3,7 @@ import { ConfirmModal, showModal } from "@decky/ui";
 import { BulkInstallModal, bulkCandidates, bulkManual } from "./BulkInstallModal";
 import {
   GameSummary,
+  PluginUpdate,
   checkPluginUpdate,
   deleteBackups,
   install,
@@ -18,6 +19,7 @@ import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions, stopProtonLo
 import { loadNews } from "./news";
 import { resetWithOptions } from "./reset";
 import { ResetAllModal, ResetChoice } from "./ResetAllModal";
+import { canSelfUpdate, requestSelfUpdate } from "./selfUpdate";
 import { UninstallSeveralModal } from "./UninstallSeveralModal";
 import { bumpData, forEachInBatch, inBatch, lastActionSignal, notify, onButton, plural, progressSignal } from "./store";
 import { checkReshadeVersion, guarded, loadGames, loadOverview, reloadAll } from "./useDeck";
@@ -45,6 +47,7 @@ export const BUTTON = {
   repair: "repair",
   refresh: "refresh-mods",
   checkUpdates: "check-updates",
+  updatePlugin: "update-plugin",
   deleteAllBackups: "delete-all-backups",
 };
 
@@ -58,6 +61,14 @@ export function copyInstallUrl(url: string) {
   return onButton(BUTTON.copyUrl, "Copying…", async () =>
     (await copyText(url)) ? "Copied" : failed("Could not copy", `Could not copy. The install URL is ${url}`),
   );
+}
+
+/** Hands the new HDRDeck version to Decky, which asks for confirmation and installs it. */
+export function updatePlugin(update: PluginUpdate) {
+  return onButton(BUTTON.updatePlugin, "Asking Decky…", async () => {
+    if (canSelfUpdate(update) && (await requestSelfUpdate(update))) return "Confirm in Decky's window";
+    return failed("Could not start", "Decky did not take the update. Copy the install URL and paste it into Decky's settings: Developer, Install Plugin from URL.");
+  });
 }
 
 export const downloadReshade = () =>

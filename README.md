@@ -36,7 +36,7 @@ It's modelled on [RHI (ReShade HDR Installer)](https://github.com/RankFTW/RHI) f
    https://github.com/prtyslth/decky-hdrdeck/releases/latest/download/decky-hdrdeck.zip
    ```
 
-To update, do the same again: the URL always points to the newest build. HDRDeck checks GitHub for a newer release, shows **HDRDeck update available** when there is one, and has a **Copy install URL** button (also on the **Updates** page) so you can paste the URL into Decky. Decky remembers the last URL, and your settings and per-game installs are kept.
+To update, press **Update HDRDeck** when HDRDeck says that an update is available (in the panel and on the **Updates** page). Decky then asks for confirmation and installs it; your settings and per-game installs are kept. If that doesn't work, do the same as for the first install: the URL always points to the newest build, and the **Updates** page has a button that copies it.
 
 Every push to `main` builds, tests and publishes a new release automatically (`.github/workflows/build.yml`). The URL only works while the repository is public; Decky cannot sign in to GitHub. Without that, download `decky-hdrdeck.zip` from a release (or build it, see below) and use **Install Plugin from ZIP** instead.
 
@@ -47,7 +47,9 @@ Every push to `main` builds, tests and publishes a new release automatically (`.
 3. Press **Install ReShade and RenoDX** (or **Install ReShade and Luma**), then start the game.
 4. Open the overlay: hold **L1 + R1** and press **☰** (the Menu button right of the screen), or press the **Home** key. The mod's settings are in the *Add-ons* tab. ReShade doesn't hide the controller from the game, so the game still reacts to the buttons while the menu is open: pause it first. If that gets in the way, turn **Open ReShade with the controller** off on the **Settings** page and bind Home to a back button in the game's Steam Input layout (Keyboard → Home).
 
-The Quick Access panel only holds the selected game: its icon and name as a header, one main button (Install or Update), and the rarer actions (Install ReShade only, add or remove the mod, Uninstall) under **Advanced options**. *Details* are on the full page. Games with anti-cheat say so in every list.
+The Quick Access panel only holds the selected game: its icon and name as a header, one main button (Install or Update), and the rarer actions (Install ReShade only, add or remove the mod, Uninstall) under **Advanced options**. *Details* are on the full page. Games with anti-cheat say so in every list. Problems that need fixing come first.
+
+After the first launch with a new mod, HDRDeck asks once: **Did HDR work?** *No* checks the log of that launch, says what went wrong and what to try next.
 
 The gear next to the panel's title opens HDRDeck as a full screen, with these pages:
 

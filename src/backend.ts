@@ -22,6 +22,8 @@ export interface PluginUpdate {
   update_available: boolean;
   /** Decky's "Install Plugin from URL" address; always points to the newest release. */
   install_url: string;
+  /** The latest release's zip and its hash, for Decky's own installer; null if GitHub gave no hash. */
+  package: { url: string; sha256: string } | null;
   checked_at: number;
   error: string;
 }
@@ -117,6 +119,8 @@ export interface InstallStatus {
   addon_file?: string | null;
   addon_title?: string | null;
   addon_kind?: string | null;
+  /** "Did HDR work?" is asked after a launch later than this (epoch seconds); null: already answered. */
+  ask_hdr?: number | null;
   /** Game files a Luma mod replaced, e.g. nvngx_dlss.dll (backed up, put back on uninstall). */
   replaced?: string[];
   /** Folders of the Luma mod, e.g. "Luma". */
@@ -305,6 +309,8 @@ export interface LogCheck {
   proton: { log: string; version: string | null; stop: boolean } | null;
 }
 export const recordProtonLog = callable<[appid: number, current: string], { options: string; changed: boolean }>("record_proton_log");
+/** "Did HDR work?" was answered, so it is not asked again for this mod. */
+export const hdrAnswered = callable<[appid: number], { ok: boolean }>("hdr_answered");
 export const checkLog = callable<[appid: number, lastPlayed: number], LogCheck>("check_log");
 
 export const resetCandidates = callable<[], { appid: number; name: string; files: number; modded: boolean }[]>(

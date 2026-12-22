@@ -653,6 +653,11 @@ class Plugin:
         )
         return await self._do_install(int(appid), opts)
 
+    async def hdr_answered(self, appid: int) -> Dict[str, Any]:
+        """The user answered "Did HDR work?"."""
+        self.installer.hdr_answered(int(appid))
+        return {"ok": True}
+
     async def check_log(self, appid: int, last_played: float = 0) -> Dict[str, Any]:
         """Reads ReShade's log of the last launch and lists what went wrong.
 

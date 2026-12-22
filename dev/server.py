@@ -110,7 +110,11 @@ def build_world(base: str, delay: float):
         "https://github.com/Filoppi/Luma-Framework/releases/latest/download/Luma-Mafia_III.zip": luma_zip(
             True, "Mafia III", {"nvngx_dlss.dll": b"Luma's DLSS"}
         ),
-        LATEST_API: '{"tag_name": "v0.4.0-build.7"}',
+        LATEST_API: json.dumps({"tag_name": "v0.4.0-build.7", "assets": [{
+            "name": "decky-hdrdeck.zip",
+            "browser_download_url": "https://github.com/prtyslth/decky-hdrdeck/releases/download/v0.4.0-build.7/decky-hdrdeck.zip",
+            "digest": "sha256:" + "ab" * 32,
+        }]}),
     }
     http_client = SlowHttp(routes, delay)
     plugin = importlib.import_module("main").Plugin()

@@ -165,6 +165,19 @@ try {
   check(!(await qam.getByText("Refresh mod list and rescan games").count()), "neither are updates: the panel is about the game");
   await section("HDRDeck").getByText("HDRDeck update available").waitFor();
   check((await section("HDRDeck").innerText()).includes("Version 0.4.0-build.7 is out (you have 0.4.0-build.5)"), "a newer HDRDeck release is announced");
+  await button("Update HDRDeck").click();
+  await button("Confirm in Decky's window").waitFor();
+  check(
+    JSON.stringify(await page.evaluate(() => window.__deckyCalls)) ===
+      JSON.stringify([["utilities/install_plugin", "https://github.com/prtyslth/decky-hdrdeck/releases/download/v0.4.0-build.7/decky-hdrdeck.zip", "HDRDeck", "0.4.0-build.7", "ab".repeat(32), 2]]),
+    "Update HDRDeck hands that release's zip and its hash to Decky's installer",
+  );
+  await button("Update HDRDeck").waitFor();
+  check(true, "and the button is ready again, whatever was picked in Decky's window");
+  await page.evaluate(() => (window.__deckyRefuses = true));
+  await button("Update HDRDeck").click();
+  await button("Copy install URL").waitFor();
+  check((await section("HDRDeck").innerText()).includes("Install Plugin from URL"), "if Decky does not take it, the install URL is offered instead");
   await button("Copy install URL").first().click();
   await qam.getByRole("button", { name: "Copied", exact: true }).waitFor();
   check(!(await toasts()).some((t) => t.includes("copied")), "copying shows \"Copied\" on the button, not in a toast");
@@ -207,7 +220,7 @@ try {
   check(!(await button("Install ReShade only").count()), "the panel has one main button: Install ReShade only is under Advanced options");
   check(!(await qam.getByText("All games and settings").count()), "no button for the full page: the gear opens it");
   check((await detailsOnPage("ELDEN RING")).includes("DX12, 64-bit"), "detected API and bitness are in the full page's Details");
-  check(text.includes("Anti-cheat, ban risk online"), "the game's header warns about anti-cheat");
+  check((text.match(/ban risk/gi) ?? []).length === 1, "the panel warns about anti-cheat once");
   const gameBody = text.slice(text.indexOf("Change game"));
   check(gameBody.indexOf("Anti-cheat: Easy Anti-Cheat") >= 0 && gameBody.indexOf("Anti-cheat: Easy Anti-Cheat") < gameBody.indexOf("RenoDX mod"), "the anti-cheat warning is the first thing in the game");
 
@@ -289,6 +302,28 @@ try {
   check((await section("ELDEN RING").innerText()).includes("Proton used its own file"), "Proton's log is explained");
   check(!((await launchOptions())[ELDEN] ?? "").includes("PROTON_LOG"), "the detailed log is turned off again");
 
+  step = "did HDR work";
+  check(!(await qam.getByText("Did HDR work?").count()), "nothing is asked before the game was played");
+  const played = async (id, seconds) => {
+    await page.evaluate(([i, t]) => ((window.__lastPlayed ??= {})[i] = t), [id, Date.now() / 1000 + seconds]);
+    await page.locator("#toggle-qam").click();
+    await qam.waitFor({ state: "detached" });
+    await showQam();
+  };
+  await played(ELDEN, 60);
+  await qam.getByText("Did HDR work?").waitFor();
+  check(!(await button("Check last launch").count()), "after the first launch, the panel asks whether HDR worked");
+  await shot("3a-did-hdr-work");
+  const noButton = await button("No, find out why").elementHandle();
+  await noButton.click();
+  await button("2 problems found").waitFor();
+  check(await noButton.evaluate((el) => el.isConnected && /found|last launch/.test(el.textContent)), "No checks the last launch, on the same button, so the focus stays");
+  check((await section("ELDEN RING").innerText()).includes("The game's HDR setting"), "and says what else to try");
+  await played(ELDEN, 120);
+  await button("Check last launch").waitFor();
+  check(!(await qam.getByText("Did HDR work?").count()), "it is asked only once");
+  check((await state()).installs[ELDEN].addon.ask_hdr === null, "the answer is remembered");
+
   step = "full page";
   await openFullPage("settings", "gear");
   check(!(await qam.count()), "the header's gear opens the full-screen page and closes the panel");
@@ -300,6 +335,7 @@ try {
   await openFullPage("help");
   check((await fullPage.innerText()).includes("Hold L1 + R1 and press ☰ to open ReShade"), "help explains the controller shortcut");
   await openFullPage("updates");
+  check((await pageSection("HDRDeck").innerText()).includes("Install URL"), "the install URL stays on the Updates page");
   check((await pageSection("ReShade").innerText()).includes("Latest version: 6.6.2"), "latest ReShade version is shown");
   await openFullPage("games");
   const installedGroup = pageSection("Installed by HDRDeck (1)");

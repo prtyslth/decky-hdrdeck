@@ -1,14 +1,15 @@
 // The Quick Access panel: the current game. The gear in its header opens the full-screen page.
 import { ButtonItem, Field, Navigation } from "@decky/ui";
 import { useEffect, useState } from "react";
-import { BUTTON, copyInstallUrl } from "./actions";
+import { BUTTON, copyInstallUrl, updatePlugin } from "./actions";
 import { closeSections } from "./Collapsible";
 import { GameDetail } from "./GameDetail";
 import { GameIcon } from "./GameIcon";
 import { GamePicker } from "./GamePicker";
 import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
-import { PAGE_ROUTE, bumpData, gameStatus, runningAppId, useButtonText } from "./store";
+import { useCanSelfUpdate } from "./selfUpdate";
+import { PAGE_ROUTE, bumpData, modStatus, runningAppId, useButtonText } from "./store";
 import { loadGames, loadOverview, useDeck } from "./useDeck";
 
 // The panel is re-mounted every time it opens; remember what the user picked.
@@ -48,6 +49,7 @@ export function QuickAccess() {
   const { overview, games } = deck;
   const [selected, setSelected] = useState<number | null>(lastSelected);
   const copyText = useButtonText(BUTTON.copyUrl);
+  const updateText = useButtonText(BUTTON.updatePlugin);
 
   const select = (appid: number | null) => {
     // Another game opens with its sections (Details, Advanced options) closed.
@@ -73,6 +75,7 @@ export function QuickAccess() {
   const recentAction = useRecent(deck.lastAction, LAST_ACTION_MS);
   const settings = overview?.settings;
   const pluginUpdate = overview?.plugin_update;
+  const selfUpdate = useCanSelfUpdate(pluginUpdate);
 
   return (
     <>
@@ -94,7 +97,7 @@ export function QuickAccess() {
                 <Field
                   label={current.name}
                   icon={<GameIcon appid={current.appid} size={40} />}
-                  description={gameStatus(current)}
+                  description={modStatus(current)} // anti-cheat has its own row right below
                   bottomSeparator="none"
                 />
               </Row>
@@ -132,13 +135,22 @@ export function QuickAccess() {
               <Row>
                 <Field
                   label="HDRDeck update available"
-                  description={`Version ${pluginUpdate.latest} is out (you have ${pluginUpdate.current}). Install it in Decky's settings: Developer, Install Plugin from URL.`}
+                  description={
+                    `Version ${pluginUpdate.latest} is out (you have ${pluginUpdate.current}).` +
+                    (selfUpdate ? "" : " Install it in Decky's settings: Developer, Install Plugin from URL.")
+                  }
                 />
               </Row>
               <Row>
-                <ButtonItem layout="below" onClick={() => copyInstallUrl(pluginUpdate.install_url)}>
-                  {copyText ?? "Copy install URL"}
-                </ButtonItem>
+                {selfUpdate ? (
+                  <ButtonItem layout="below" disabled={deck.locked} onClick={() => updatePlugin(pluginUpdate)}>
+                    {updateText ?? "Update HDRDeck"}
+                  </ButtonItem>
+                ) : (
+                  <ButtonItem layout="below" onClick={() => copyInstallUrl(pluginUpdate.install_url)}>
+                    {copyText ?? "Copy install URL"}
+                  </ButtonItem>
+                )}
               </Row>
             </>
           )}
