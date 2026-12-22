@@ -1,7 +1,7 @@
 // A game whose Linux version is installed: ReShade and the mods only work in the Windows one.
 import { ButtonItem, Field } from "@decky/ui";
 import { useEffect, useRef, useState } from "react";
-import { Row } from "./layout";
+import { PRIMARY_CLASS, Row } from "./layout";
 import { ProtonTool, currentTool, forceProton, isProton, stableProton } from "./proton";
 import { closedByPress, isSamePress, lastActionSignal, onButton, useButtonText } from "./store";
 
@@ -87,9 +87,11 @@ export function NeedsProton({ appid, name, locked, onCheck, confirm }: Props) {
         />
       </Row>
       <Row>
-        <ButtonItem layout="below" disabled={locked} onClick={press}>
-          {text ?? (proton ? "Check again" : "Switch to Proton…")}
-        </ButtonItem>
+        <div className={PRIMARY_CLASS}>
+          <ButtonItem layout="below" disabled={locked} onClick={press}>
+            {text ?? (proton ? "Check again" : "Switch to Proton…")}
+          </ButtonItem>
+        </div>
       </Row>
     </>
   );

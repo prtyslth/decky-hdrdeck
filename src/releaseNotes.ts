@@ -7,6 +7,13 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.16.0",
+    changes: [
+      { title: "Clearer game page", text: "It opens on the main button, like Install or Update. The mod's details and the rarer actions follow below." },
+      { title: "Game icon", text: "The game page shows the game's icon and what is installed at the top." },
+    ],
+  },
+  {
     version: "0.15.0",
     changes: [
       { title: "Needs Proton", text: "Games with a Linux version, like Hollow Knight: Silksong, are listed when their Windows version has an HDR mod." },

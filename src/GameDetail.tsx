@@ -1,7 +1,7 @@
 import { ButtonItem, ConfirmModal, DropdownOption, Field, Navigation, ProgressBar, showModal } from "@decky/ui";
 import { Dropdown } from "./Dropdown";
 import { openFilePicker, toaster } from "@decky/api";
-import { useEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import {
   ActionResult,
   Compat,
@@ -25,7 +25,7 @@ import {
 } from "./backend";
 import { applyLaunchOptions, clearLaunchOptions, readLaunchOptions, startProtonLog, stopProtonLog } from "./launchOptions";
 import { Collapsible } from "./Collapsible";
-import { Row, Section, useSurface } from "./layout";
+import { PRIMARY_CLASS, Row, Section, useSurface } from "./layout";
 import { NeedsProton } from "./NeedsProton";
 import { Progress } from "./Progress";
 import { ResetOptions, resetWithOptions } from "./reset";
@@ -634,15 +634,18 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const askHdr = !!status.addon_file && !!status.ask_hdr && lastPlayed(appid) > status.ask_hdr;
 
   const installMod = match.downloadable && !detail.blocked;
-  const installModButton = (
+  // The mod is only offered on its own page.
+  const manual = match.kind !== "none" && !match.downloadable;
+  // Then its file is picked right there; otherwise that is an advanced option.
+  const showFileButton = manual && !isLuma && !status.installed;
+  const openModPage = () => {
+    Navigation.CloseSideMenus();
+    Navigation.NavigateToExternalWeb(externalPage!);
+  };
+  const fileButton = (
     <Row>
-      <ButtonItem
-        layout="below"
-        disabled={locked || !detail.dll_name || !match.downloadable || !!detail.blocked}
-        onClick={() => doInstall(true)}
-        description={actionBar("install")}
-      >
-        {actionText("install", `Install ReShade and ${mod}`)}
+      <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={doLocalAddon} description={actionBar("local-addon")}>
+        {actionText("local-addon", "Install addon from file")}
       </ButtonItem>
     </Row>
   );
@@ -711,7 +714,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
 
   if (!scan.has_windows_exe && !status.installed) {
     return (
-      <Section title={compact ? undefined : truncate(detail.name, 40)}>
+      <Section>
         {antiCheatRow}
         <NeedsProton
           appid={appid}
@@ -733,372 +736,383 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     );
   }
 
+  // The one thing to do next. It is always the same element, so the focus stays on it when an
+  // install turns "Install" into "Update".
+  const installText = installMod ? `Install ReShade and ${mod}` : "Install ReShade only";
+  const primary = status.installed ? (
+    <ButtonItem layout="below" disabled={locked} onClick={doUpdate} description={actionBar("update")}>
+      {actionText("update", updateText ?? "Update")}
+    </ButtonItem>
+  ) : manual && externalPage ? (
+    <ButtonItem layout="below" onClick={openModPage}>
+      Open mod page
+    </ButtonItem>
+  ) : (
+    <ButtonItem
+      layout="below"
+      disabled={locked || !detail.dll_name}
+      onClick={() => doInstall(installMod)}
+      description={actionBar(installMod ? "install" : "install-only")}
+    >
+      {actionText(installMod ? "install" : "install-only", installText)}
+    </ButtonItem>
+  );
+  const primaryIsInstallOnly = !installMod && !(manual && externalPage);
+
   return (
-    // The panel shows the game's name and icon in its header already.
-    <Section title={compact ? undefined : truncate(detail.name, 40)}>
-      {antiCheatRow}
-      {/* What needs fixing comes before what is installed. */}
-      {launchOk === false && (
-        <Row>
-          <Field label="Launch options missing" description={detail.launch_hint} />
-        </Row>
-      )}
-      {status.installed && (launchOk === false || fixText) && (
-        <Row>
-          <ButtonItem layout="below" disabled={locked || launchOk !== false} onClick={fixLaunchOptions}>
-            {fixText ?? "Fix launch options"}
-          </ButtonItem>
-        </Row>
-      )}
-      {compatWarnings.map((n) => (
-        <Row key={`c${n.id}`}>
-          <Field label={n.title} description={n.text} />
-        </Row>
-      ))}
-      {status.missing_files?.length ? (
-        <Row>
-          <Field
-            label="Files missing"
-            description={`${status.missing_files.join(", ")} (removed by a game update?). Use Update to restore them.`}
-          />
-        </Row>
-      ) : null}
-      <Row>
-        <Field label={`${mod} mod`} description={modByline || undefined}>
-          {keepOwn ? "Your own" : match.kind === "none" ? "None found" : match.title}
-        </Field>
-      </Row>
-      {alternativeRow}
-      <Row>
-        <Field
-          label="ReShade"
-          description={reshadeAs + (detail.reshade_update ? ". A newer ReShade is available, use Update." : "")}
-        >
-          {status.installed ? status.reshade_version : "Not installed"}
-        </Field>
-      </Row>
-      {hdr && (
-        <Row>
-          <Dropdown
-            layout="below"
-            label="In-game HDR"
-            menuLabel="In-game HDR setting"
-            description={hdrHelp}
-            disabled={locked}
-            rgOptions={[
-              { data: "auto", label: `Automatic (${hdrWord(hdr.auto.path)})` },
-              { data: "game", label: "On: RenoDX improves the game's HDR" },
-              { data: "sdr", label: "Off: RenoDX makes the HDR" },
-            ]}
-            selectedOption={hdr.choice}
-            onChange={(o) => changePref({ hdr_path: o.data })}
-          />
-        </Row>
-      )}
-      {otherTools.length > 0 && (
-        <Row>
-          <Field
-            label="Other mods in this game"
-            description={
-              // The files themselves, so it is clear what was found (e.g. a ReShade.log left behind).
-              otherTools
-                .map((tool) => {
-                  const files = detail.other_mods.filter((f) => f.tool === tool);
-                  const names = files.slice(0, 4).map((f) => f.rel + (f.is_dir ? "/" : ""));
-                  return `${tool}: ${names.join(", ")}${files.length > 4 ? ` and ${files.length - 4} more` : ""}`;
-                })
-                .join("; ") +
-              ". " +
-              (otherRenodx.length && !keepOwn
-                ? "Installing a RenoDX mod moves the other one to a backup. To keep using yours, pick \"Keep my own RenoDX mod\" under Advanced options. "
-                : "") +
-              (keptTools.length ? `Reset game leaves ${keptTools.join(" and ")}: it may belong to the game.` : "Reset game removes them.")
-            }
-          >
-            {`${detail.other_mods.length} file${detail.other_mods.length === 1 ? "" : "s"}`}
-          </Field>
-        </Row>
-      )}
-      {detail.warnings.filter((w) => !(scan.anticheat.length && w.startsWith("Anti-cheat detected"))).map((w, i) => (
-        <Row key={`w${i}`}>
-          <Field label="Note" description={truncate(w, 400)} />
-        </Row>
-      ))}
-      {match.kind !== "none" && !match.downloadable && (
-        <Row>
-          <Field
-            label="Manual download"
-            description={
-              isLuma
-                ? "HDRDeck installs Luma mods from Luma's GitHub releases only. Get this one from its mod page and follow its instructions."
-                : 'This mod has no direct download. Get the .addon64 or .addon32 file from its page, then use "Install addon from file" under Advanced options.'
-            }
-          />
-        </Row>
-      )}
-
-      {!status.installed &&
-        (installMod ? (
-          <>
-            {installModButton}
-            {!compact && installOnlyButton}
-          </>
-        ) : (
-          installOnlyButton
-        ))}
-      {status.installed && (
-        <>
+    <>
+      {/* First what to do, then what it is about, then everything else. */}
+      <Section>
+        {antiCheatRow}
+        {/* What needs fixing comes before what is installed. */}
+        {launchOk === false && (
           <Row>
-            <ButtonItem layout="below" disabled={locked} onClick={doUpdate} description={actionBar("update")}>
-              {actionText("update", updateText ?? "Update")}
-            </ButtonItem>
+            <Field label="Launch options missing" description={detail.launch_hint} />
           </Row>
-          {!compact && modButtons}
-          {!compact && uninstallButton}
-        </>
-      )}
-      {(status.installed || otherTools.length > 0) && (
-        <>
-          {askHdr ? (
-            <>
-              <Row key="hdr-question">
-                <Field label="Did HDR work?" description="You played this game since the install. HDRDeck asks this once." />
-              </Row>
-              <Row key="check-yes">
-                <ButtonItem layout="below" disabled={locked} onClick={() => answerHdr(true)}>
-                  Yes
-                </ButtonItem>
-              </Row>
-              <Row key="check-no">
-                <ButtonItem layout="below" disabled={locked} onClick={() => answerHdr(false)}>
-                  No, find out why
-                </ButtonItem>
-              </Row>
-            </>
-          ) : (
-            <>
-              <Row key={`check-${answer ?? "no"}`}>
-                <ButtonItem
-                  layout="below"
-                  label={logCheck ? undefined : "Mod not working?"}
-                  description={logCheck ? undefined : "Reads ReShade's log of the last launch and explains what went wrong"}
-                  disabled={locked || !!logText}
-                  onClick={() => doCheckLog()}
-                >
-                  {logText ?? "Check last launch"}
-                </ButtonItem>
-              </Row>
-            </>
-          )}
-          {!askHdr && logCheck?.reshade && (
-            <Row>
-              <Field
-                label="Last launch"
-                description={
-                  `ReShade ${logCheck.reshade.version} (${logCheck.reshade.bits}-bit) from ${logCheck.reshade.dll}` +
-                  (logCheck.apis.length ? `, ${logCheck.apis.join(" and ")}` : "") +
-                  `. Log from ${logCheck.when}: ${logCheck.log}`
-                }
-              />
-            </Row>
-          )}
-          {!askHdr && logCheck?.findings.map((f, i) => (
-            <Row key={`log-${i}`}>
-              <Field label={f.title} description={f.text} />
-            </Row>
-          ))}
-          {!askHdr && logCheck && saidNo.has(appid) && (
-            // The log can be fine and the picture still not HDR: the game's own setting is the usual reason.
-            <Row>
-              <Field label="The game's HDR setting" description={hdr ? HDR_CHOICE_HELP : NO_HDR_HELP} />
-            </Row>
-          )}
-          {!askHdr && status.installed && logCheck && !logCheck.proton && (saidNo.has(appid) || logCheck.findings.some((f) => f.level !== "ok")) && (
-            <Row>
-              <ButtonItem
-                layout="below"
-                description="Turns on Proton's own log for the next launch. Start the game, then check again; the log is turned off afterwards. The game may load slower."
-                disabled={locked || !!recordText}
-                onClick={doRecordLog}
-              >
-                {recordText ?? "Record a detailed log"}
-              </ButtonItem>
-            </Row>
-          )}
-        </>
-      )}
-      {otherTools.length > 0 && resetButton}
-      {externalPage && (
-        <Row>
-          <ButtonItem
-            layout="below"
-            onClick={() => {
-              Navigation.CloseSideMenus();
-              Navigation.NavigateToExternalWeb(externalPage);
-            }}
-          >
-            Open mod page
-          </ButtonItem>
-        </Row>
-      )}
-
-      {lastAction && (
-        <Row>
-          <Field label="Last action" description={truncate(lastAction, 600)} />
-        </Row>
-      )}
-
-      {!compact && (
-        <Collapsible id="game-details" label="Details">
+        )}
+        {status.installed && (launchOk === false || fixText) && (
           <Row>
-            <Field label="Graphics" description={scan.engine === "unknown" ? undefined : scan.engine_label}>
-              {`${scan.api_label}, ${bits}`}
-            </Field>
-          </Row>
-          {match.notes && (
-            <Row>
-              <Field label="Mod notes" description={truncate(match.notes)} />
-            </Row>
-          )}
-          {status.replaced?.length ? (
-            <Row>
-              <Field
-                label="Replaced game files"
-                description={
-                  `${status.replaced.join(", ")}: replaced by the Luma mod's ${status.replaced.length === 1 ? "version" : "versions"}. ` +
-                  "The game's own files are kept as a backup and come back when you uninstall or remove the mod."
-                }
-              />
-            </Row>
-          ) : null}
-          {detail.loader && (
-            <Row>
-              <Field
-                label={detail.loader.label}
-                description={
-                  "Installed in this game and loads ReShade, so both work together. Insert opens its menu, " +
-                  (settings.reshade_gamepad ? "L1 + R1 + ☰ (or Home) opens ReShade." : "Home opens ReShade.")
-                }
-              />
-            </Row>
-          )}
-          {compatInfo.map((n) => (
-            <Row key={`c${n.id}`}>
-              <Field label={n.title} description={n.text} />
-            </Row>
-          ))}
-          {detail.other_mods.slice(0, MAX_FILE_ROWS).map((f) => (
-            <Row key={`m${f.rel}`}>
-              <Field
-                label={<BreakAnywhere text={truncate(`${f.rel}${f.is_dir ? "/" : ""}`, 60)} />}
-                description={[f.tool, f.reason && (/^(listed|named)\b/.test(f.reason) ? f.reason : `found by ${f.reason}`)].filter(Boolean).join(", ")}
-              />
-            </Row>
-          ))}
-          {detail.other_mods.length > MAX_FILE_ROWS && (
-            <Row>
-              <Field
-                label={`${detail.other_mods.length - MAX_FILE_ROWS} more mod files`}
-                description={truncate(detail.other_mods.slice(MAX_FILE_ROWS).map((f) => `${f.rel} (${f.tool})`).join(", "), 400)}
-              />
-            </Row>
-          )}
-          {detail.notes.map((n, i) => (
-            <Row key={`n${i}`}>
-              <Field label="Note" description={truncate(n, 400)} />
-            </Row>
-          ))}
-          {isShortcut(appid) && (
-            <Row>
-              <Field label="Non-Steam game" description="You added it to Steam. HDRDeck works in the folder of its .exe." />
-            </Row>
-          )}
-          <Row>
-            <Field label="Game folder" description={<BreakAnywhere text={detail.install_path} />} />
-          </Row>
-          <Row>
-            <Field label="Executable" description={scan.exe ? <BreakAnywhere text={scan.exe} /> : "Not found"} />
-          </Row>
-        </Collapsible>
-      )}
-
-      <Collapsible id="game-advanced" label="Advanced options">
-        {compact && !status.installed && installMod && installOnlyButton}
-        {compact && status.installed && modButtons}
-        <Row>
-          <Dropdown
-            layout="below"
-            label="HDR mod"
-            menuLabel="HDR mod"
-            disabled={locked}
-            rgOptions={[
-              { data: "auto", label: "Automatic" },
-              { data: "none", label: "None (ReShade only)" },
-              ...(otherRenodx.length || keepOwn ? [{ data: "keep", label: "Keep my own RenoDX mod" }] : []),
-              // Every mod is in a group of its kind, so Luma is not at the end of a long list.
-              ...modGroups(modChoices ?? []),
-            ]}
-            selectedOption={detail.prefs.mod_choice ?? "auto"}
-            onChange={(o) => changePref({ mod_choice: o.data })}
-          />
-        </Row>
-        <Row>
-          <Dropdown
-            layout="below"
-            label="ReShade DLL name"
-            menuLabel="ReShade DLL name"
-            description={detail.loader ? `${detail.loader.label} loads ReShade as ReShade64.dll` : "Applies on the next install or update"}
-            disabled={locked || !!detail.loader}
-            rgOptions={[
-              { data: "auto", label: `Automatic (${scan.dll_name ?? "none"})` },
-              ...detail.dll_choices.map((d) => ({ data: d, label: d })),
-            ]}
-            selectedOption={detail.prefs.dll_name ?? "auto"}
-            onChange={(o) => changePref({ dll_name: o.data })}
-          />
-        </Row>
-        <Row>
-          <Dropdown
-            layout="below"
-            label="Install folder"
-            menuLabel="Install folder"
-            description="Must be the folder of the game's main executable"
-            disabled={locked}
-            rgOptions={[
-              { data: "auto", label: `Automatic (${scan.target_rel === "." ? "game folder" : scan.target_rel})` },
-              ...detail.dir_choices.map((d) => ({ data: d, label: d === "." ? "Game folder" : d })),
-            ]}
-            selectedOption={detail.prefs.subpath ?? "auto"}
-            onChange={(o) => changePref({ subpath: o.data })}
-          />
-        </Row>
-        <Row>
-          <ButtonItem layout="below" disabled={locked || !detail.dll_name} onClick={doLocalAddon} description={actionBar("local-addon")}>
-            {actionText("local-addon", "Install addon from file")}
-          </ButtonItem>
-        </Row>
-        <Row>
-          <ButtonItem layout="below" disabled={locked} onClick={rescan}>
-            {rescanText ?? "Rescan game files"}
-          </ButtonItem>
-        </Row>
-        {compact && status.installed && uninstallButton}
-        {otherTools.length === 0 && resetButton}
-        {(detail.backups.files > 0 || backupsText) && (
-          <Row>
-            <ButtonItem
-              layout="below"
-              disabled={locked || !detail.backups.files}
-              description={`${detail.backups.files} file${detail.backups.files === 1 ? "" : "s"}, ${formatSize(detail.backups.bytes)}`}
-              onClick={doDeleteBackups}
-            >
-              {backupsText ?? "Delete backups"}
+            <ButtonItem layout="below" disabled={locked || launchOk !== false} onClick={fixLaunchOptions}>
+              {fixText ?? "Fix launch options"}
             </ButtonItem>
           </Row>
         )}
-      </Collapsible>
-    </Section>
+        {compatWarnings.map((n) => (
+          <Row key={`c${n.id}`}>
+            <Field label={n.title} description={n.text} />
+          </Row>
+        ))}
+        {status.missing_files?.length ? (
+          <Row>
+            <Field
+              label="Files missing"
+              description={`${status.missing_files.join(", ")} (removed by a game update?). Use Update to restore them.`}
+            />
+          </Row>
+        ) : null}
+        <Row key="primary">
+          <div className={PRIMARY_CLASS}>{primary}</div>
+        </Row>
+        {showFileButton && fileButton}
+        {manual && (
+          <Row>
+            <Field
+              label="Manual download"
+              description={
+                isLuma
+                  ? "HDRDeck installs Luma mods from Luma's GitHub releases only. Get this one from its mod page and follow its instructions."
+                  : "This mod has no direct download. Get the .addon64 or .addon32 file from its page, then pick it with Install addon from file."
+              }
+            />
+          </Row>
+        )}
+        {detail.warnings.filter((w) => !(scan.anticheat.length && w.startsWith("Anti-cheat detected"))).map((w, i) => (
+          <Row key={`w${i}`}>
+            <Field label="Note" description={truncate(w, 400)} />
+          </Row>
+        ))}
+      </Section>
+      <Part title="Last launch" show={status.installed || otherTools.length > 0}>
+        {(status.installed || otherTools.length > 0) && (
+          <>
+            {askHdr ? (
+              <>
+                <Row key="hdr-question">
+                  <Field label="Did HDR work?" description="You played this game since the install. HDRDeck asks this once." />
+                </Row>
+                <Row key="check-yes">
+                  <ButtonItem layout="below" disabled={locked} onClick={() => answerHdr(true)}>
+                    Yes
+                  </ButtonItem>
+                </Row>
+                <Row key="check-no">
+                  <ButtonItem layout="below" disabled={locked} onClick={() => answerHdr(false)}>
+                    No, find out why
+                  </ButtonItem>
+                </Row>
+              </>
+            ) : (
+              <>
+                <Row key={`check-${answer ?? "no"}`}>
+                  <ButtonItem
+                    layout="below"
+                    label={logCheck ? undefined : "Mod not working?"}
+                    description={logCheck ? undefined : "Reads ReShade's log of the last launch and explains what went wrong"}
+                    disabled={locked || !!logText}
+                    onClick={() => doCheckLog()}
+                  >
+                    {logText ?? "Check last launch"}
+                  </ButtonItem>
+                </Row>
+              </>
+            )}
+            {!askHdr && logCheck?.reshade && (
+              <Row>
+                <Field
+                  label="Last launch"
+                  description={
+                    `ReShade ${logCheck.reshade.version} (${logCheck.reshade.bits}-bit) from ${logCheck.reshade.dll}` +
+                    (logCheck.apis.length ? `, ${logCheck.apis.join(" and ")}` : "") +
+                    `. Log from ${logCheck.when}: ${logCheck.log}`
+                  }
+                />
+              </Row>
+            )}
+            {!askHdr && logCheck?.findings.map((f, i) => (
+              <Row key={`log-${i}`}>
+                <Field label={f.title} description={f.text} />
+              </Row>
+            ))}
+            {!askHdr && logCheck && saidNo.has(appid) && (
+              // The log can be fine and the picture still not HDR: the game's own setting is the usual reason.
+              <Row>
+                <Field label="The game's HDR setting" description={hdr ? HDR_CHOICE_HELP : NO_HDR_HELP} />
+              </Row>
+            )}
+            {!askHdr && status.installed && logCheck && !logCheck.proton && (saidNo.has(appid) || logCheck.findings.some((f) => f.level !== "ok")) && (
+              <Row>
+                <ButtonItem
+                  layout="below"
+                  description="Turns on Proton's own log for the next launch. Start the game, then check again; the log is turned off afterwards. The game may load slower."
+                  disabled={locked || !!recordText}
+                  onClick={doRecordLog}
+                >
+                  {recordText ?? "Record a detailed log"}
+                </ButtonItem>
+              </Row>
+            )}
+          </>
+        )}
+      </Part>
+      <Part title="HDR mod">
+        <Row>
+          <Field label={`${mod} mod`} description={modByline || undefined}>
+            {keepOwn ? "Your own" : match.kind === "none" ? "None found" : match.title}
+          </Field>
+        </Row>
+        {alternativeRow}
+        {hdr && (
+          <Row>
+            <Dropdown
+              layout="below"
+              label="In-game HDR"
+              menuLabel="In-game HDR setting"
+              description={hdrHelp}
+              disabled={locked}
+              rgOptions={[
+                { data: "auto", label: `Automatic (${hdrWord(hdr.auto.path)})` },
+                { data: "game", label: "On: RenoDX improves the game's HDR" },
+                { data: "sdr", label: "Off: RenoDX makes the HDR" },
+              ]}
+              selectedOption={hdr.choice}
+              onChange={(o) => changePref({ hdr_path: o.data })}
+            />
+          </Row>
+        )}
+        <Row>
+          <Field
+            label="ReShade"
+            description={reshadeAs + (detail.reshade_update ? ". A newer ReShade is available, use Update." : "")}
+          >
+            {status.installed ? status.reshade_version : "Not installed"}
+          </Field>
+        </Row>
+        {otherTools.length > 0 && (
+          <Row>
+            <Field
+              label="Other mods in this game"
+              description={
+                // The files themselves, so it is clear what was found (e.g. a ReShade.log left behind).
+                otherTools
+                  .map((tool) => {
+                    const files = detail.other_mods.filter((f) => f.tool === tool);
+                    const names = files.slice(0, 4).map((f) => f.rel + (f.is_dir ? "/" : ""));
+                    return `${tool}: ${names.join(", ")}${files.length > 4 ? ` and ${files.length - 4} more` : ""}`;
+                  })
+                  .join("; ") +
+                ". " +
+                (otherRenodx.length && !keepOwn
+                  ? "Installing a RenoDX mod moves the other one to a backup. To keep using yours, pick \"Keep my own RenoDX mod\" under Advanced options. "
+                  : "") +
+                (keptTools.length ? `Reset game leaves ${keptTools.join(" and ")}: it may belong to the game.` : "Reset game removes them.")
+              }
+            >
+              {`${detail.other_mods.length} file${detail.other_mods.length === 1 ? "" : "s"}`}
+            </Field>
+          </Row>
+        )}
+        {otherTools.length > 0 && resetButton}
+        {externalPage && !(manual && !status.installed) && (
+          <Row>
+            <ButtonItem layout="below" onClick={openModPage}>
+              Open mod page
+            </ButtonItem>
+          </Row>
+        )}
+      </Part>
+      <Part title="More">
+        {!compact && !status.installed && !primaryIsInstallOnly && installOnlyButton}
+        {!compact && status.installed && modButtons}
+        {!compact && status.installed && uninstallButton}
+        {lastAction && (
+          <Row>
+            <Field label="Last action" description={truncate(lastAction, 600)} />
+          </Row>
+        )}
+        {!compact && (
+          <Collapsible id="game-details" label="Details">
+            <Row>
+              <Field label="Graphics" description={scan.engine === "unknown" ? undefined : scan.engine_label}>
+                {`${scan.api_label}, ${bits}`}
+              </Field>
+            </Row>
+            {match.notes && (
+              <Row>
+                <Field label="Mod notes" description={truncate(match.notes)} />
+              </Row>
+            )}
+            {status.replaced?.length ? (
+              <Row>
+                <Field
+                  label="Replaced game files"
+                  description={
+                    `${status.replaced.join(", ")}: replaced by the Luma mod's ${status.replaced.length === 1 ? "version" : "versions"}. ` +
+                    "The game's own files are kept as a backup and come back when you uninstall or remove the mod."
+                  }
+                />
+              </Row>
+            ) : null}
+            {detail.loader && (
+              <Row>
+                <Field
+                  label={detail.loader.label}
+                  description={
+                    "Installed in this game and loads ReShade, so both work together. Insert opens its menu, " +
+                    (settings.reshade_gamepad ? "L1 + R1 + ☰ (or Home) opens ReShade." : "Home opens ReShade.")
+                  }
+                />
+              </Row>
+            )}
+            {compatInfo.map((n) => (
+              <Row key={`c${n.id}`}>
+                <Field label={n.title} description={n.text} />
+              </Row>
+            ))}
+            {detail.other_mods.slice(0, MAX_FILE_ROWS).map((f) => (
+              <Row key={`m${f.rel}`}>
+                <Field
+                  label={<BreakAnywhere text={truncate(`${f.rel}${f.is_dir ? "/" : ""}`, 60)} />}
+                  description={[f.tool, f.reason && (/^(listed|named)\b/.test(f.reason) ? f.reason : `found by ${f.reason}`)].filter(Boolean).join(", ")}
+                />
+              </Row>
+            ))}
+            {detail.other_mods.length > MAX_FILE_ROWS && (
+              <Row>
+                <Field
+                  label={`${detail.other_mods.length - MAX_FILE_ROWS} more mod files`}
+                  description={truncate(detail.other_mods.slice(MAX_FILE_ROWS).map((f) => `${f.rel} (${f.tool})`).join(", "), 400)}
+                />
+              </Row>
+            )}
+            {detail.notes.map((n, i) => (
+              <Row key={`n${i}`}>
+                <Field label="Note" description={truncate(n, 400)} />
+              </Row>
+            ))}
+            {isShortcut(appid) && (
+              <Row>
+                <Field label="Non-Steam game" description="You added it to Steam. HDRDeck works in the folder of its .exe." />
+              </Row>
+            )}
+            <Row>
+              <Field label="Game folder" description={<BreakAnywhere text={detail.install_path} />} />
+            </Row>
+            <Row>
+              <Field label="Executable" description={scan.exe ? <BreakAnywhere text={scan.exe} /> : "Not found"} />
+            </Row>
+          </Collapsible>
+        )}
+        <Collapsible id="game-advanced" label="Advanced options">
+          {compact && !status.installed && (installMod || manual) && installOnlyButton}
+          {compact && status.installed && modButtons}
+          <Row>
+            <Dropdown
+              layout="below"
+              label="HDR mod"
+              menuLabel="HDR mod"
+              disabled={locked}
+              rgOptions={[
+                { data: "auto", label: "Automatic" },
+                { data: "none", label: "None (ReShade only)" },
+                ...(otherRenodx.length || keepOwn ? [{ data: "keep", label: "Keep my own RenoDX mod" }] : []),
+                // Every mod is in a group of its kind, so Luma is not at the end of a long list.
+                ...modGroups(modChoices ?? []),
+              ]}
+              selectedOption={detail.prefs.mod_choice ?? "auto"}
+              onChange={(o) => changePref({ mod_choice: o.data })}
+            />
+          </Row>
+          <Row>
+            <Dropdown
+              layout="below"
+              label="ReShade DLL name"
+              menuLabel="ReShade DLL name"
+              description={detail.loader ? `${detail.loader.label} loads ReShade as ReShade64.dll` : "Applies on the next install or update"}
+              disabled={locked || !!detail.loader}
+              rgOptions={[
+                { data: "auto", label: `Automatic (${scan.dll_name ?? "none"})` },
+                ...detail.dll_choices.map((d) => ({ data: d, label: d })),
+              ]}
+              selectedOption={detail.prefs.dll_name ?? "auto"}
+              onChange={(o) => changePref({ dll_name: o.data })}
+            />
+          </Row>
+          <Row>
+            <Dropdown
+              layout="below"
+              label="Install folder"
+              menuLabel="Install folder"
+              description="Must be the folder of the game's main executable"
+              disabled={locked}
+              rgOptions={[
+                { data: "auto", label: `Automatic (${scan.target_rel === "." ? "game folder" : scan.target_rel})` },
+                ...detail.dir_choices.map((d) => ({ data: d, label: d === "." ? "Game folder" : d })),
+              ]}
+              selectedOption={detail.prefs.subpath ?? "auto"}
+              onChange={(o) => changePref({ subpath: o.data })}
+            />
+          </Row>
+          {!showFileButton && fileButton}
+          <Row>
+            <ButtonItem layout="below" disabled={locked} onClick={rescan}>
+              {rescanText ?? "Rescan game files"}
+            </ButtonItem>
+          </Row>
+          {compact && status.installed && uninstallButton}
+          {otherTools.length === 0 && resetButton}
+          {(detail.backups.files > 0 || backupsText) && (
+            <Row>
+              <ButtonItem
+                layout="below"
+                disabled={locked || !detail.backups.files}
+                description={`${detail.backups.files} file${detail.backups.files === 1 ? "" : "s"}, ${formatSize(detail.backups.bytes)}`}
+                onClick={doDeleteBackups}
+              >
+                {backupsText ?? "Delete backups"}
+              </ButtonItem>
+            </Row>
+          )}
+        </Collapsible>
+      </Part>
+    </>
   );
+}
+
+/** A part of the page: a section with a title there, just the rows in the panel, which stays short. */
+function Part({ title, show = true, children }: { title: string; show?: boolean; children: ReactNode }) {
+  const compact = useSurface() === "panel";
+  if (!show) return null;
+  return <Section title={compact ? undefined : title}>{children}</Section>;
 }
 
 /** Paths have long parts without spaces; they wrap anywhere instead of running off the panel. */

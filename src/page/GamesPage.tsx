@@ -7,10 +7,10 @@ import { FaChevronRight } from "react-icons/fa";
 import { GameSummary } from "../backend";
 import { GameDetail } from "../GameDetail";
 import { GameIcon } from "../GameIcon";
-import { Section } from "../layout";
+import { PRIMARY_CLASS, Section } from "../layout";
 import { Progress } from "../Progress";
 import { onGameChanged } from "../QuickAccess";
-import { gameStatus, groupGames, hasMod, plural, runningAppId } from "../store";
+import { gameStatus, groupGames, hasMod, modStatus, plural, runningAppId } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows, pageState } from "./common";
 
@@ -39,10 +39,22 @@ export function GamesPage({ deck }: { deck: Deck }) {
     if (!showingGame) return;
     pageState.closeGame = () => setGame(null);
     // The row that opened the game is gone and Steam moves the focus to the sidebar. Put it on
-    // the game's first button instead; Steam follows the focus of the page's elements.
-    const timer = setTimeout(() => gameView.current?.querySelector<HTMLElement>("button:not([disabled]), input")?.focus(), 50);
+    // the game's main button instead; Steam follows the focus of the page's elements. Until the
+    // game is read, that is the back button, and the focus moves on unless the user did.
+    let tries = 0;
+    let first: HTMLElement | null = null;
+    const timer = setInterval(() => {
+      const moved = first && document.activeElement !== first && document.activeElement !== document.body;
+      const main = gameView.current?.querySelector<HTMLElement>(`.${PRIMARY_CLASS} button:not([disabled])`);
+      if (main && !moved) main.focus();
+      if (main || moved || ++tries > 60) return clearInterval(timer);
+      if (!first) {
+        first = gameView.current?.querySelector<HTMLElement>("button:not([disabled])") ?? null;
+        first?.focus();
+      }
+    }, 50);
     return () => {
-      clearTimeout(timer);
+      clearInterval(timer);
       pageState.closeGame = null;
     };
   }, [showingGame, game]);
@@ -61,6 +73,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
 
   if (showingGame && game !== null && settings && overview) {
     const back = () => setGame(null);
+    const summary = games?.find((g) => g.appid === game);
     return (
       <DialogBody>
         <Focusable
@@ -78,6 +91,15 @@ export function GamesPage({ deck }: { deck: Deck }) {
             <ButtonItem layout="below" onClick={back}>
               Back to all games
             </ButtonItem>
+            {summary && (
+              // Like the panel's header: icon, name and what is installed.
+              <Field
+                label={summary.name}
+                icon={<GameIcon appid={game} size={48} />}
+                description={modStatus(summary)}
+                bottomSeparator="none"
+              />
+            )}
           </Section>
           <GameDetail
             key={game}
