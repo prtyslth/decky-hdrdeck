@@ -5,7 +5,6 @@ import { createRoot } from "react-dom/client";
 
 export const staticClasses = { Title: "title" };
 export const gamepadDialogClasses = { FieldDescription: "desc" };
-export const gamepadTabbedPageClasses = { TabBadge: "tab-badge" };
 
 export const PanelSection = ({ title, children }: { title?: string; children?: ReactNode }) => (
   <section data-section={title}>
