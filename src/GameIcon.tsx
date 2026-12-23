@@ -37,21 +37,22 @@ export function GameTitle({ name, status }: { name: string; status: ReactNode })
 }
 
 /**
- * A game's installed mods as labels, then the rest of its status as text. The labels are the
- * number badges of Steam's library tabs; without Steam's style the mods are listed as text.
+ * A game's installed mods as labels, then the rest of its status as text. The shape is that of the
+ * badges on Steam's library tabs, the background that of the selected tab: the badges' own blue
+ * stands out too much here. Without Steam's style the mods are listed as text.
  */
 export function ModStatus({ game, warnAnticheat }: { game: GameSummary; warnAnticheat?: boolean }) {
   const { mods, text } = modStatus(game);
-  const { TabBadge: shape, TabCountBadge: color } = gamepadTabbedPageClasses ?? {};
+  const shape = gamepadTabbedPageClasses?.TabBadge;
   // In every list, so nobody installs into such a game without seeing it.
   const warning = warnAnticheat && game.anticheat?.length ? "Anti-cheat, ban risk online. " : "";
-  if (!mods.length || !shape || !color) return <>{warning + [mods.join(", "), text].filter(Boolean).join(". ")}</>;
+  if (!mods.length || !shape) return <>{warning + [mods.join(", "), text].filter(Boolean).join(". ")}</>;
   return (
     <>
       {warning && <div>{warning}</div>}
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px", marginTop: "2px" }}>
         {mods.map((mod) => (
-          <span key={mod} className={`${shape} ${color}`} style={{ whiteSpace: "nowrap" }}>
+          <span key={mod} className={shape} style={{ whiteSpace: "nowrap", background: "#ffffff26", color: "#dcdedf" }}>
             {mod}
           </span>
         ))}

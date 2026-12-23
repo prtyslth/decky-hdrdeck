@@ -9,6 +9,19 @@ const UPDATE = 2;
 /** Set when Decky refused, so the install URL is offered instead. */
 const refused = signal(false);
 
+/**
+ * Set when Decky shuts this version down to load another. It keeps showing the old panel until the
+ * user leaves it, and that must not go on offering the update that was just installed.
+ */
+const replaced = signal(false);
+export const markReplaced = () => replaced.set(true);
+
+/** What the views show about a new version: nothing to update once it is in. */
+export function usePluginUpdate(update: PluginUpdate | undefined): PluginUpdate | undefined {
+  const done = useSignal(replaced);
+  return update && done ? { ...update, update_available: false } : update;
+}
+
 type Backend = { callable?: (route: string) => (...args: unknown[]) => Promise<unknown> };
 const deckyBackend = () => (window as unknown as { DeckyBackend?: Backend }).DeckyBackend;
 

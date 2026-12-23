@@ -3,7 +3,7 @@ import { useEffect } from "react";
 import { BUTTON, checkForUpdates, copyInstallUrl, downloadReshade, refreshModList, updateGames, updatePlugin } from "../actions";
 import { Section } from "../layout";
 import { clearNews, loadNews } from "../news";
-import { useCanSelfUpdate } from "../selfUpdate";
+import { useCanSelfUpdate, usePluginUpdate } from "../selfUpdate";
 import { ago, newsSignal, plural, useButtonText, useSignal } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows } from "./common";
@@ -11,7 +11,7 @@ import { StatusRows } from "./common";
 export function UpdatesPage({ deck }: { deck: Deck }) {
   const { overview, latestReshade } = deck;
   const cachedReshade = overview?.reshade.cached[0];
-  const pluginUpdate = overview?.plugin_update;
+  const pluginUpdate = usePluginUpdate(overview?.plugin_update);
   const installed = overview?.installed_count ?? 0;
   const text = {
     download: useButtonText(BUTTON.downloadReshade),

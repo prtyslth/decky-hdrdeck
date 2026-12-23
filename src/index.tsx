@@ -4,6 +4,7 @@ import { FaCog, FaMagic } from "react-icons/fa";
 import { HdrDeckPage } from "./page/HdrDeckPage";
 import { watchNews } from "./news";
 import { QuickAccess, openPage } from "./QuickAccess";
+import { markReplaced } from "./selfUpdate";
 import { PAGE_ROUTE, TITLE } from "./store";
 
 export default definePlugin(() => {
@@ -32,6 +33,7 @@ export default definePlugin(() => {
     content: <QuickAccess />,
     icon: <FaMagic />,
     onDismount() {
+      markReplaced();
       stopNews();
       routerHook.removeRoute(PAGE_ROUTE);
     },
