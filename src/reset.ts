@@ -14,8 +14,10 @@ export interface ResetOptions {
 
 export interface ResetOutcome {
   ok: boolean;
-  /** One-line summary for the "Last action" row. */
+  /** What was done, and what was not. */
   message: string;
+  /** The message has something the user should know or do. */
+  note: boolean;
   /** Something was removed, so Steam was asked to verify the game files. */
   verified: boolean;
   /** Files moved out of the game. */
@@ -58,6 +60,7 @@ export async function resetWithOptions(
 ): Promise<ResetOutcome> {
   const parts: string[] = [];
   let ok = true;
+  let note = false;
   let removed: string[] = [];
   let restored: string[] = [];
   if (opts.mods) {
@@ -73,9 +76,13 @@ export async function resetWithOptions(
     // Clearing all launch options below covers the overrides as well.
     if (!opts.launchOptions && manageLaunchOptions && (res.launch_dlls?.length || res.launch_env?.length)) {
       const cleared = await clearLaunchOptions(appid, res.launch_dlls ?? [], res.launch_env ?? []);
-      if (!cleared.ok) parts.push("could not clean up the launch options");
+      if (!cleared.ok) {
+        note = true;
+        parts.push("could not clean up the launch options");
+      }
     }
     if (!opts.launchOptions && res.proton_log && !(await stopProtonLog(appid))) {
+      note = true;
       parts.push("could not take PROTON_LOG=1 out of the launch options");
     }
   }
@@ -107,6 +114,7 @@ export async function resetWithOptions(
       verified = true;
       parts.push("Steam is verifying the game files");
     } catch (e) {
+      note = true;
       parts.push("verify the game files in its Steam properties");
     }
   }
@@ -114,6 +122,7 @@ export async function resetWithOptions(
   return {
     ok,
     message: message.charAt(0).toUpperCase() + message.slice(1),
+    note: note || !ok,
     verified,
     removed: removed.length,
     launchCleared,

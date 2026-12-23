@@ -67,7 +67,7 @@ With HDR turned on in Steam's display settings (Steam Deck OLED or an HDR monito
 
 ### When automation isn't enough
 
-Below the buttons, **Details** shows the graphics API, mod notes and file locations, and **Advanced options** lets you:
+On the full page, **Details** shows how the mod was found, which files were installed under which name, the graphics API, mod notes, other mods' files and file locations. **Advanced options** lets you:
 
 - pick a different mod under **HDR mod** (any RenoDX wiki mod, a generic engine mod, a Luma mod, none, or **Keep my own RenoDX mod** when you installed one yourself),
 - force the ReShade DLL name (`dxgi.dll`, `d3d11.dll`, `d3d12.dll`, `d3d9.dll`, `opengl32.dll`, `dinput8.dll`, …),
@@ -145,7 +145,7 @@ The mod is matched by the entry's name or the folder's name. If it isn't found, 
 
 ### Reset a game to its original state
 
-**Reset game…** (in the game's entry when other mods are found, otherwise under Advanced options) asks what to put back to default:
+**Reset game…** (under Advanced options in the game's entry) asks what to put back to default:
 
 - **Remove mods** (preselected when mods were found): HDRDeck's install and every mod tool it recognises in the game folder and next to the game's executables, listed below.
 - **Clear launch options**: empties the game's launch options (the dialog shows what they are now).
@@ -185,7 +185,7 @@ The **Other plugins** page lists every game HDRDeck installed to where one of th
 
 ### If something doesn't work
 
-Start the game once, then press **Check last launch** in the game's entry. HDRDeck reads `ReShade.log` from that launch and explains what it finds: ReShade not starting (with Steam's last-played time it can tell that apart from "not started yet"), the RenoDX or Luma mod not loading and why (missing file, wrong bitness, a missing DLL, turned off in ReShade's Add-ons tab, or a mod that failed to start, often because it doesn't support this game version), a second ReShade from another tool, a ReShade build without add-on support, and other errors in the log. It also shows which ReShade ran, from which DLL, with which graphics API. The patterns come from ReShade's own source code. When ReShade's log doesn't explain it, **Record a detailed log** turns on Proton's log for the next launch (`PROTON_LOG=1`). The next check then also says whether Proton loaded ReShade's DLL or its own, which library was missing and whether the game crashed, and turns the log off again. The log stays in your home folder as `steam-<appid>.log`. Problems that leave no trace in the log (the picture just looks wrong) can't be found this way.
+Start the game once, then press **Check last launch** in the game's entry. HDRDeck reads `ReShade.log` from that launch and explains what it finds: ReShade not starting (with Steam's last-played time it can tell that apart from "not started yet"), the RenoDX or Luma mod not loading and why (missing file, wrong bitness, a missing DLL, turned off in ReShade's Add-ons tab, or a mod that failed to start, often because it doesn't support this game version), a second ReShade from another tool, a ReShade build without add-on support, and other errors in the log. It also shows which ReShade ran and with which graphics API; the DLL and the log file are under Details on the full page. The patterns come from ReShade's own source code. When ReShade's log doesn't explain it, **Record a detailed log** turns on Proton's log for the next launch (`PROTON_LOG=1`). The next check then also says whether Proton loaded ReShade's DLL or its own, which library was missing and whether the game crashed, and turns the log off again. The log stays in your home folder as `steam-<appid>.log`. Problems that leave no trace in the log (the picture just looks wrong) can't be found this way.
 
 - **No ReShade banner when the game starts:** if the game's entry says launch options are missing, press **Fix launch options**. Otherwise the DLL is probably in the wrong folder: pick the folder of the real game `.exe` under Advanced options.
 - **ReShade loads but the RenoDX or Luma mod doesn't show up:** **Check last launch** says why. The full `ReShade.log` is next to ReShade in the game's folder.
@@ -205,7 +205,7 @@ Start the game once, then press **Check last launch** in the game's entry. HDRDe
 
 ## UI
 
-The plugin only uses the Steam components that Decky exposes, with no custom styles, colours or symbols. The Quick Access panel is built from `PanelSection`, `Field`, `ButtonItem`, `ToggleField`, `DropdownItem`, `ProgressBarWithInfo` and `ConfirmModal`, so it looks and behaves like the rest of the Quick Access Menu. The panel picks its game from a list in a Steam dialog (`ModalRoot`). The full screen is a Decky route (`/hdrdeck`) with Steam's `SidebarNavigation` and `DialogControlsSection`, laid out like Steam's own settings and Decky's settings page. Sections that open and close are focusable `Field` rows with a chevron icon. Quick actions (copy the install URL, check for updates, refresh the mod lists, download ReShade, update all, fix launch options, rescan, delete backups) answer on their own button for a few seconds ("Copied", "Up to date", "Updated 3 games"), with details in the *Last action* row when something failed. Install, uninstall and reset, which can finish after the menu is closed, still report with a short toast.
+The plugin only uses the Steam components that Decky exposes, with no custom styles, colours or symbols. The Quick Access panel is built from `PanelSection`, `Field`, `ButtonItem`, `ToggleField`, `DropdownItem`, `ProgressBarWithInfo` and `ConfirmModal`, so it looks and behaves like the rest of the Quick Access Menu. The panel picks its game from a list in a Steam dialog (`ModalRoot`). The full screen is a Decky route (`/hdrdeck`) with Steam's `SidebarNavigation` and `DialogControlsSection`, laid out like Steam's own settings and Decky's settings page. Sections that open and close are focusable `Field` rows with a chevron icon. Quick actions (copy the install URL, check for updates, refresh the mod lists, download ReShade, update all, fix launch options, rescan, delete backups) answer in the line below their button for a few seconds ("Copied", "Already up to date", "Updated 3 games"); the button keeps its label. Install, uninstall and reset, which can finish after the menu is closed, report with a short toast. When something fails, or there is something else to know, a row below the main button explains it. Every row with text takes the focus, so the D-pad can scroll to it.
 
 ## Develop
 

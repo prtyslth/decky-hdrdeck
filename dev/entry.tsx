@@ -26,6 +26,7 @@ w.SteamClient = {
       showLaunchOptions();
     },
     SetShortcutLaunchOptions(appid: number, options: string) {
+      if (w.__launchRefuses) return;
       launchOptions[appid] = options;
       showLaunchOptions();
     },

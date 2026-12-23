@@ -1,7 +1,7 @@
 // The same rows render in the Quick Access panel (PanelSection) and on the
 // full-screen page (Steam's settings sections), like Steam's own settings.
-import { DialogControlsSection, DialogControlsSectionHeader, PanelSection, PanelSectionRow } from "@decky/ui";
-import { ReactNode, createContext, useContext } from "react";
+import { DialogControlsSection, DialogControlsSectionHeader, Field, PanelSection, PanelSectionRow } from "@decky/ui";
+import { ComponentProps, ReactNode, createContext, useContext } from "react";
 
 /** Around a game's main button, which gets the focus when the game opens on the page. */
 export const PRIMARY_CLASS = "hdrdeck-primary";
@@ -27,4 +27,13 @@ export function Section({ title, children }: { title?: string; children?: ReactN
 
 export function Row({ children }: { children?: ReactNode }) {
   return useSurface() === "page" ? <>{children}</> : <PanelSectionRow>{children}</PanelSectionRow>;
+}
+
+/** A row to read. It takes the focus, so the D-pad stops at it and scrolls it into view. */
+export function Info(props: Omit<ComponentProps<typeof Field>, "ref" | "focusable">) {
+  return (
+    <Row>
+      <Field focusable {...props} />
+    </Row>
+  );
 }

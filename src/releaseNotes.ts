@@ -7,6 +7,15 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.19.0",
+    changes: [
+      { title: "Less to read", text: "What is installed is said once, below the game's name. File names moved to Details on the full page." },
+      { title: "Buttons keep their label", text: "How it went is in the line below the button. If something fails, a row below the main button says why." },
+      { title: "D-pad", text: "Every text on a game's page can be reached, so nothing is skipped when you scroll." },
+      { title: "One way to remove", text: "Uninstall removes what HDRDeck installed. Reset game and removing only the mod are under Advanced options." },
+    ],
+  },
+  {
     version: "0.18.2",
     changes: [{ title: "Plain text again", text: "Installed mods are listed as text below a game's name, without the labels." }],
   },

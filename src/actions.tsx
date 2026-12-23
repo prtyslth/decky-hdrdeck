@@ -21,7 +21,7 @@ import { resetWithOptions } from "./reset";
 import { ResetAllModal, ResetChoice } from "./ResetAllModal";
 import { canSelfUpdate, requestSelfUpdate } from "./selfUpdate";
 import { UninstallSeveralModal } from "./UninstallSeveralModal";
-import { bumpData, forEachInBatch, inBatch, lastActionSignal, notify, onButton, plural, progressSignal } from "./store";
+import { bumpData, forEachInBatch, inBatch, notify, onButton, plural, progressSignal, setOutcome } from "./store";
 import { checkReshadeVersion, guarded, loadGames, loadOverview, reloadAll } from "./useDeck";
 
 export function confirm(title: string, description: string, ok: string): Promise<boolean> {
@@ -38,7 +38,7 @@ export function confirm(title: string, description: string, ok: string): Promise
   });
 }
 
-/** Buttons that show their outcome on themselves (see onButton) instead of in a toast. */
+/** Buttons that show their outcome below them (see onButton) instead of in a toast. */
 export const BUTTON = {
   copyUrl: "copy-url",
   downloadReshade: "download-reshade",
@@ -51,9 +51,9 @@ export const BUTTON = {
   deleteAllBackups: "delete-all-backups",
 };
 
-/** A short failure for the button; the details go to the "Last action" row. */
+/** A short failure for below the button; the details get their own row. */
 function failed(text: string, full: string): string {
-  lastActionSignal.set(full);
+  setOutcome(text, full);
   return text;
 }
 
@@ -133,7 +133,7 @@ export async function resetAllGames(manageLaunchOptions: boolean) {
   try {
     games = await resetCandidates();
   } catch (e) {
-    notify("Could not list the games", `Could not list the games: ${e}`);
+    notify("Could not list the games", String(e));
     return;
   }
   const choice = await new Promise<ResetChoice | null>((resolve) => {
@@ -170,6 +170,7 @@ export async function resetAllGames(manageLaunchOptions: boolean) {
         .filter(Boolean)
         .join(", ")
         .replace(/^./, (c) => c.toUpperCase()) + ".",
+      failed > 0,
     );
     invalidateDetails();
     reloadAll();
@@ -207,7 +208,7 @@ export async function uninstallSeveral(games: GameSummary[], manageLaunchOptions
       }
     });
     const title = failures.length ? `Uninstalled from ${done.length} of ${picked.length}` : `Uninstalled from ${plural(done.length, "game")}`;
-    notify(title, [done.length && `Uninstalled: ${done.join(", ")}.`, failures.length && `Problems: ${failures.join("; ")}.`].filter(Boolean).join(" "));
+    notify(title, [done.length && `Uninstalled: ${done.join(", ")}.`, failures.length && `Problems: ${failures.join("; ")}.`].filter(Boolean).join(" "), failures.length > 0);
     invalidateDetails();
     reloadAll();
   }, "reset");
@@ -278,7 +279,7 @@ export async function installSeveral(games: GameSummary[], manageLaunchOptions: 
     const title = failures.length
       ? `Installed in ${done.length} of ${picked.length}`
       : `Installed in ${plural(done.length, "game")}`;
-    notify(title, [done.length && `Installed: ${done.join(", ")}.`, failures.length && `Problems: ${failures.join("; ")}.`].filter(Boolean).join(" "));
+    notify(title, [done.length && `Installed: ${done.join(", ")}.`, failures.length && `Problems: ${failures.join("; ")}.`].filter(Boolean).join(" "), failures.length > 0);
     invalidateDetails();
     reloadAll();
   }, "games");

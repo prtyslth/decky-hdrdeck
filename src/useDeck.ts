@@ -9,9 +9,10 @@ import {
   dataVersion,
   inBatch,
   gamesSignal,
-  lastActionSignal,
   latestReshadeSignal,
   notify,
+  Outcome,
+  outcomeSignal,
   overviewSignal,
   progressOrigin,
   progressSignal,
@@ -37,7 +38,7 @@ export async function loadGames(force = false): Promise<void> {
   try {
     gamesSignal.set(await listGames(force));
   } catch (e) {
-    notify("Could not list games", `Could not list games: ${e}`);
+    notify("Could not list games", String(e));
   } finally {
     scanning.set(false);
     progressSignal.set(null);
@@ -58,12 +59,13 @@ export function checkReshadeVersion(force: boolean) {
 
 /** Runs an action with every button locked, in the panel and the page alike. */
 export async function guarded(action: () => Promise<void>, origin: string | null = null) {
+  outcomeSignal.set(null);
   progressOrigin.set(origin);
   running.set(true);
   try {
     await action();
   } catch (e) {
-    notify("Action failed", `Failed: ${e}`);
+    notify("Action failed", String(e));
   } finally {
     // Always: the view may have been closed or re-created meanwhile (e.g. while a dialog was open).
     running.set(false);
@@ -81,7 +83,7 @@ export async function changeSetting(values: Partial<Settings>) {
     if ("experimental" in values || "show_all_games" in values || "use_rhi_manifest" in values) loadGames();
     bumpData();
   } catch (e) {
-    notify("Could not save the setting", `Could not save the setting: ${e}`);
+    notify("Could not save the setting", String(e));
   }
 }
 
@@ -97,7 +99,7 @@ export interface Deck {
   progressOrigin: string | null;
   progressFraction: number | null;
   latestReshade: string | null;
-  lastAction: string | null;
+  outcome: Outcome | null;
   /** Changes whenever views should re-read their game. */
   version: number;
   setBusy: (busy: boolean) => void;
@@ -138,7 +140,7 @@ export function useDeck(): Deck {
   const isScanning = useSignal(scanning);
   const progress = useSignal(progressSignal);
   const latestReshade = useSignal(latestReshadeSignal) ?? overview?.reshade.latest ?? null;
-  const lastAction = useSignal(lastActionSignal);
+  const outcome = useSignal(outcomeSignal);
   const version = useSignal(dataVersion);
   /** The backend is still busy with an action started before this view opened. */
   const [remoteBusy, setRemoteBusy] = useState(false);
@@ -192,7 +194,7 @@ export function useDeck(): Deck {
       : null,
     progressFraction: showProgress ? progress?.fraction ?? null : null,
     latestReshade,
-    lastAction,
+    outcome,
     version,
     progressOrigin: origin,
     setBusy: (value: boolean) => {

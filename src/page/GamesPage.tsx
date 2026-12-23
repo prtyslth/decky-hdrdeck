@@ -5,7 +5,7 @@ import { bulkCandidates } from "../BulkInstallModal";
 import { closeSections } from "../Collapsible";
 import { FaChevronRight } from "react-icons/fa";
 import { GameSummary } from "../backend";
-import { GameDetail } from "../GameDetail";
+import { GameDetail, forgetNotes } from "../GameDetail";
 import { GameIcon, GameTitle } from "../GameIcon";
 import { PRIMARY_CLASS, Section } from "../layout";
 import { Progress } from "../Progress";
@@ -23,6 +23,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
       pageState.lastGame = pageState.game;
       // The next game opens with its sections closed.
       closeSections("game-");
+      forgetNotes();
       returning.current = true;
     }
     pageState.game = appid;
@@ -91,7 +92,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
           }}
           onCancelActionDescription="All games"
         >
-          <StatusRows deck={deck} page="games" lastAction={false} />
+          <StatusRows deck={deck} page="games" outcome={false} />
           <Section>
             <ButtonItem layout="below" onClick={back}>
               Back to all games
@@ -145,7 +146,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
 
   const content = (
     <>
-      <StatusRows deck={deck} page="games" lastAction={false} />
+      <StatusRows deck={deck} page="games" />
       <Section>
         {bulkCount > 0 && (
           <ButtonItem

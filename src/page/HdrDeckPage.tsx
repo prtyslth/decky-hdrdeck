@@ -4,7 +4,7 @@ import { Focusable, Navigation, SidebarNavigation } from "@decky/ui";
 import { ReactNode, useLayoutEffect, useState } from "react";
 import { FaCog, FaGamepad, FaPuzzlePiece, FaQuestionCircle, FaSyncAlt, FaUndo } from "react-icons/fa";
 import { SurfaceContext } from "../layout";
-import { PAGE_ROUTE, TITLE } from "../store";
+import { PAGE_ROUTE, TITLE, outcomeSignal } from "../store";
 import { useDeck } from "../useDeck";
 import { pageState } from "./common";
 import { CompatPage } from "./CompatPage";
@@ -49,6 +49,10 @@ export function HdrDeckPage() {
     return null;
   });
   const deck = useDeck();
+  // How the last visit's batch action went is old news; a failure stays until the next action.
+  useLayoutEffect(() => {
+    if (outcomeSignal.get()?.problem === false) outcomeSignal.set(null);
+  }, []);
   // Steam's sidebar is route-driven: it shows the page whose route matches the current location
   // and switches with history.replace(route). Without routes nothing can be selected.
   const page = (identifier: string, title: string, icon: ReactNode, content: ReactNode) => ({
