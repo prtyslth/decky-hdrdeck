@@ -66,7 +66,7 @@ w.appStore = {
     `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="hsl(${o.appid % 360},60%,50%)"/></svg>`)}`,
 };
 
-const plugin = definePlugin();
+const plugin = (w.__plugin = definePlugin());
 
 function matchRoute(route: string): { component: any; params: Record<string, string> } | null {
   for (const [pattern, component] of Object.entries<any>(w.__routes ?? {})) {

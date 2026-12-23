@@ -8,7 +8,7 @@ import { GameIcon, GameTitle, ModStatus } from "./GameIcon";
 import { GamePicker } from "./GamePicker";
 import { Row, Section } from "./layout";
 import { Progress } from "./Progress";
-import { useCanSelfUpdate } from "./selfUpdate";
+import { useCanSelfUpdate, usePluginUpdate } from "./selfUpdate";
 import { PAGE_ROUTE, bumpData, runningAppId, useButtonText } from "./store";
 import { loadGames, loadOverview, useDeck } from "./useDeck";
 
@@ -74,7 +74,7 @@ export function QuickAccess() {
   // "Last action" only right after something happened; the full page keeps it.
   const recentAction = useRecent(deck.lastAction, LAST_ACTION_MS);
   const settings = overview?.settings;
-  const pluginUpdate = overview?.plugin_update;
+  const pluginUpdate = usePluginUpdate(overview?.plugin_update);
   const selfUpdate = useCanSelfUpdate(pluginUpdate);
 
   return (

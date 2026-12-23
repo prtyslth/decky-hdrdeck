@@ -187,6 +187,12 @@ try {
   );
   await button("Update HDRDeck").waitFor();
   check(true, "and the button is ready again, whatever was picked in Decky's window");
+  // Decky loads the new version but keeps the old panel on screen until the user leaves it.
+  await page.evaluate(() => window.__plugin.onDismount());
+  await section("HDRDeck").getByText("HDRDeck update available").waitFor({ state: "detached" });
+  check(!(await button("Update HDRDeck").count()), "once the new version is in, the old panel no longer offers the update");
+  await page.reload();
+  await button("Update HDRDeck").waitFor();
   await page.evaluate(() => (window.__deckyRefuses = true));
   await button("Update HDRDeck").click();
   await button("Copy install URL").waitFor();
@@ -356,7 +362,7 @@ try {
   check((await pageSection("ReShade").innerText()).includes("Latest version: 6.6.2"), "latest ReShade version is shown");
   await openFullPage("games");
   const installedGroup = pageSection("Installed by HDRDeck (1)");
-  check((await installedGroup.locator(".tab-badge.tab-count-badge").allInnerTexts()).join() === "ReShade 6.6.2,RenoDX", "the page lists every game with what is installed");
+  check((await installedGroup.locator(".tab-badge").allInnerTexts()).join() === "ReShade 6.6.2,RenoDX", "the page lists every game with what is installed");
   check((await installedGroup.locator(".icon img").count()) >= 1, "the page's game list shows Steam icons");
   await installedGroup.getByText("ELDEN RING", { exact: true }).click();
   await fullPage.locator('[data-page="games"]').getByText("Installed as dxgi.dll", { exact: false }).first().waitFor();
@@ -364,7 +370,7 @@ try {
   await page.waitForFunction(() => document.activeElement?.textContent === "Update");
   check(true, "opening a game puts the focus on its main button, not the sidebar");
   const header = fullPage.locator('[data-field="ELDEN RING"]');
-  check((await header.locator(".icon img").count()) === 1 && (await header.locator(".tab-badge.tab-count-badge").allInnerTexts()).join() === "ReShade 6.6.2,RenoDX", "the game page shows the game's icon, name and what is installed");
+  check((await header.locator(".icon img").count()) === 1 && (await header.locator(".tab-badge").allInnerTexts()).join() === "ReShade 6.6.2,RenoDX", "the game page shows the game's icon, name and what is installed");
   await shot("3b-page-game");
   // Details opened here are closed again the next time a game opens.
   await fullPage.locator('[data-field="Details"][role="button"]').click();
