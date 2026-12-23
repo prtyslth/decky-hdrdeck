@@ -278,7 +278,7 @@ def check(directories: List[str], ctx: Dict[str, Any], now: Optional[float] = No
             "error",
             "Two ReShades",
             f"Another ReShade ({_basename(other)}) was already running, so one of them stopped. "
-            "Remove the other one: Reset game removes it, then install again.",
+            "Remove the other one: Reset game, under Advanced options, removes it. Then install again.",
         ))
 
     expected = (ctx.get("dll") or "").lower()

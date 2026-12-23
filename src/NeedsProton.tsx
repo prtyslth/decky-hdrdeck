@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { windowsReady } from "./backend";
 import { PRIMARY_CLASS, Row } from "./layout";
 import { currentTool, forceProton, isProton, protonCandidates } from "./proton";
-import { ProtonStep, closedByPress, isSamePress, lastActionSignal, protonSteps, setProtonStep, useSignal } from "./store";
+import { ProtonStep, closedByPress, isSamePress, protonSteps, setProtonStep, useSignal } from "./store";
 
 interface Props {
   appid: number;
@@ -41,7 +41,6 @@ async function switchToProton(appid: number, name: string, confirm: Props["confi
   const result = await forceProton(appid, tools);
   if (result.state === "set") {
     setProtonStep(appid, { step: "waiting", label: result.tool.label });
-    lastActionSignal.set(`${name}: set to ${result.tool.label}`);
     return;
   }
   const problem =
@@ -49,7 +48,6 @@ async function switchToProton(appid: number, name: string, confirm: Props["confi
       ? `HDRDeck asked for ${result.tool.label}, but Steam does not say whether it took it.`
       : `Steam did not take the switch (tried ${tools.map((t) => t.label).join(", ")}).`;
   setProtonStep(appid, { step: "needed", problem });
-  lastActionSignal.set(`${name}: the switch to Proton is not confirmed`);
 }
 
 export function NeedsProton({ appid, name, locked, onCheck, confirm }: Props) {

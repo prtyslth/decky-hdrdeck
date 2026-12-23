@@ -91,7 +91,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
           }}
           onCancelActionDescription="All games"
         >
-          <StatusRows deck={deck} page="games" lastAction={false} />
+          <StatusRows deck={deck} page="games" />
           <Section>
             <ButtonItem layout="below" onClick={back}>
               Back to all games
@@ -145,7 +145,7 @@ export function GamesPage({ deck }: { deck: Deck }) {
 
   const content = (
     <>
-      <StatusRows deck={deck} page="games" lastAction={false} />
+      <StatusRows deck={deck} page="games" />
       <Section>
         {bulkCount > 0 && (
           <ButtonItem

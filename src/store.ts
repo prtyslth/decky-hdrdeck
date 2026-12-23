@@ -90,8 +90,16 @@ export async function forEachInBatch<T>(items: T[], step: (item: T, index: numbe
 /** The game action running now and the button that started it, so that button can show the progress. */
 export const activeActionSignal = signal<{ appid: number; button: string } | null>(null);
 export const latestReshadeSignal = signal<string | null>(null);
-/** The full text of the last plugin-wide action whose toast was shortened. */
-export const lastActionSignal = signal<string | null>(null);
+/** How a plugin-wide action ended, when there is more to say than fits a toast or a button's status. */
+export interface Outcome {
+  title: string;
+  text: string;
+  /** Something failed; the panel only shows these. */
+  problem: boolean;
+  /** The page whose action it was, or null for any. */
+  page: string | null;
+}
+export const outcomeSignal = signal<Outcome | null>(null);
 /** Bumped after anything changed, so every open view re-reads its game. */
 export const dataVersion = signal(0);
 
@@ -100,42 +108,59 @@ export function bumpData() {
 }
 
 /** Steam shows one line of a toast's body: keep `body` short and pass the details as `full`. */
-export function notify(body: string, full?: string) {
+export function notify(body: string, full?: string, problem = true) {
   toaster.toast({ title: TITLE, body });
-  if (full) lastActionSignal.set(full);
+  if (full) setOutcome(body, full, problem);
 }
 
-// Feedback shown on the button that was pressed ("Copied", "Up to date", ...) instead
-// of a toast. Kept outside components: the panel is re-created while it shows.
-const buttonTexts = signal<Record<string, string>>({});
+export function setOutcome(title: string, text: string, problem = true) {
+  outcomeSignal.set({ title, text, problem, page: progressOrigin.get() });
+}
+
+// Feedback shown below the button that was pressed ("Copied", "Up to date", ...) instead of a
+// toast. The button keeps its label. Kept outside components: the panel is re-created meanwhile.
+export interface ButtonStatus {
+  text: string;
+  /** The action is still running. */
+  pending: boolean;
+}
+const buttonStatuses = signal<Record<string, ButtonStatus>>({});
+/** Long enough to read a line below the button. */
+const STATUS_MS = 6000;
 const buttonTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
-/** Shows `text` on button `id` for `ms` (0: until replaced); null brings back its label. */
-export function setButtonText(id: string, text: string | null, ms = 3000) {
+/** Shows `text` below button `id` for `ms` (0: until replaced); null takes it away. */
+export function setButtonStatus(id: string, text: string | null, ms = STATUS_MS, pending = false) {
   clearTimeout(buttonTimers.get(id));
   buttonTimers.delete(id);
-  const next = { ...buttonTexts.get() };
+  const next = { ...buttonStatuses.get() };
   if (text === null) Reflect.deleteProperty(next, id);
-  else next[id] = text;
-  buttonTexts.set(next);
-  if (text !== null && ms > 0) buttonTimers.set(id, setTimeout(() => setButtonText(id, null), ms));
+  else next[id] = { text, pending };
+  buttonStatuses.set(next);
+  if (text !== null && ms > 0) buttonTimers.set(id, setTimeout(() => setButtonStatus(id, null), ms));
 }
 
-/** The text button `id` shows right now, or null for its normal label. */
-export function useButtonText(id: string): string | null {
-  return useSignal(buttonTexts)[id] ?? null;
+export const buttonStatus = (id: string): ButtonStatus | null => buttonStatuses.get()[id] ?? null;
+
+/** What to say below button `id` right now, or null. */
+export function useButtonStatus(id: string): ButtonStatus | null {
+  return useSignal(buttonStatuses)[id] ?? null;
 }
 
-/** Runs an action whose outcome shows on its button: `pending` while it runs, then the returned text. */
-export async function onButton(id: string, pending: string, action: () => Promise<string>) {
-  setButtonText(id, pending, 0);
-  let result = "Failed";
+/**
+ * Runs an action whose outcome shows below its button: `pending` while it runs, then the returned
+ * text for a while (null: nothing, the outcome shows elsewhere).
+ */
+export async function onButton(id: string, pending: string, action: () => Promise<string | null>) {
+  outcomeSignal.set(null);
+  setButtonStatus(id, pending, 0, true);
+  let result: string | null = "Failed";
   try {
     result = await action();
   } catch (e) {
-    lastActionSignal.set(`Failed: ${e}`);
+    setOutcome("Failed", String(e));
   } finally {
-    setButtonText(id, result, 4000);
+    setButtonStatus(id, result);
   }
 }
 

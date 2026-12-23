@@ -4,7 +4,7 @@ import { BUTTON, checkForUpdates, copyInstallUrl, downloadReshade, refreshModLis
 import { Section } from "../layout";
 import { clearNews, loadNews } from "../news";
 import { useCanSelfUpdate, usePluginUpdate } from "../selfUpdate";
-import { ago, newsSignal, plural, useButtonText, useSignal } from "../store";
+import { ago, newsSignal, plural, useButtonStatus, useSignal } from "../store";
 import { Deck } from "../useDeck";
 import { StatusRows } from "./common";
 
@@ -13,15 +13,16 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
   const cachedReshade = overview?.reshade.cached[0];
   const pluginUpdate = usePluginUpdate(overview?.plugin_update);
   const installed = overview?.installed_count ?? 0;
-  const text = {
-    download: useButtonText(BUTTON.downloadReshade),
-    updateAll: useButtonText(BUTTON.updateAll),
-    refresh: useButtonText(BUTTON.refresh),
-    check: useButtonText(BUTTON.checkUpdates),
-    copy: useButtonText(BUTTON.copyUrl),
-    updatePlugin: useButtonText(BUTTON.updatePlugin),
-    updateNews: useButtonText(BUTTON.updateNews),
-    repair: useButtonText(BUTTON.repair),
+  // Shown below a button instead of its description; the buttons keep their labels.
+  const status = {
+    download: useButtonStatus(BUTTON.downloadReshade),
+    updateAll: useButtonStatus(BUTTON.updateAll),
+    refresh: useButtonStatus(BUTTON.refresh),
+    check: useButtonStatus(BUTTON.checkUpdates),
+    copy: useButtonStatus(BUTTON.copyUrl),
+    updatePlugin: useButtonStatus(BUTTON.updatePlugin),
+    updateNews: useButtonStatus(BUTTON.updateNews),
+    repair: useButtonStatus(BUTTON.repair),
   };
   const news = useSignal(newsSignal);
   const { broken = [], mod_updates: updates = [], new_mods: newMods = [] } = news ?? {};
@@ -40,7 +41,7 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
   return (
     <DialogBody>
       <StatusRows deck={deck} page="updates" />
-      {(broken.length > 0 || text.repair) && (
+      {(broken.length > 0 || status.repair) && (
         <Section title="Needs repair">
           {broken.map((g) => (
             <Field key={g.appid} focusable label={g.name} description={g.issues.join(" ")} />
@@ -48,24 +49,24 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
           <ButtonItem
             layout="inline"
             label="Repair installs"
-            description="A game update or Steam's file check changed these. Repair installs the missing files again; replaced files go to the backups."
+            description={status.repair?.text ?? "A game update or Steam's file check changed these. Repair installs the missing files again; replaced files go to the backups."}
             disabled={deck.locked || !broken.length}
             onClick={() => updateGames(broken.map((g) => g.appid), BUTTON.repair)}
           >
-            {text.repair ?? "Repair"}
+            Repair
           </ButtonItem>
         </Section>
       )}
-      {(updates.length > 0 || text.updateNews) && (
+      {(updates.length > 0 || status.updateNews) && (
         <Section title="Mod updates">
           <ButtonItem
             layout="inline"
             label="Newer mods available"
-            description={updates.map((g) => g.name).join(", ")}
+            description={status.updateNews?.text ?? updates.map((g) => g.name).join(", ")}
             disabled={deck.locked || !updates.length}
             onClick={() => updateGames(updates.map((g) => g.appid), BUTTON.updateNews)}
           >
-            {text.updateNews ?? "Update"}
+            Update
           </ButtonItem>
         </Section>
       )}
@@ -88,26 +89,26 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
         <Field focusable label="ReShade" description={latestReshade ? `Latest version: ${latestReshade}` : undefined}>
           {cachedReshade ?? "Not downloaded"}
         </Field>
-        {(!cachedReshade || (latestReshade !== null && latestReshade !== cachedReshade) || text.download) && (
+        {(!cachedReshade || (latestReshade !== null && latestReshade !== cachedReshade) || status.download) && (
           <ButtonItem
             layout="inline"
             label="Download the latest ReShade"
-            description="Installed games get it with Update"
+            description={status.download?.text ?? "Installed games get it with Update"}
             disabled={deck.locked}
             onClick={downloadReshade}
           >
-            {text.download ?? "Download"}
+            Download
           </ButtonItem>
         )}
         {installed > 0 && (
           <ButtonItem
             layout="inline"
             label="Update all installed games"
-            description={`The newest ReShade, RenoDX and Luma mods for ${plural(installed, "game")}`}
+            description={status.updateAll?.text ?? `The newest ReShade, RenoDX and Luma mods for ${plural(installed, "game")}`}
             disabled={deck.locked}
             onClick={() => updateGames()}
           >
-            {text.updateAll ?? "Update all"}
+            Update all
           </ButtonItem>
         )}
       </Section>
@@ -128,11 +129,11 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
         <ButtonItem
           layout="inline"
           label="Refresh mod list and rescan games"
-          description="Reads the RenoDX and Luma wikis again and looks at every game folder"
+          description={status.refresh?.text ?? "Reads the RenoDX and Luma wikis again and looks at every game folder"}
           disabled={deck.locked || deck.scanning}
           onClick={refreshModList}
         >
-          {text.refresh ?? "Refresh"}
+          Refresh
         </ButtonItem>
       </Section>
       <Section title="HDRDeck">
@@ -143,23 +144,29 @@ export function UpdatesPage({ deck }: { deck: Deck }) {
           <ButtonItem
             layout="inline"
             label="Update HDRDeck"
-            description="Decky asks before it installs. Your settings and the mods in your games stay."
+            description={status.updatePlugin?.text ?? "Decky asks before it installs. Your settings and the mods in your games stay."}
             disabled={deck.locked}
             onClick={() => updatePlugin(pluginUpdate)}
           >
-            {text.updatePlugin ?? "Update"}
+            Update
           </ButtonItem>
         )}
-        <ButtonItem layout="inline" label="Check for HDRDeck updates" disabled={deck.locked} onClick={checkForUpdates}>
-          {text.check ?? "Check"}
+        <ButtonItem
+          layout="inline"
+          label="Check for HDRDeck updates"
+          description={status.check?.text}
+          disabled={deck.locked}
+          onClick={checkForUpdates}
+        >
+          Check
         </ButtonItem>
         <ButtonItem
           layout="inline"
           label="Install URL"
-          description={pluginUpdate?.install_url}
+          description={status.copy?.text ?? pluginUpdate?.install_url}
           onClick={() => pluginUpdate && copyInstallUrl(pluginUpdate.install_url)}
         >
-          {text.copy ?? "Copy"}
+          Copy
         </ButtonItem>
       </Section>
     </DialogBody>
