@@ -7,17 +7,19 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
+    version: "0.18.2",
+    changes: [{ title: "Plain text again", text: "Installed mods are listed as text below a game's name, without the labels." }],
+  },
+  {
     version: "0.18.1",
     changes: [
       { title: "Update button", text: "It goes away as soon as the new version is installed, also when the panel stays open." },
-      { title: "Calmer labels", text: "Installed mods are shown in grey instead of bright blue." },
     ],
   },
   {
     version: "0.18.0",
     changes: [
       { title: "No more dialogs on their own", text: "Welcome and What's new only open from the Settings page." },
-      { title: "Installed mods as labels", text: "What is installed in a game stands out below its name." },
       { title: "Switch to Proton", text: "The page shows one clear step at a time and goes on by itself when Steam has downloaded the Windows version." },
     ],
   },
