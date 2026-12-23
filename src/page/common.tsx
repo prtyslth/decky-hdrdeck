@@ -16,8 +16,8 @@ export const pageState = {
 };
 
 /** Progress of a page's running action, and how its last one ended, at the top of the page. */
-export function StatusRows({ deck, page }: { deck: Deck; page: string }) {
-  const outcome = deck.outcome && (deck.outcome.page === null || deck.outcome.page === page) ? deck.outcome : null;
+export function StatusRows({ deck, page, outcome: show = true }: { deck: Deck; page: string; outcome?: boolean }) {
+  const outcome = show && deck.outcome && (deck.outcome.page === null || deck.outcome.page === page) ? deck.outcome : null;
   // Only on the page whose action is running (an update's download is not shown under Reset).
   const label = deck.progressOrigin === null || deck.progressOrigin === page ? deck.progressLabel : null;
   if (!label && !outcome) return null;

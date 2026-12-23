@@ -3,7 +3,7 @@ import { ButtonItem, Field, Navigation } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { BUTTON, copyInstallUrl, updatePlugin } from "./actions";
 import { closeSections } from "./Collapsible";
-import { GameDetail } from "./GameDetail";
+import { GameDetail, forgetNotes } from "./GameDetail";
 import { GameIcon, GameTitle } from "./GameIcon";
 import { GamePicker } from "./GamePicker";
 import { Info, Row, Section } from "./layout";
@@ -54,7 +54,10 @@ export function QuickAccess() {
 
   const select = (appid: number | null) => {
     // Another game opens with its sections (Details, Advanced options) closed.
-    if (appid !== lastSelected) closeSections("game-");
+    if (appid !== lastSelected) {
+      closeSections("game-");
+      forgetNotes();
+    }
     lastSelected = appid;
     setSelected(appid);
   };

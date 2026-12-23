@@ -55,6 +55,12 @@ interface GameNote {
   text: string;
 }
 const gameNotes = new Map<number, GameNote>();
+
+/** When a game is left: its note was read, or is still true and comes back with the next try. */
+export function forgetNotes() {
+  gameNotes.clear();
+}
+
 // The last "Check last launch" result per game (the panel re-mounts often).
 const logChecks = new Map<number, LogCheck>();
 
@@ -355,7 +361,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
           : st?.installed
             ? `${verb === "Update" ? "Updated" : "Installed"}: ReShade ${st.reshade_version ?? ""}${st.addon_file ? ` + ${modWord(st.addon_kind)}` : ""}`
             : `${verb} complete`;
-      report(notes.length ? `${short} (see note)` : short, notes.length ? { label: "Note", text: notes.join(" ") } : undefined);
+      report(notes.length ? `${verb === "Update" ? "Updated" : verb === "Remove" ? "Removed" : "Installed"} (see note)` : short, notes.length ? { label: "Note", text: notes.join(" ") } : undefined);
     } catch (e) {
       report(`${verb} failed`, { label: `${verb} failed`, text: String(e) });
     } finally {
@@ -501,6 +507,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
     );
     if (!ok) return;
     setBusy(true);
+    setNote(null);
     try {
       await onButton(buttonId.backups, "Deleting…", async () => {
         const res = await deleteBackups(appid);
@@ -516,6 +523,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
 
   const changePref = async (prefs: Record<string, string | null>) => {
     setBusy(true);
+    setNote(null);
     try {
       const next = await setGamePrefs(appid, prefs);
       if (alive.current) setDetail(next);
@@ -549,8 +557,12 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   const answerHdr = async (worked: boolean) => {
     setAnswer(worked ? "yes" : "no");
     setDetail({ ...detail, status: { ...status, ask_hdr: null } });
-    if (worked) saidNo.delete(appid);
-    else saidNo.add(appid);
+    if (worked) {
+      // An earlier check's findings are answered by "it works".
+      saidNo.delete(appid);
+      logChecks.delete(appid);
+      setLogCheck(null);
+    } else saidNo.add(appid);
     const saved = hdrAnswered(appid).catch((e) => console.error("[HDRDeck] hdr_answered failed", e));
     if (!worked) await doCheckLog(saved);
     await saved;
@@ -566,6 +578,7 @@ export function GameDetail({ appid, settings, downloadsDir, locked, setBusy, ref
   };
 
   const fixLaunchOptions = async () => {
+    setNote(null);
     await onButton(buttonId.fix, "Fixing…", async () => {
       const change = await applyLaunchOptions(appid);
       if (!change.ok) return quickFail("Could not fix them", "Could not read or set the launch options.");

@@ -281,6 +281,7 @@ try {
   check(progressLine.trim().length > 0 && !progressLine.startsWith("ELDEN RING"), `and the progress is below it ("${progressLine}")`);
   await shot("2-installing");
   await waitToast("Installed: ReShade 6.6.2 + RenoDX");
+  check((await toasts()).includes("Installed: ReShade 6.6.2 + RenoDX"), "a clean install has no \"see note\"");
   await button("Update").waitFor();
   check(((await launchOptions())[ELDEN] ?? "") === "", "no launch options for dxgi.dll: Proton loads it by itself");
   text = await section("ELDEN RING").innerText();
@@ -693,6 +694,10 @@ try {
   await waitToast("Installed in 1 game");
   await fullPage.getByText("Installed: ELDEN RING.").waitFor();
   check(true, "the game list says how the batch install went");
+  await pageSection("Installed by HDRDeck (2)").getByText("ELDEN RING", { exact: true }).click();
+  await pageButton("Update").waitFor();
+  check(!(await fullPage.innerText()).includes("Installed: ELDEN RING."), "a game's own page does not repeat it");
+  await pageButton("Back to all games").click();
   check(!!(await state()).installs[ELDEN], "the ticked game is installed");
   await page.locator("#close-page").click();
   await showQam();
@@ -741,7 +746,18 @@ try {
   await selectGame("Starfield");
   await setOpen("Advanced options", true);
   await qam.locator('[data-dropdown="ReShade DLL name"] select').selectOption({ label: "dinput8.dll" });
+  // Steam not taking the launch options: a note says so, and goes once the fix worked.
+  await page.evaluate(() => (window.__launchRefuses = true));
   await button("Install ReShade and RenoDX").click();
+  await waitToast("(see note)");
+  await qam.locator('[data-field="Note"]', { hasText: "Could not set the launch options" }).waitFor();
+  await button("Fix launch options").click();
+  await qam.locator('[data-field="Could not fix them"]').waitFor();
+  check(true, "a fix that did not work says so in a row");
+  await page.evaluate(() => (window.__launchRefuses = false));
+  await button("Fix launch options").click();
+  await waitBelow("Fix launch options", "Fixed");
+  check(!(await qam.getByText(/Could not (fix|set)/).count()), "and the row is gone once it worked");
   await button("Update").waitFor();
   const sfDir = path.join((await state()).home, "Games/Starfield");
   check(existsSync(path.join(sfDir, "dinput8.dll")), "a non-Steam game gets ReShade next to its .exe");
